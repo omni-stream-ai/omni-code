@@ -2123,7 +2123,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _session.status == SessionStatus.awaitingApproval ||
         _pendingApproval != null;
     final canCancelReply = hasActiveTurn && !_cancellingReply;
-    final approvalCardMaxHeight = MediaQuery.of(context).size.height * 0.36;
+    final approvalCardMaxHeight = MediaQuery.sizeOf(context).height * 0.36;
     final systemSpeechUnavailableMessage = _systemSpeechUnavailableStatus;
     final callModeUnavailableMessage = _callModeUnavailableMessage;
     final showVoiceInputUnavailableTooltip =
@@ -2134,6 +2134,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final desktopSidebarCollapsed =
         appSettingsController.settings.desktopNavigationCollapsed;
 
+    // Reuse the mobile subtree when only the keyboard's height changes.
+    Widget? mobileBody;
     return AppNavigationScaffold(
       activeRoute: AppRouteKind.session,
       recentProjects: _client.peekProjects() ?? const <ProjectSummary>[],
@@ -2182,7 +2184,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             theme: theme,
           );
         }
-        return _buildMobileBody(
+        return mobileBody ??= _buildMobileBody(
           approvalCardMaxHeight: approvalCardMaxHeight,
           canCancelReply: canCancelReply,
           hasActiveTurn: hasActiveTurn,

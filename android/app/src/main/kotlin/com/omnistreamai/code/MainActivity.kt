@@ -14,11 +14,34 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import io.flutter.embedding.android.FlutterActivity
+import android.os.Bundle
+import android.view.WindowInsets
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 class MainActivity : FlutterActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT == Build.VERSION_CODES.S_V2 && Build.DEVICE == "gauguinpro") {
+            // Let Android animate the IME surface independently. Relaying every
+            // intermediate inset to Flutter stalls presentation on this device.
+            val flutterView = findViewById<View>(FLUTTER_VIEW_ID)
+            flutterView.setWindowInsetsAnimationCallback(null)
+            var imeVisible = false
+            flutterView.setOnApplyWindowInsetsListener { view, insets ->
+                val visible = insets.isVisible(WindowInsets.Type.ime())
+                val justHidden = imeVisible && !visible
+                imeVisible = visible
+                val applied = view.onApplyWindowInsets(insets)
+                if (justHidden) {
+                    getSystemService(InputMethodManager::class.java).restartInput(view)
+                }
+                applied
+            }
+        }
+    }
+
     private var pendingSave: MethodChannel.Result? = null
     private var pendingSaveFile: File? = null
     private val saveRequestCode = 4301

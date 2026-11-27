@@ -8013,6 +8013,38 @@ void main() {
         TargetPlatform.android,
       }));
 
+  testWidgets('keyboard insets resize the mobile session without rebuilding its body',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewInsets);
+
+    await tester.pumpWidget(_TestApp(
+      home: _sessionScreen(
+        session: _session(),
+        client: _clientForMessages(_conversationMessages(12)),
+        enableSpeechServices: false,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    final input = find.byKey(const Key('session-message-input'));
+    await tester.tap(input);
+    await tester.enterText(input, 'draft');
+    await tester.pumpAndSettle();
+
+    final composer = find.byKey(const Key('session-composer'));
+    final before = tester.widget(composer);
+    for (final inset in <double>[64, 180, 336, 160, 0, 336, 0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump();
+      expect(tester.widget(composer), same(before));
+      expect(tester.getRect(input).bottom, lessThanOrEqualTo(844 - inset));
+      expect(tester.widget<TextField>(input).controller!.text, 'draft');
+    }
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('mobile composer settings opens the model panel after focus',
       (tester) async {
     tester.view.physicalSize = const Size(390, 844);
