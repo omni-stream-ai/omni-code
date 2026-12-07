@@ -75,6 +75,11 @@ LINUXDEPLOY_OUTPUT_VERSION="$(sed -n 's/^version: \([^+]*\).*/\1/p' "$project_di
   --icon-filename com.omnistreamai.code \
   --custom-apprun "$project_dir/scripts/linux/AppRun"
 
+install -Dm644 "$project_dir/assets/app-icon.svg" \
+  "$stage/usr/share/icons/hicolor/scalable/apps/com.omnistreamai.code.svg"
+ln -s usr/share/icons/hicolor/scalable/apps/com.omnistreamai.code.svg \
+  "$stage/com.omnistreamai.code.svg"
+
 # linuxdeploy assumes several desktop libraries already exist on the host.
 # Explicitly deploy the remaining application closure (including WebKit and
 # font libraries), while leaving glibc and GPU drivers to the target system.

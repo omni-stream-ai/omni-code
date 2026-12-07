@@ -3,8 +3,8 @@ import '../settings/app_settings.dart';
 class AppResponsiveLayout {
   static const double desktopBreakpoint = 900;
   static const double wideDesktopBreakpoint = 1200;
-  static const double desktopSidebarWidth = 232;
-  static const double desktopSidebarCollapsedWidth = 76;
+  static const double desktopSidebarWidth = 208;
+  static const double desktopSidebarCollapsedWidth = 64;
 
   static bool isDesktopWidth(double width) => width >= desktopBreakpoint;
 

@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/bridge_client.dart';
 import 'package:omni_code/src/screens/keyboard_shortcuts_screen.dart';
+import 'package:omni_code/src/screens/session_detail_screen.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
 import 'package:omni_code/src/settings/app_settings_store.dart';
 import 'package:omni_code/src/shortcuts/app_desktop_shortcuts.dart';
@@ -21,6 +22,7 @@ import 'package:omni_code/src/widgets/desktop_navigation_sidebar.dart';
 import 'package:omni_code/src/app_routes.dart';
 import 'package:omni_code/src/shortcuts/shortcut_keycaps.dart';
 import 'package:omni_code/src/theme/app_theme.dart';
+import 'package:omni_code/src/widgets/desktop_window_header.dart';
 
 void main() {
   late _MemoryStore store;
@@ -103,6 +105,111 @@ void main() {
   });
   tearDown(() {
     debugDefaultTargetPlatformOverride = null;
+  });
+
+  _desktopTestWidgets(
+      'new session opens the session page for the chosen project',
+      (tester) async {
+    final project = client.peekProjects()!.single;
+    final targets = <String>[];
+    const recorder = MethodChannel('com.llfbandit.record/messages');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(recorder, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(recorder, null));
+    final source = BridgeClient(httpClient: MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path == '/v2/sessions') {
+        final payload = jsonDecode(request.body) as Map<String, dynamic>;
+        targets.add(payload['project_id'] as String);
+        return http.Response(
+            jsonEncode({
+              'data': {
+                'id': payload['client_session_id'],
+                'project_id': payload['project_id'],
+                'title': 'New session',
+                'agent': payload['agent'],
+                'status': 'idle',
+                'updated_at': project.updatedAt.toIso8601String(),
+                'unread_count': 0,
+              }
+            }),
+            201);
+      }
+      final Object data = switch (path) {
+        '/projects' => [
+            for (final id in [project.id, 'uncached-project'])
+              {
+                'id': id,
+                'name': project.name,
+                'root_path': '/tmp/$id',
+                'updated_at': project.updatedAt.toIso8601String(),
+                'session_count': 0,
+              },
+          ],
+        '/agents' => [
+            {'id': 'codex', 'installed': true}
+          ],
+        _ => [],
+      };
+      if (path.startsWith('/v2/sessions/')) {
+        return http.Response('not found', 404);
+      }
+      return http.Response(jsonEncode({'data': data}), 200,
+          headers: {'content-type': 'application/json'});
+    }));
+    addTearDown(source.dispose);
+    await tester.pumpWidget(_TestApp(
+        client: source,
+        home: Scaffold(
+            body: Builder(
+          builder: (context) => Column(children: [
+            TextButton(
+                onPressed: () => startNewSessionFlow(context,
+                    client: source, projectId: project.id),
+                child: const Text('Project action')),
+            TextButton(
+                onPressed: () => startNewSessionFlow(context,
+                    client: source, initialProjects: [project]),
+                child: const Text('Global action')),
+          ]),
+        ))));
+    final sessionPage = find.byType(SessionDetailScreen);
+    void expectProject(String id) {
+      expect(tester.widget<SessionDetailScreen>(sessionPage).session.projectId,
+          id);
+      expect(find.byType(AlertDialog), findsNothing);
+    }
+
+    Future<void> back() async {
+      Navigator.of(tester.element(sessionPage)).pop();
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(find.text('Project action'));
+    await tester.pumpAndSettle();
+    expectProject(project.id);
+    await back();
+    await tester.tap(find.text('Global action'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(sessionPage, findsNothing);
+    expect(targets, [project.id]);
+    await tester.tap(find.text('Global action'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(project.name));
+    await tester.pumpAndSettle();
+    expectProject(project.id);
+    await back();
+    Navigator.of(tester.element(find.text('Global action')))
+        .pushNamed(AppRoutes.session('uncached-project', 'session'));
+    await tester.pumpAndSettle();
+    await _chord(tester, LogicalKeyboardKey.keyN, shift: true);
+    await tester.pumpAndSettle();
+    expectProject('uncached-project');
+    expect(targets, [project.id, project.id, 'uncached-project']);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 7));
   });
 
   test('platform defaults use Ctrl or Cmd and have no collisions', () {
@@ -307,6 +414,52 @@ void main() {
   });
 
   _desktopTestWidgets(
+      'back shortcut leaves caret movement to a focused text editor',
+      (tester) async {
+    await tester.pumpWidget(_TestApp(
+      client: client,
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => TextButton(
+            key: const Key('open-session'),
+            onPressed: () => Navigator.of(context).pushNamed('/projects/p1/s1'),
+            child: const Text('Open session'),
+          ),
+        ),
+      ),
+    ));
+    await tester.tap(find.byKey(const Key('open-session')));
+    await tester.pumpAndSettle();
+    expect(find.text('route:/projects/p1/s1'), findsOneWidget);
+
+    final editor = find.byKey(const Key('editor'));
+    await tester.tap(editor);
+    await tester.pump();
+    final editable = find.descendant(
+      of: editor,
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(editable).focusNode.hasPrimaryFocus,
+        isTrue);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('route:/projects/p1/s1'), findsOneWidget);
+
+    debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+
+    expect(find.text('route:/projects/p1/s1'), findsOneWidget);
+  });
+
+  _desktopTestWidgets(
       'recording blocks commands, rejects conflicts, saves, disables and resets',
       (tester) async {
     var windows = 0;
@@ -334,6 +487,18 @@ void main() {
         isNull);
     await _chord(tester, LogicalKeyboardKey.keyK);
     await tester.pump();
+    store.failWrites = true;
+    await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ShortcutRecorderDialog), findsOneWidget);
+    expect(
+        find.textContaining('The settings operation failed'), findsOneWidget);
+    expect(
+      appSettingsController
+          .settings.desktopShortcuts[DesktopShortcutAction.search],
+      isNull,
+    );
+    store.failWrites = false;
     await tester.tap(find.widgetWithText(FilledButton, 'Save'));
     await tester.pumpAndSettle();
     expect(find.byType(ShortcutRecorderDialog), findsNothing);
@@ -423,7 +588,7 @@ void main() {
           body: SizedBox(
               width: 232,
               child: DesktopNavigationSidebar(
-                activeRoute: AppRouteKind.home,
+                activeRoute: AppRouteKind.projects,
                 onNavigateHome: () {},
                 onNavigateProjects: () {},
                 onNavigateSettings: () {},
@@ -499,6 +664,19 @@ void main() {
     }
   });
 
+  _desktopTestWidgets('Help opens the shortcut guide from the desktop menu',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 800);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_TestApp(client: client, showHeader: true));
+    await tester.tap(find.text('Help'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(MenuItemButton, 'Shortcut guide'));
+    await tester.pumpAndSettle();
+    expect(find.byType(KeyboardShortcutsScreen), findsOneWidget);
+  });
+
   _desktopTestWidgets(
       'macOS Cmd shortcut works and mobile leaves app shortcuts disabled',
       (tester) async {
@@ -541,12 +719,14 @@ class _TestApp extends StatefulWidget {
       {required this.client,
       this.openWindow,
       this.shortcutsPage = false,
+      this.showHeader = false,
       this.home,
       this.locale = const Locale('en'),
       this.brightness = Brightness.light});
   final BridgeClient client;
   final Future<void> Function()? openWindow;
   final bool shortcutsPage;
+  final bool showHeader;
   final Widget? home;
   final Locale locale;
   final Brightness brightness;
@@ -577,7 +757,20 @@ class _TestAppState extends State<_TestApp> {
           observer: _observer,
           client: widget.client,
           openWindow: widget.openWindow ?? () async {},
-          child: child!,
+          child: widget.showHeader
+              ? Overlay.wrap(
+                  child: Column(children: [
+                    DesktopWindowHeader(
+                      maximized: false,
+                      onDrag: () {},
+                      onMinimize: () {},
+                      onToggleMaximize: () {},
+                      onClose: () {},
+                    ),
+                    Expanded(child: child!),
+                  ]),
+                )
+              : child!,
         ),
         onGenerateRoute: (settings) => MaterialPageRoute<void>(
             settings: settings,

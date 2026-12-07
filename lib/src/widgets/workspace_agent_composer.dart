@@ -1,15 +1,17 @@
 import 'dart:async';
-import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../l10n/generated/app_localizations.dart';
 import '../bridge_client.dart';
 import '../models.dart';
+import '../services/composer_attachments.dart';
 import '../theme/app_colors.dart';
 import 'app_snack_bar.dart';
 import 'message_composer.dart';
+import 'composer_attachment_strip.dart';
 import 'model_selection_panel.dart';
 import 'composer_settings_dropdown.dart';
 import 'approval_mode_selector.dart';
@@ -17,9 +19,57 @@ import 'workspace_dispatch_panel.dart';
 import 'workspace_composer_autocomplete.dart';
 import 'workspace_composer_reference.dart';
 import 'workspace_conversation_actions.dart';
+import '../services/speech_input_service.dart';
 
 String _text(BuildContext context, String zh, String en) =>
     Localizations.localeOf(context).languageCode == 'zh' ? zh : en;
+
+enum WorkspaceAssistantMode {
+  discuss('discuss'),
+  autoDispatch('auto_dispatch');
+
+  const WorkspaceAssistantMode(this.value);
+  final String value;
+}
+
+class WorkspaceAgentDraft {
+  WorkspaceAgentDraft._({
+    required String conversationId,
+    required TextEditingValue value,
+    required List<ComposerAttachment> attachments,
+    required Map<String, DomainAttachment> uploaded,
+    required List<WorkspaceComposerReference> references,
+    required String? referenceProjectId,
+    required String? requestId,
+    required String? requestPayload,
+  })  : _conversationId = conversationId,
+        _value = value,
+        _attachments = attachments,
+        _uploaded = uploaded,
+        _references = references,
+        _referenceProjectId = referenceProjectId,
+        _requestId = requestId,
+        _requestPayload = requestPayload;
+
+  final String _conversationId;
+  final TextEditingValue _value;
+  final List<ComposerAttachment> _attachments;
+  final Map<String, DomainAttachment> _uploaded;
+  final List<WorkspaceComposerReference> _references;
+  final String? _referenceProjectId;
+  String? _requestId, _requestPayload;
+
+  bool get _hasContent =>
+      _value.text.trim().isNotEmpty || _attachments.isNotEmpty;
+
+  String requestIdFor(String payload) {
+    if (_requestPayload != payload) {
+      _requestPayload = payload;
+      _requestId = const Uuid().v4();
+    }
+    return _requestId!;
+  }
+}
 
 /// A draft shared by the home composer and its expanded conversation.
 class WorkspaceAgentComposerController extends ChangeNotifier {
@@ -34,35 +84,70 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
 
   final BridgeClient client;
   final text = TextEditingController();
-  final List<String> _paths = [];
+  final List<ComposerAttachment> _attachments = [];
   final Map<String, DomainAttachment> _uploaded = {};
   final List<WorkspaceComposerReference> _references = [];
   String? referenceProjectId;
-  final _drafts = <String,
-      ({
-    String text,
-    List<String> paths,
-    Map<String, DomainAttachment> uploaded,
-    String? requestId,
-    String? requestPayload,
-    List<WorkspaceComposerReference> references,
-    String? referenceProjectId
-  })>{};
+  final _drafts = <String, WorkspaceAgentDraft>{};
+  final _sendingDrafts = <String, WorkspaceAgentDraft>{};
   String? _requestId, _requestPayload;
 
-  String requestIdFor(String payload) {
-    if (_requestPayload != payload) {
-      _requestPayload = payload;
-      _requestId = const Uuid().v4();
-    }
-    return _requestId!;
+  bool get isSending => _sendingDrafts.containsKey(_conversationId);
+
+  WorkspaceAgentDraft _captureDraft() => WorkspaceAgentDraft._(
+        conversationId: _conversationId,
+        value: text.value,
+        attachments: List.of(_attachments),
+        uploaded: Map.of(_uploaded),
+        references: List.of(_references),
+        referenceProjectId: referenceProjectId,
+        requestId: _requestId,
+        requestPayload: _requestPayload,
+      );
+
+  void _restoreDraft(WorkspaceAgentDraft draft) {
+    _attachments.addAll(draft._attachments);
+    _uploaded.addAll(draft._uploaded);
+    _references.addAll(draft._references);
+    referenceProjectId = draft._referenceProjectId;
+    _requestId = draft._requestId;
+    _requestPayload = draft._requestPayload;
+    text.value = draft._value;
   }
 
-  List<String> get paths => List.unmodifiable(_paths);
+  WorkspaceAgentDraft? takeDraft() {
+    if (!hasContent || isSending) return null;
+    final draft = _captureDraft();
+    _sendingDrafts[_conversationId] = draft;
+    clear();
+    return draft;
+  }
+
+  void finishDraft(WorkspaceAgentDraft draft,
+      {required bool sent, bool stopped = false}) {
+    final conversationId = draft._conversationId;
+    if (_disposed || !identical(_sendingDrafts[conversationId], draft)) return;
+    _sendingDrafts.remove(conversationId);
+    if (!sent) {
+      if (stopped) {
+        draft._requestId = null;
+        draft._requestPayload = null;
+      }
+      if (conversationId == _conversationId) {
+        if (!hasContent) _restoreDraft(draft);
+      } else if (_drafts[conversationId]?._hasContent != true) {
+        _drafts[conversationId] = draft;
+      }
+    }
+    notifyListeners();
+  }
+
+  List<String> get paths =>
+      _attachments.map((item) => item.path).toList(growable: false);
   List<WorkspaceComposerReference> get references => _references
       .where((reference) =>
           reference.isUsedIn(text.text) &&
-          (reference.kind != 'skill' || taskAgent == 'codex'))
+          (reference.agentId == null || reference.agentId == taskAgent))
       .toList(growable: false);
 
   void selectReferenceProject(ProjectSummary project) {
@@ -89,6 +174,8 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
   List<ModelProviderConfig> providers = [];
   Map<String, dynamic>? selection;
   String taskAgent = 'pi';
+  WorkspaceAssistantMode assistantMode = WorkspaceAssistantMode.discuss;
+  bool savingAssistantMode = false;
   ApprovalMode approvalMode = ApprovalMode.smart;
   bool savingApprovalMode = false;
   Object? modelError;
@@ -101,7 +188,7 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
   bool _disposed = false;
   bool _initialized = false;
   bool get isInitializing => loadingModels && !_initialized;
-  bool get hasContent => text.text.trim().isNotEmpty || _paths.isNotEmpty;
+  bool get hasContent => text.text.trim().isNotEmpty || _attachments.isNotEmpty;
   String? get model => selection?['model'] as String?;
 
   void _connectionChanged() {
@@ -110,17 +197,10 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
       return;
     }
     if (_connectionRevision == client.connectionRevision) {
-      _drafts[_conversationId] = (
-        text: text.text,
-        paths: List.of(_paths),
-        uploaded: Map.of(_uploaded),
-        requestId: _requestId,
-        requestPayload: _requestPayload,
-        references: List.of(_references),
-        referenceProjectId: referenceProjectId
-      );
+      _drafts[_conversationId] = _captureDraft();
     } else {
       _drafts.clear();
+      _sendingDrafts.clear();
     }
     _connectionRevision = client.connectionRevision;
     _conversationId = client.workspaceConversationId;
@@ -128,19 +208,13 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
     _initialized = false;
     clear();
     referenceProjectId = null;
-    final draft = _drafts[_conversationId];
-    if (draft != null) {
-      _paths.addAll(draft.paths);
-      _uploaded.addAll(draft.uploaded);
-      text.text = draft.text;
-      _requestId = draft.requestId;
-      _requestPayload = draft.requestPayload;
-      _references.addAll(draft.references);
-      referenceProjectId = draft.referenceProjectId;
-    }
+    final draft = _drafts.remove(_conversationId);
+    if (draft != null) _restoreDraft(draft);
     providers = [];
     selection = null;
     taskAgent = 'pi';
+    assistantMode = WorkspaceAssistantMode.discuss;
+    savingAssistantMode = false;
     approvalMode = ApprovalMode.smart;
     savingApprovalMode = false;
     savingModel = false;
@@ -167,6 +241,10 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
           as Map<String, dynamic>?;
       final dispatchSettings = values[2] as Map<String, dynamic>;
       taskAgent = dispatchSettings['agent'] as String? ?? 'pi';
+      assistantMode = WorkspaceAssistantMode.values.firstWhere(
+        (mode) => mode.value == dispatchSettings['assistant_mode'],
+        orElse: () => WorkspaceAssistantMode.discuss,
+      );
       approvalMode = ApprovalMode.fromJson(dispatchSettings['approval_mode']);
     } catch (error) {
       if (_disposed || revision != _configurationRevision) return;
@@ -185,6 +263,39 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
   void setTaskAgent(String value) {
     taskAgent = value;
     notifyListeners();
+  }
+
+  Future<void> saveAssistantMode(WorkspaceAssistantMode value) async {
+    if (savingAssistantMode || value == assistantMode) return;
+    final revision = _configurationRevision;
+    savingAssistantMode = true;
+    notifyListeners();
+    try {
+      final result = await client.workspaceAgentRequest(
+        action: '/mode',
+        method: 'PUT',
+        body: {'assistant_mode': value.value},
+      );
+      if (_disposed || revision != _configurationRevision) return;
+      if (result['assistant_mode'] != value.value) {
+        throw StateError('Bridge did not save the selected assistant mode');
+      }
+      assistantMode = value;
+    } catch (_) {
+      if (_disposed || revision != _configurationRevision) return;
+      await refreshModels();
+      if (_disposed ||
+          revision != _configurationRevision ||
+          assistantMode == value) {
+        return;
+      }
+      rethrow;
+    } finally {
+      if (!_disposed && revision == _configurationRevision) {
+        savingAssistantMode = false;
+        notifyListeners();
+      }
+    }
   }
 
   Future<void> saveApprovalMode(ApprovalMode value) async {
@@ -231,50 +342,58 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
     }
   }
 
-  void addFiles(Iterable<String> paths) {
-    for (final path in paths) {
-      if (!_paths.contains(path)) _paths.add(path);
+  void addFiles(Iterable<String> paths) =>
+      addAttachments(paths.map(ComposerAttachment.local));
+
+  void addAttachments(Iterable<ComposerAttachment> attachments) {
+    for (final attachment in attachments) {
+      if (!_attachments.any((item) => item.path == attachment.path)) {
+        _attachments.add(attachment);
+      }
     }
     notifyListeners();
   }
 
-  void removeFile(String path) {
-    _paths.remove(path);
-    _uploaded.remove(path);
+  void removeAttachment(int index) {
+    _uploaded.remove(_attachments.removeAt(index).path);
     notifyListeners();
   }
 
-  Future<List<DomainAttachment>> uploadAttachments() async {
+  Future<List<DomainAttachment>> uploadAttachments(
+      WorkspaceAgentDraft draft) async {
     final revision = _configurationRevision;
-    if (_paths.length > 8) throw StateError('Attach at most 8 files.');
+    final files = draft._attachments;
+    if (files.length > 8) throw StateError('Attach at most 8 files.');
     var total = 0;
-    for (final path in _paths) {
-      total += await File(path).length();
+    for (final item in files) {
+      total += await item.length();
     }
     if (total > 10 * 1024 * 1024) {
       throw StateError('Attachments must total at most 10 MB.');
     }
+    if (_disposed || revision != _configurationRevision) {
+      throw StateError('Connection changed while uploading attachments');
+    }
     final attachments = <DomainAttachment>[];
-    for (final path in List<String>.of(_paths)) {
-      var attachment = _uploaded[path];
+    for (final item in files) {
+      if (!identical(_sendingDrafts[draft._conversationId], draft)) return [];
+      var attachment = draft._uploaded[item.path];
       if (attachment == null) {
         final uploaded =
-            await client.uploadFile(path).timeout(const Duration(seconds: 75));
+            await item.upload(client).timeout(const Duration(seconds: 75));
         if (_disposed || revision != _configurationRevision) {
           throw StateError('Connection changed while uploading attachments');
         }
         attachment = DomainAttachment(
             id: uploaded.id,
-            kind: uploaded.contentType.startsWith('image/') ||
-                    RegExp(r'\.(png|jpe?g|webp|gif)$', caseSensitive: false)
-                        .hasMatch(uploaded.fileName)
+            kind: uploaded.contentType.startsWith('image/') || item.isImage
                 ? 'image'
                 : 'file',
             fileName: uploaded.fileName,
             contentType: uploaded.contentType,
             sizeBytes: uploaded.sizeBytes,
             url: uploaded.url);
-        _uploaded[path] = attachment;
+        draft._uploaded[item.path] = attachment;
       }
       attachments.add(attachment);
     }
@@ -284,7 +403,7 @@ class WorkspaceAgentComposerController extends ChangeNotifier {
   void clear() {
     _requestId = null;
     _requestPayload = null;
-    _paths.clear();
+    _attachments.clear();
     _uploaded.clear();
     _references.clear();
     text.clear();
@@ -307,22 +426,37 @@ class WorkspaceAgentComposer extends StatefulWidget {
       {super.key,
       required this.controller,
       required this.onSend,
+      this.onStopReply,
+      this.stoppingReply = false,
+      this.callActive = false,
       this.enabled = true,
+      this.autofocus = false,
       this.home = false,
+      this.mobileHome = false,
       this.prominent = false,
       this.maxLines,
       this.projects = const [],
       this.projectId,
       this.onConversationOpened,
-      this.pickAttachments});
+      this.pickAttachments,
+      this.speech,
+      this.hintText,
+      this.readClipboardAttachments});
+  final SpeechInputService? speech;
+  final String? hintText;
   final WorkspaceAgentComposerController controller;
   final VoidCallback onSend;
-  final bool enabled, home, prominent;
+  final VoidCallback? onStopReply;
+  final bool stoppingReply;
+  final bool callActive;
+  final bool enabled, autofocus, home, prominent;
+  final bool mobileHome;
   final int? maxLines;
   final List<ProjectSummary> projects;
   final String? projectId;
   final VoidCallback? onConversationOpened;
   final Future<List<String>> Function()? pickAttachments;
+  final Future<List<ComposerAttachment>> Function()? readClipboardAttachments;
 
   @override
   State<WorkspaceAgentComposer> createState() => _WorkspaceAgentComposerState();
@@ -332,6 +466,10 @@ enum _AgentSettingsSection { agent, provider, model }
 
 class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
   bool _picking = false;
+  bool _dictating = false;
+  int _dictationGeneration = 0;
+  late final _speech = widget.speech ?? SpeechInputService();
+  bool get _enabled => widget.enabled && !widget.controller.isSending;
   final _homeFocus = FocusNode();
   final _autocomplete = GlobalKey<WorkspaceComposerAutocompleteState>();
   final _settingsMenuController = OverlayPortalController();
@@ -348,10 +486,21 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
         KeyEventResult.ignored;
   }
 
+  @override
+  void didUpdateWidget(covariant WorkspaceAgentComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.callActive && !oldWidget.callActive && _dictating) {
+      _dictationGeneration++;
+      _dictating = false;
+    }
+  }
+
   void _focusChanged() => setState(() {});
 
   @override
   void dispose() {
+    _dictationGeneration++;
+    if (_dictating) unawaited(_speech.cancel().catchError((Object _) {}));
     _homeFocus.dispose();
     _customModel.dispose();
     super.dispose();
@@ -359,19 +508,47 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
 
   Future<void> _pick() async {
     setState(() => _picking = true);
-    final revision = widget.controller.client.connectionRevision;
+    final draft = widget.controller;
+    final revision = draft._configurationRevision;
     try {
-      final paths = widget.pickAttachments != null
-          ? await widget.pickAttachments!()
-          : (await openFiles()).map((file) => file.path).toList();
-      if (!mounted || revision != widget.controller.client.connectionRevision) {
-        return;
+      final attachments = widget.pickAttachments != null
+          ? (await widget.pickAttachments!()).map(ComposerAttachment.local)
+          : await pickComposerAttachments(
+              _text(context, '图片和文件', 'Images and files'));
+      if (mounted &&
+          _enabled &&
+          revision == draft._configurationRevision &&
+          widget.controller == draft) {
+        draft.addAttachments(attachments);
       }
-      widget.controller.addFiles(paths);
     } catch (error) {
       if (mounted) _showError(error);
     } finally {
       if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _paste() async {
+    if (!_enabled || _picking) return;
+    final draft = widget.controller;
+    final revision = draft._configurationRevision;
+    bool isCurrentDraft() =>
+        mounted &&
+        _enabled &&
+        widget.controller == draft &&
+        revision == draft._configurationRevision;
+    try {
+      final attachments = await (widget.readClipboardAttachments ??
+          readComposerClipboardAttachments)();
+      if (!isCurrentDraft()) return;
+      if (attachments.isNotEmpty) {
+        draft.addAttachments(attachments);
+        return;
+      }
+      final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      if (isCurrentDraft()) insertComposerClipboardText(draft.text, text);
+    } catch (error) {
+      if (isCurrentDraft()) _showError(error);
     }
   }
 
@@ -382,17 +559,25 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
 
   Future<void> _submit() async {
     final draft = widget.controller;
-    if (!widget.enabled ||
+    if (!_enabled ||
         !draft.hasContent ||
         draft.savingModel ||
+        draft.savingAssistantMode ||
         draft.savingApprovalMode ||
         _picking ||
         !draft.text.value.composing.isCollapsed) {
       return;
     }
     if (_autocomplete.currentState?.acceptSuggestion() == true) return;
+    if (_dictating) {
+      _dictationGeneration++;
+      await _speech.stopListening();
+      if (!mounted) return;
+      setState(() => _dictating = false);
+    }
     final command = draft.text.text.trim();
     if (!workspaceSlashCommands.contains(command)) {
+      _homeFocus.requestFocus();
       widget.onSend();
       return;
     }
@@ -434,14 +619,68 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                                     '$item  ${workspaceCommandDescription(context, item)}')),
                           Text(_text(
                               context,
-                              r'@ 引用项目文件；执行 Agent 为 Codex 时，$ 可选择技能。',
-                              r'@ references project files; $ selects skills when the execution agent is Codex.')),
+                              r'@ 引用项目文件，$ 选择当前执行 Agent 的技能。',
+                              r'@ references project files. $ selects a skill for the current execution agent.')),
                         ])),
                     actions: [
                       TextButton(
                           onPressed: () => Navigator.pop(context),
                           child: Text(_text(context, '关闭', 'Close')))
                     ]));
+    }
+  }
+
+  Future<void> _dictate() async {
+    if (!_enabled) return;
+    if (_dictating) {
+      _dictationGeneration++;
+      try {
+        await _speech.stopListening();
+      } catch (error) {
+        if (mounted) _showError(error);
+      } finally {
+        if (mounted) setState(() => _dictating = false);
+      }
+      return;
+    }
+    final generation = ++_dictationGeneration;
+    final draft = widget.controller;
+    final revision = draft._configurationRevision;
+    bool current() => mounted && !widget.callActive && generation == _dictationGeneration &&
+        revision == draft._configurationRevision;
+    final initial = draft.text.value;
+    final selection = initial.selection.isValid ? initial.selection :
+        TextSelection.collapsed(offset: initial.text.length);
+    final locale = Localizations.localeOf(context).toLanguageTag();
+    final unavailable = _text(context, '语音输入不可用，可继续打字。',
+        'Voice input is unavailable. You can keep typing.');
+    setState(() => _dictating = true);
+    try {
+      final available = await _speech.initialize(onError: (error, _) {
+        if (current()) {
+          setState(() => _dictating = false);
+          _showError(error);
+        }
+      }, onStatus: (status) {
+        if (current() && status == 'done') setState(() => _dictating = false);
+      });
+      if (!current() || !_dictating) return;
+      if (!available) {
+        throw StateError(unavailable);
+      }
+      await _speech.startListening(localeId: locale, onResult: (words, isFinal) {
+        if (!current() || !_dictating) return;
+        draft.text.value = TextEditingValue(
+          text: initial.text.replaceRange(selection.start, selection.end, words),
+          selection: TextSelection.collapsed(offset: selection.start + words.length),
+        );
+        if (isFinal) setState(() => _dictating = false);
+      });
+    } catch (error) {
+      if (current()) {
+        setState(() => _dictating = false);
+        _showError(error);
+      }
     }
   }
 
@@ -499,7 +738,7 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
         controller: _settingsMenuController,
         label: label,
         maxButtonWidth: 260,
-        enabled: widget.enabled &&
+        enabled: _enabled &&
             !draft.loadingModels &&
             !draft.savingModel &&
             !draft.savingApprovalMode,
@@ -585,6 +824,96 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
         ]);
   }
 
+  Widget _buildAssistantModeMenu(WorkspaceAgentComposerController draft) {
+    final theme = Theme.of(context);
+    final muted = AppColors.mutedFor(theme.brightness);
+    final autoDispatch =
+        draft.assistantMode == WorkspaceAssistantMode.autoDispatch;
+    final foreground =
+        autoDispatch ? AppColors.accentBlueFor(theme.brightness) : muted;
+    String label(WorkspaceAssistantMode mode) => switch (mode) {
+          WorkspaceAssistantMode.discuss => _text(context, '讨论', 'Discuss'),
+          WorkspaceAssistantMode.autoDispatch =>
+            _text(context, '自动调度', 'Auto-dispatch'),
+        };
+    final modeLabel = _text(context, '助手模式', 'Assistant mode');
+    final selectedLabel = label(draft.assistantMode);
+    return PopupMenuButton<WorkspaceAssistantMode>(
+      key: const Key('assistant-mode-button'),
+      tooltip: '$modeLabel · $selectedLabel',
+      initialValue: draft.assistantMode,
+      requestFocus: false,
+      enabled: _enabled && !draft.loadingModels && !draft.savingAssistantMode,
+      constraints: const BoxConstraints(minWidth: 212, maxWidth: 268),
+      onSelected: (mode) async {
+        try {
+          await draft.saveAssistantMode(mode);
+        } catch (error) {
+          if (mounted) _showError(error);
+        }
+      },
+      itemBuilder: (context) => [
+        for (final mode in WorkspaceAssistantMode.values)
+          PopupMenuItem(
+            key: Key('assistant-mode-option-${mode.value}'),
+            value: mode,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              title: Text(label(mode)),
+              trailing: mode == draft.assistantMode
+                  ? Icon(Icons.check_rounded, size: 18, color: foreground)
+                  : null,
+              subtitle: Text(switch (mode) {
+                WorkspaceAssistantMode.discuss => _text(context,
+                    '讨论需求，由你决定何时新建执行会话。',
+                    'Discuss requirements and start execution yourself.'),
+                WorkspaceAssistantMode.autoDispatch => _text(context,
+                    '明确的执行请求由助手调度，完成后在这里回复。',
+                    'The assistant delegates clear work requests and replies here when they finish.'),
+              }),
+            ),
+          ),
+      ],
+      child: Container(
+        margin: const EdgeInsetsDirectional.only(end: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        decoration: BoxDecoration(
+          color: AppColors.panelFor(theme.brightness).withValues(alpha: .56),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (draft.savingAssistantMode)
+            SizedBox.square(
+              dimension: 14,
+              child:
+                  CircularProgressIndicator(strokeWidth: 2, color: foreground),
+            )
+          else
+            Icon(
+              autoDispatch
+                  ? Icons.account_tree_outlined
+                  : Icons.chat_bubble_outline_rounded,
+              size: 15,
+              color: foreground,
+            ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              selectedLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelSmall?.copyWith(
+                    color: foreground,
+                    fontWeight: FontWeight.w600,
+                  ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
       listenable: widget.controller,
@@ -592,6 +921,14 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
         final draft = widget.controller;
         final theme = Theme.of(context);
         final accent = AppColors.accentBlueFor(theme.brightness);
+        final stop = widget.onStopReply;
+        final actionPrefix = widget.home ? 'home-assistant' : 'agent-chat';
+        final canSend = _enabled &&
+            draft.hasContent &&
+            !draft.savingModel &&
+            !draft.savingAssistantMode &&
+            !draft.savingApprovalMode &&
+            !_picking;
 
         return Column(
             mainAxisSize: MainAxisSize.min,
@@ -607,73 +944,25 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                                 '${reference.projectName} · ${reference.token}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis),
-                            onDeleted: widget.enabled
+                            onDeleted: _enabled
                                 ? () => draft.removeReference(reference)
                                 : null),
                     ])),
-              if (draft.paths.isNotEmpty)
-                SizedBox(
-                    height: widget.home ? 88 : 76,
-                    child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: draft.paths.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 8),
-                        itemBuilder: (context, index) {
-                          final path = draft.paths[index];
-                          final name =
-                              path.replaceAll('\\', '/').split('/').last;
-                          final image = RegExp(r'\.(png|jpe?g|webp|gif)$',
-                                  caseSensitive: false)
-                              .hasMatch(name);
-                          return Container(
-                              width: 142,
-                              padding: const EdgeInsets.all(6),
-                              decoration: BoxDecoration(
-                                  color: AppColors.panelFor(theme.brightness),
-                                  border: Border.all(
-                                      color:
-                                          AppColors.outlineFor(theme.brightness)
-                                              .withValues(alpha: .6)),
-                                  borderRadius: BorderRadius.circular(12)),
-                              child: Row(children: [
-                                if (image)
-                                  ClipRRect(
-                                      borderRadius: BorderRadius.circular(6),
-                                      child: Image.file(File(path),
-                                          width: 36,
-                                          height: 48,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, __, ___) =>
-                                              const Icon(
-                                                  Icons.image_outlined))),
-                                if (!image)
-                                  const Icon(Icons.insert_drive_file_outlined,
-                                      size: 20),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                    child: Text(name,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall)),
-                                IconButton(
-                                    tooltip: _text(
-                                        context, '移除附件', 'Remove attachment'),
-                                    constraints: const BoxConstraints.tightFor(
-                                        width: 28, height: 28),
-                                    padding: EdgeInsets.zero,
-                                    onPressed: widget.enabled
-                                        ? () => draft.removeFile(path)
-                                        : null,
-                                    icon: const Icon(Icons.close, size: 16)),
-                              ]));
-                        })),
+              if (draft._attachments.isNotEmpty)
+                ComposerAttachmentStrip(
+                  attachments: draft._attachments,
+                  keyPrefix: widget.home ? 'home-assistant' : 'agent-chat',
+                  removeLabel: _text(context, '移除附件', 'Remove attachment'),
+                  onRemove: _enabled ? draft.removeAttachment : null,
+                  height: widget.home ? 88 : 76,
+                ),
               MessageComposer(
+                toolbarBackgroundColor: Colors.transparent,
                 inputKey: Key(
                     widget.home ? 'home-assistant-input' : 'agent-chat-input'),
                 controller: draft.text,
                 focusNode: _homeFocus,
+                autofocus: widget.autofocus,
                 inputWrapper: (input) => WorkspaceComposerAutocomplete(
                     key: _autocomplete,
                     client: draft.client,
@@ -683,22 +972,22 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                     allowProjectChange: widget.projectId == null,
                     projectId: widget.projectId ?? draft.referenceProjectId,
                     agent: draft.taskAgent,
-                    enabled: widget.enabled,
+                    enabled: _enabled,
                     onReference: draft.addReference,
                     onProjectSelected: draft.selectReferenceProject,
-                    onSubmit: () => unawaited(_submit()),
+                    onSubmit: widget.mobileHome ? null : () => unawaited(_submit()),
                     child: input),
                 prominent: widget.prominent,
-                enabled: widget.enabled,
+                readOnly: !_enabled,
                 maxLines: widget.maxLines ?? 4,
                 maxLength: 8000,
-                surfaceColor: widget.prominent
-                    ? Color.alphaBlend(
-                        AppColors.panelFor(theme.brightness)
-                            .withValues(alpha: .65),
-                        AppColors.screenFor(theme.brightness))
-                    : widget.home
-                        ? AppColors.screenFor(theme.brightness)
+                surfaceColor: widget.home
+                    ? AppColors.panelDeepFor(theme.brightness)
+                    : widget.prominent
+                        ? Color.alphaBlend(
+                            AppColors.panelFor(theme.brightness)
+                                .withValues(alpha: .65),
+                            AppColors.screenFor(theme.brightness))
                         : null,
                 borderColor: widget.prominent
                     ? _homeFocus.hasFocus
@@ -706,21 +995,23 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                         : AppColors.outlineFor(theme.brightness)
                             .withValues(alpha: .8)
                     : null,
-                textInputAction: TextInputAction.send,
-                hintText: widget.home
-                    ? _text(context, '有什么想推进的？',
-                        'What would you like to move forward?')
-                    : _text(context, '和助手聊聊…', 'Message your assistant…'),
-                onSubmitted: (_) => unawaited(_submit()),
+                keyboardType: widget.mobileHome ? TextInputType.multiline : null,
+                textInputAction: widget.mobileHome ? TextInputAction.newline : TextInputAction.send,
+                hintText: widget.hintText ?? (widget.home
+                    ? _text(context, '给工作区助手发消息…',
+                        'Message your workspace assistant…')
+                    : _text(context, '和助手聊聊…', 'Message your assistant…')),
+                onSubmitted: widget.mobileHome ? null : (_) => unawaited(_submit()),
+                onPaste: () => unawaited(_paste()),
                 settings: [
+                  _buildAssistantModeMenu(draft),
                   _buildSettingsMenu(draft),
                   ApprovalModeSelector(
                     key: const Key('agent-approval-mode-button'),
                     value: draft.approvalMode,
                     keyPrefix: 'agent-approval-mode',
-                    enabled: widget.enabled &&
-                        !draft.loadingModels &&
-                        !draft.savingModel,
+                    enabled:
+                        _enabled && !draft.loadingModels && !draft.savingModel,
                     saving: draft.savingApprovalMode,
                     onChanged: (mode) async {
                       try {
@@ -739,9 +1030,10 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                       key: Key(widget.home
                           ? 'home-assistant-attach'
                           : 'agent-chat-attach'),
-                      tooltip: _text(context, '添加附件', 'Add attachment'),
+                      tooltip: AppLocalizations.of(context)?.imageAttachment ??
+                          _text(context, '上传文件或图片', 'Upload file or image'),
                       style: MessageComposer.actionStyle(context),
-                      onPressed: widget.enabled && !_picking ? _pick : null,
+                      onPressed: _enabled && !_picking ? _pick : null,
                       icon: _picking
                           ? const SizedBox(
                               width: 16,
@@ -749,28 +1041,41 @@ class _WorkspaceAgentComposerState extends State<WorkspaceAgentComposer> {
                               child: CircularProgressIndicator(strokeWidth: 2))
                           : const Icon(Icons.attach_file_rounded, size: 20)),
                   const SizedBox(width: 4),
-                  IconButton.filled(
-                      key: Key(widget.home
-                          ? 'home-assistant-send'
-                          : 'agent-chat-send'),
-                      tooltip: _text(context, '发送', 'Send'),
-                      style: widget.prominent
-                          ? MessageComposer.actionStyle(context, primary: true).copyWith(
-                              backgroundColor: WidgetStateProperty.resolveWith(
-                                  (states) =>
-                                      states.contains(WidgetState.disabled)
-                                          ? accent.withValues(alpha: .10)
-                                          : accent),
-                              foregroundColor: WidgetStateProperty.resolveWith(
-                                  (states) => states
-                                          .contains(WidgetState.disabled)
-                                      ? AppColors.mutedFor(theme.brightness)
-                                      : AppColors.accentBlueOnFor(theme.brightness)),
-                              fixedSize: const WidgetStatePropertyAll(Size.square(36)),
-                              shape: WidgetStatePropertyAll(RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))))
-                          : MessageComposer.actionStyle(context, primary: true),
-                      onPressed: widget.enabled && draft.hasContent && !draft.savingModel && !draft.savingApprovalMode && !_picking ? () => unawaited(_submit()) : null,
-                      icon: Icon(widget.prominent ? Icons.arrow_upward_rounded : Icons.send_rounded, size: 20)),
+                  if (!widget.callActive && stop == null && (!draft.hasContent || _dictating))
+                    IconButton(
+                      key: Key('$actionPrefix-dictate'),
+                      tooltip: _dictating
+                          ? _text(context, '结束听写', 'Stop dictation')
+                          : _text(context, '语音输入', 'Dictate'),
+                      style: MessageComposer.actionStyle(context),
+                      onPressed: _enabled ? _dictate : null,
+                      icon: Icon(_dictating ? Icons.stop_rounded : Icons.mic_none_rounded, size: 20),
+                    ),
+                  if (stop != null || (draft.hasContent && !_dictating))
+                  TextFieldTapRegion(
+                    child: IconButton.filled(
+                      key: Key(
+                          '$actionPrefix-${stop == null ? 'send' : 'stop-reply'}'),
+                      tooltip: stop == null
+                          ? _text(context, '发送', 'Send')
+                          : AppLocalizations.of(context)?.stopReply ??
+                              _text(context, '停止回答', 'Stop reply'),
+                      style: MessageComposer.actionStyle(context, primary: true),
+                      onPressed: widget.stoppingReply
+                          ? null
+                          : stop ??
+                              (canSend ? () => unawaited(_submit()) : null),
+                      icon: widget.stoppingReply
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2))
+                          : Icon(
+                              stop != null
+                                  ? Icons.stop_rounded
+                                  : Icons.send_rounded,
+                              size: 20),
+                    ),
+                  ),
                 ],
               ),
             ]);

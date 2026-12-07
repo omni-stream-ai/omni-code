@@ -1,3 +1,5 @@
+import '../widgets/app_page_header.dart';
+import '../widgets/workspace_page_navigation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -6,6 +8,7 @@ import '../widgets/app_snack_bar.dart';
 import '../acceptance_models.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../settings/app_settings.dart';
 import '../widgets/app_card.dart';
 import '../widgets/acceptance_ui.dart';
 import '../widgets/acceptance_build_form.dart';
@@ -124,15 +127,36 @@ class _AcceptanceEnvironmentScreenState
   String mode = 'auto';
   bool loading = true, saving = false, rebuild = false;
   Object? error;
+  late final int _connectionRevision;
+  bool _targetChanged = false;
 
   @override
   void initState() {
     super.initState();
+    _connectionRevision = widget.client.connectionRevision;
+    appSettingsController.addListener(_onSettingsChanged);
     unawaited(load());
   }
 
+  void _onSettingsChanged() {
+    if (_targetChanged ||
+        widget.client.connectionRevision == _connectionRevision) {
+      return;
+    }
+    setState(() {
+      _targetChanged = true;
+      loading = false;
+    });
+  }
+
+  bool get _canUseTarget =>
+      mounted &&
+      !_targetChanged &&
+      widget.client.connectionRevision == _connectionRevision;
+
   @override
   void dispose() {
+    appSettingsController.removeListener(_onSettingsChanged);
     for (final controller in buildFields.values) {
       controller.dispose();
     }
@@ -143,12 +167,13 @@ class _AcceptanceEnvironmentScreenState
   }
 
   Future<void> load() async {
+    if (!_canUseTarget) return;
     var identifyAutomatically = false;
     try {
       final value = await widget.client.getAcceptanceEnvironment(
           widget.projectId,
           generalPurpose: widget.generalPurpose);
-      if (!mounted) return;
+      if (!_canUseTarget) return;
       setState(() {
         settings = value;
         detection = value.detection;
@@ -187,14 +212,15 @@ class _AcceptanceEnvironmentScreenState
                     value.config.buildTargets.isEmpty));
       });
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (_canUseTarget) setState(() => error = e);
     } finally {
       if (mounted) setState(() => loading = false);
     }
-    if (identifyAutomatically && mounted) await identify(automatic: true);
+    if (identifyAutomatically && _canUseTarget) await identify(automatic: true);
   }
 
   Future<void> save() async {
+    if (!_canUseTarget || saving || detecting || settings == null) return;
     if ((mode == 'image' && image.text.trim().isEmpty) ||
         (mode == 'dockerfile' && dockerfile.text.trim().isEmpty)) {
       setState(() => error = context.l10n.acceptanceEnvironmentRequired);
@@ -216,20 +242,20 @@ class _AcceptanceEnvironmentScreenState
               image: mode == 'image' ? image.text.trim() : ''),
           rebuild: rebuild,
           generalPurpose: widget.generalPurpose);
-      if (!mounted) return;
+      if (!_canUseTarget) return;
       widget.onRequirementsSaved?.call(requirements.text.trim());
       ScaffoldMessenger.of(context).showSnackBar(
           AppSnackBar(content: Text(context.l10n.acceptanceEnvironmentSaved)));
       Navigator.of(context).pop(true);
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (_canUseTarget) setState(() => error = e);
     } finally {
       if (mounted) setState(() => saving = false);
     }
   }
 
   Future<void> identify({bool automatic = false}) async {
-    if (saving || detecting) return;
+    if (!_canUseTarget || saving || detecting) return;
     setState(() {
       detecting = true;
       error = null;
@@ -242,7 +268,7 @@ class _AcceptanceEnvironmentScreenState
           requirements: requirements.text.trim(),
           currentTargets: buildTargets,
           current: buildConfiguration);
-      if (!mounted) return;
+      if (!_canUseTarget) return;
       if (automatic) {
         setState(() {
           detection = result;
@@ -312,14 +338,14 @@ class _AcceptanceEnvironmentScreenState
                       child: Text(context.l10n.acceptanceBuildApply)),
                 ],
               ));
-      if (accepted == true && mounted) {
+      if (accepted == true && _canUseTarget) {
         setState(() {
           detection = result;
           applyTargets(result.targets, result.reasoning, result.configuration);
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (_canUseTarget) {
         setState(() => error = e);
         ScaffoldMessenger.of(context).showSnackBar(AppSnackBar(
             isError: true,
@@ -332,7 +358,9 @@ class _AcceptanceEnvironmentScreenState
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => WorkspacePageNavigation(client: widget.client, projectId: widget.projectId, sessionId: widget.sessionId, child: _buildContent(context));
+
+  Widget _buildContent(BuildContext context) {
     final l = context.l10n;
     final hints = {
       'auto': l.acceptanceEnvironmentAutoHint,
@@ -341,7 +369,9 @@ class _AcceptanceEnvironmentScreenState
       'image': l.acceptanceEnvironmentImageHint
     };
     return Scaffold(
-      appBar: AppBar(
+      appBar: appPageHeader(
+          context,
+          showDrawer: true, desktopContentWidth: 728,
           title: Text(widget.generalPurpose
               ? l.projectRuntimeConfigure
               : l.acceptanceEnvironmentTitle)),
@@ -359,7 +389,9 @@ class _AcceptanceEnvironmentScreenState
                               width: double.infinity,
                               child: FilledButton.icon(
                                   key: const Key('acceptance-environment-save'),
-                                  onPressed: saving || detecting ? null : save,
+                                  onPressed: saving || detecting || _targetChanged
+                                      ? null
+                                      : save,
                                   icon: saving
                                       ? const SizedBox(
                                           width: 18,
@@ -377,7 +409,7 @@ class _AcceptanceEnvironmentScreenState
                   child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 760),
                       child: ListView(
-                        padding: const EdgeInsets.all(16),
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
                         children: [
                           AcceptanceIntro(
                               title: widget.generalPurpose
@@ -390,13 +422,15 @@ class _AcceptanceEnvironmentScreenState
                                       : l.acceptanceEnvironmentHint,
                               icon: Icons.layers_outlined),
                           const SizedBox(height: 16),
+                          if (_targetChanged)
+                            Text(l.acceptanceEnvironmentTargetChanged),
                           if (error != null) ...[
                             SelectableText(error.toString(),
                                 style: TextStyle(
                                     color:
                                         Theme.of(context).colorScheme.error)),
                             const SizedBox(height: 12),
-                            if (settings == null)
+                            if (settings == null && !_targetChanged)
                               TextButton(onPressed: load, child: Text(l.retry)),
                           ],
                           if (settings != null) ...[
@@ -408,7 +442,7 @@ class _AcceptanceEnvironmentScreenState
                                       ? null
                                       : requirements,
                                   onIdentify: () => identify(),
-                                  busy: saving || detecting,
+                                  busy: saving || detecting || _targetChanged,
                                   detecting: detecting,
                                   selectedDirectory: selectedDirectory,
                                   onSelectTarget: selectTarget,
@@ -419,6 +453,8 @@ class _AcceptanceEnvironmentScreenState
                               const SizedBox(height: 16),
                             ],
                             AppCard(
+                                flat: true,
+                                padding: EdgeInsets.zero,
                                 child: Column(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,

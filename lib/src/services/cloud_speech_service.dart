@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -11,14 +12,49 @@ import '../l10n/app_locale.dart';
 import '../plugins/speech_plugin_models.dart';
 import '../plugins/speech_plugin_registry.dart';
 import '../settings/app_settings.dart';
+import 'mcp_speech_client.dart';
+import 'realtime_socket.dart';
+import 'speech_upload_filter.dart';
+import 'realtime_socket_io.dart'
+    if (dart.library.html) 'realtime_socket_web.dart' as transport;
+import 'volcengine_sauc_protocol.dart';
 
 class CloudSpeechService {
-  CloudSpeechService({http.Client? httpClient})
-      : _httpClient = httpClient ?? http.Client();
+  CloudSpeechService({
+    http.Client? httpClient,
+    BridgeRealtimeWebSocketConnector? connector,
+  })  : _httpClient = httpClient ?? http.Client(),
+        _connector = connector ?? transport.connectRealtimeSocket;
 
   final http.Client _httpClient;
+  final BridgeRealtimeWebSocketConnector _connector;
+
+  static final _dashScopeResultHostPattern = RegExp(
+    r'^dashscope-result-[a-z0-9-]+\.oss-[a-z0-9-]+\.aliyuncs\.com$',
+    caseSensitive: false,
+  );
 
   Future<String> transcribeAudio(File audioFile) async {
+    if (!appSettingsController.settings.trimAsrSilence) {
+      return _transcribeAudio(audioFile);
+    }
+    final original = await audioFile.readAsBytes();
+    final audio = await compactSpeechWav(original);
+    if (audio == null) {
+      throw StateError(currentL10n().voiceTranscriptionNoResult);
+    }
+    if (identical(audio, original)) return _transcribeAudio(audioFile);
+    final staging = await Directory.systemTemp.createTemp('omni-asr-');
+    try {
+      final file =
+          await File('${staging.path}/recording.wav').writeAsBytes(audio);
+      return await _transcribeAudio(file);
+    } finally {
+      await staging.delete(recursive: true);
+    }
+  }
+
+  Future<String> _transcribeAudio(File audioFile) async {
     final settings = appSettingsController.settings;
     final batchPlugin = speechPluginRegistry.selectedPluginForCapability(
       SpeechPluginCapability.batchAsr,
@@ -68,6 +104,9 @@ class CloudSpeechService {
       throw StateError(
           'Selected plugin does not support batch ASR: ${manifest.id}');
     }
+    if (config.eventMap['protocol'] == dashScopeHarnessMcpProtocol) {
+      throw Exception(currentL10n().voiceHarnessMcpAsrUnsupported);
+    }
     final contentType = config.requestContentType.isNotEmpty
         ? config.requestContentType
         : 'multipart/form-data';
@@ -94,13 +133,230 @@ class CloudSpeechService {
           config: config,
         );
       case SpeechPluginTransport.realtimeWebsocket:
+        if (config.usesVolcengineSauc) {
+          return _transcribeDoubaoRecording(audioFile, manifest, config);
+        }
         throw StateError(
           'Realtime websocket plugins do not support batch ASR: ${manifest.id}',
+        );
+      case SpeechPluginTransport.mcpStreamableHttp:
+        return _transcribeWithMcpPlugin(
+          audioFile,
+          manifest: manifest,
+          config: config,
         );
       case SpeechPluginTransport.metadataOnly:
         throw StateError(
           'Selected batch ASR plugin is metadata-only: ${manifest.id}',
         );
+    }
+  }
+
+  Future<String> _transcribeWithMcpPlugin(
+    File audioFile, {
+    required SpeechPluginManifest manifest,
+    required SpeechPluginCapabilityConfig config,
+  }) async {
+    final bytes = await audioFile.readAsBytes();
+    final format = audioFile.path.split('.').lastOrNull ?? 'wav';
+    final apiKey = speechPluginRegistry.effectiveApiKeyForManifest(manifest);
+    _validateMcpApiKey(apiKey);
+    final settings =
+        speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
+    final client = McpSpeechClient(httpClient: _httpClient);
+    String text;
+    try {
+      text = await client.transcribe(
+        endpoint: Uri.parse(config.baseUrl),
+        apiKey: apiKey,
+        audio: bytes,
+        format: format,
+        model: config.model,
+        toolName: settings[SpeechPluginSettingFieldKey.toolName.id] ?? '',
+        language: _mcpLanguageHint(),
+      );
+    } catch (error) {
+      throw Exception(currentL10n().voiceMcpFailed(error));
+    }
+    if (text.trim().isEmpty) {
+      throw StateError(currentL10n().voiceTranscriptionNoResult);
+    }
+    return text.trim();
+  }
+
+  Future<SynthesizedSpeech> _synthesizeWithMcpPlugin(
+    String text, {
+    required SpeechPluginManifest manifest,
+    required SpeechPluginCapabilityConfig config,
+  }) async {
+    final input = _sanitizeBridgeLocalTtsInput(text);
+    if (input.isEmpty) {
+      throw Exception(
+        currentL10n().ttsFailed('Text contains no speakable characters.'),
+      );
+    }
+    final apiKey = speechPluginRegistry.effectiveApiKeyForManifest(manifest);
+    _validateMcpApiKey(apiKey);
+    final settings =
+        speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
+    final client = McpSpeechClient(httpClient: _httpClient);
+    McpSpeechAudio audio;
+    try {
+      audio = await client.synthesize(
+        endpoint: Uri.parse(config.baseUrl),
+        apiKey: apiKey,
+        text: input,
+        format: 'wav',
+        model: config.model,
+        voice: config.voice,
+        toolName: settings[SpeechPluginSettingFieldKey.toolName.id] ?? '',
+        language: _mcpLanguageHint(),
+      );
+    } catch (error) {
+      throw Exception(currentL10n().voiceMcpFailed(error));
+    }
+    final bytes = audio.bytes;
+    if (bytes != null && bytes.isNotEmpty) {
+      return SynthesizedSpeech(bytes: bytes, contentType: audio.contentType);
+    }
+    final url = audio.url?.trim() ?? '';
+    if (url.isEmpty) {
+      throw Exception(currentL10n().ttsAudioLinkUnavailable);
+    }
+    final uri = _validatedPluginAudioUri(url, isQwen: true);
+    return _downloadPluginAudioUri(uri);
+  }
+
+  String _mcpLanguageHint() {
+    return switch (appSettingsController.settings.appLanguage) {
+      'zh' => 'zh',
+      'en' => 'en',
+      _ => '',
+    };
+  }
+
+  void _validateMcpApiKey(String apiKey) {
+    final key = apiKey.trim();
+    if (key.isEmpty) {
+      throw Exception(currentL10n().voiceMcpApiKeyRequired);
+    }
+    if (key.toLowerCase().startsWith('sk-sp-')) {
+      throw Exception(currentL10n().voiceHarnessMcpKeyRequired);
+    }
+  }
+
+  Future<String> _transcribeDoubaoRecording(
+    File audioFile,
+    SpeechPluginManifest manifest,
+    SpeechPluginCapabilityConfig config,
+  ) async {
+    final apiKey = speechPluginRegistry.effectiveApiKeyForManifest(manifest);
+    if (apiKey.isEmpty) {
+      throw StateError('Volcengine speech API key is required.');
+    }
+    final settings =
+        speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
+    final resourceId =
+        config.settingValue(SpeechPluginSettingFieldKey.resourceId, settings);
+    final audio = await audioFile.readAsBytes();
+    if (audio.length <= 44) throw const FormatException('Empty WAV recording.');
+
+    final uri = Uri.tryParse(config.websocketUrl ?? '');
+    if (uri == null || uri.scheme != 'wss' || uri.host.isEmpty) {
+      throw const FormatException('Volcengine ASR requires a valid WSS URL.');
+    }
+    final pendingSocket = _connector(
+      uri,
+      headers: {
+        'X-Api-Key': apiKey,
+        'X-Api-Resource-Id': resourceId,
+        'X-Api-Request-Id': _uuidV4(),
+      },
+    );
+    final socket =
+        await pendingSocket.timeout(const Duration(seconds: 10), onTimeout: () {
+      unawaited(pendingSocket
+          .then((lateSocket) => lateSocket.close())
+          .catchError((Object _) {}));
+      throw TimeoutException('Volcengine ASR connection timed out.');
+    });
+    final messages = StreamIterator(socket.messages);
+    try {
+      // The recorder produces 16 kHz, mono, 16-bit WAV. Send ~200 ms per frame.
+      const chunkSize = 16000 * 2 ~/ 5;
+      socket.add(encodeSaucRequest({
+        'audio': {
+          'format': 'wav',
+          'codec': 'raw',
+          'rate': 16000,
+          'bits': 16,
+          'channel': 1
+        },
+        'request': {
+          'model_name': config.model,
+          'enable_itn': true,
+          'enable_punc': true,
+          'result_type': 'full',
+        },
+      }, sequence: 1));
+      if (!await messages.moveNext().timeout(const Duration(seconds: 10))) {
+        throw StateError(
+            'Volcengine ASR disconnected before accepting the request.');
+      }
+      final ack = decodeSaucResponse(messages.current);
+      if (ack == null || ack.isLast) {
+        throw const FormatException('Missing Volcengine ASR acknowledgement.');
+      }
+
+      Future<String> readTranscript() async {
+        var text = '';
+        while (await messages.moveNext()) {
+          final response = decodeSaucResponse(messages.current);
+          if (response == null) continue;
+          final result = response.payload['result'];
+          if (result case {'text': final String transcript}
+              when transcript.trim().isNotEmpty) {
+            text = transcript.trim();
+          }
+          if (response.isLast) {
+            if (text.isEmpty) {
+              throw StateError('No speech detected in the recording.');
+            }
+            return text;
+          }
+        }
+        throw StateError(
+            'Volcengine ASR disconnected before returning a final result.');
+      }
+
+      var sending = true;
+      Future<String> sendAudio(Future<String> transcript) async {
+        var sequence = 2;
+        for (var offset = 0;
+            sending && offset < audio.length;
+            offset += chunkSize) {
+          final end = min(offset + chunkSize, audio.length);
+          socket.add(encodeSaucAudio(
+            Uint8List.sublistView(audio, offset, end),
+            isLast: end == audio.length,
+            sequence: sequence++,
+          ));
+          if (end < audio.length) {
+            await Future<void>.delayed(const Duration(milliseconds: 200));
+          }
+        }
+        return transcript.timeout(const Duration(seconds: 30));
+      }
+
+      final transcript = readTranscript();
+      try {
+        return await Future.any([transcript, sendAudio(transcript)]);
+      } finally {
+        sending = false;
+      }
+    } finally {
+      await messages.cancel();
+      await socket.close();
     }
   }
 
@@ -133,6 +389,12 @@ class CloudSpeechService {
       case SpeechPluginTransport.realtimeWebsocket:
         throw StateError(
           'Realtime websocket plugins do not support TTS: ${manifest.id}',
+        );
+      case SpeechPluginTransport.mcpStreamableHttp:
+        return _synthesizeWithMcpPlugin(
+          text,
+          manifest: manifest,
+          config: config,
         );
       case SpeechPluginTransport.metadataOnly:
         throw StateError(
@@ -588,7 +850,9 @@ class CloudSpeechService {
     );
     final settings =
         speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
-    final speaker = settings['resource_id'] ?? '';
+    final speaker = config.voice.isNotEmpty
+        ? config.voice
+        : settings[SpeechPluginSettingFieldKey.resourceId.id] ?? '';
     _resolveTtsBodyVars(body, input, speaker);
 
     final headers = _buildJsonRequestHeaders(manifest, config, apiKey);
@@ -598,28 +862,56 @@ class CloudSpeechService {
       body: jsonEncode(body),
     );
 
-    if (response.statusCode < 200 || response.statusCode >= 300) {
+    if (config.responseAudioUrlPath.isNotEmpty) {
+      return _downloadPluginTtsAudio(
+        response,
+        config.responseAudioUrlPath,
+        isQwen: manifest.id == qwenSpeechManifest.id,
+        apiKey: apiKey,
+      );
+    }
+
+    final isDoubao = manifest.id == doubaoSpeechManifest.id;
+    final success = response.statusCode >= 200 && response.statusCode < 300;
+    if (!success && !isDoubao) {
       throw Exception(
         'TTS request failed (${response.statusCode}): ${response.body}',
       );
     }
 
-    final lines = const LineSplitter().convert(response.body);
+    final responseText = isDoubao
+        ? utf8.decode(response.bodyBytes, allowMalformed: true)
+        : response.body;
+    final lines = LineSplitter.split(responseText);
     final audioChunks = <List<int>>[];
     for (final line in lines) {
       final trimmed = line.trim();
       if (trimmed.isEmpty) continue;
+      final Object? payload;
       try {
-        final payload = jsonDecode(trimmed) as Map<String, dynamic>;
-        final base64Audio = payload['data'] as String?;
-        if (base64Audio != null && base64Audio.isNotEmpty) {
-          audioChunks.add(base64Decode(base64Audio.trim()));
+        payload = jsonDecode(trimmed);
+      } on FormatException {
+        continue;
+      }
+      if (payload is! Map<String, dynamic>) continue;
+
+      if (isDoubao) {
+        // Volcengine can report a synthesis failure in an HTTP 200 response.
+        final code = payload['code']?.toString();
+        if (!success || (code != null && code != '0' && code != '20000000')) {
+          throw _doubaoTtsFailure(response, apiKey, payload: payload);
         }
-      } catch (_) {
+      }
+      final base64Audio = payload['data'];
+      if (base64Audio is! String || base64Audio.trim().isEmpty) continue;
+      try {
+        audioChunks.add(base64Decode(base64Audio.trim()));
+      } on FormatException {
         continue;
       }
     }
     if (audioChunks.isEmpty) {
+      if (isDoubao) throw _doubaoTtsFailure(response, apiKey);
       throw Exception('TTS response contains no audio data.');
     }
     final totalLength =
@@ -634,6 +926,115 @@ class CloudSpeechService {
       bytes: merged,
       contentType: 'audio/mpeg',
     );
+  }
+
+  Exception _doubaoTtsFailure(
+    http.Response response,
+    String apiKey, {
+    Map<String, dynamic> payload = const {},
+  }) {
+    final l10n = currentL10n();
+    final success = response.statusCode >= 200 && response.statusCode < 300;
+    final code = payload['code']?.toString();
+    final logId = response.headers['x-tt-logid'];
+    final rawMessage = payload['message'];
+    var message = rawMessage is String ? rawMessage.trim() : '';
+    if (message
+        .toLowerCase()
+        .contains('resource id is mismatched with speaker')) {
+      message = l10n.doubaoTtsVoiceResourceMismatch;
+    } else if (message.isEmpty && success && payload.isEmpty) {
+      message = l10n.ttsAudioDataMissing;
+    }
+    var detail = [
+      if (message.isNotEmpty) message,
+      if (!success) 'HTTP ${response.statusCode}',
+      if (code != null) 'code=$code',
+      if (logId != null && logId.isNotEmpty) 'X-Tt-Logid=$logId',
+    ].join(' · ');
+    if (apiKey.isNotEmpty) detail = detail.replaceAll(apiKey, '[filtered]');
+    detail = detail.replaceAll(
+      RegExp(r'https?://\S+', caseSensitive: false),
+      '[URL]',
+    );
+    return Exception(l10n.ttsFailed(detail));
+  }
+
+  Future<SynthesizedSpeech> _downloadPluginTtsAudio(
+    http.Response response,
+    String audioUrlPath, {
+    required bool isQwen,
+    required String apiKey,
+  }) async {
+    final l10n = currentL10n();
+    var payload = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(response.body);
+      if (decoded is Map<String, dynamic>) payload = decoded;
+    } on FormatException {
+      // Some upstream errors return HTML or plain text.
+    }
+
+    final success = response.statusCode >= 200 && response.statusCode < 300;
+    final code = payload['code'];
+    final requestId = payload['request_id'];
+    final message = payload['message'];
+    if (!success || (isQwen && code is String && code.isNotEmpty)) {
+      var detail = [
+        if (!success) 'HTTP ${response.statusCode}',
+        if (code is String && code.isNotEmpty) code,
+        if (message is String && message.isNotEmpty) message,
+        if (requestId is String && requestId.isNotEmpty)
+          'request_id=$requestId',
+      ].join(' · ');
+      if (apiKey.isNotEmpty) detail = detail.replaceAll(apiKey, '[filtered]');
+      detail = detail.replaceAll(
+        RegExp(r'https?://\S+', caseSensitive: false),
+        '[URL]',
+      );
+      throw Exception(l10n.ttsFailed(detail));
+    }
+
+    final value = _extractNestedJsonValue(payload, audioUrlPath);
+    final uri = _validatedPluginAudioUri(
+      value is String ? value : '',
+      isQwen: isQwen,
+    );
+    return _downloadPluginAudioUri(uri);
+  }
+
+  Uri _validatedPluginAudioUri(String raw, {required bool isQwen}) {
+    var url = Uri.tryParse(raw.trim());
+    // DashScope sometimes signs an HTTP URL for a results bucket. The same
+    // signed path and query work over HTTPS.
+    if (isQwen &&
+        url != null &&
+        url.scheme == 'http' &&
+        _dashScopeResultHostPattern.hasMatch(url.host) &&
+        !url.hasPort) {
+      url = url.replace(scheme: 'https');
+    }
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.host.isEmpty ||
+        url.userInfo.isNotEmpty) {
+      throw Exception(currentL10n().ttsAudioLinkUnavailable);
+    }
+    return url;
+  }
+
+  Future<SynthesizedSpeech> _downloadPluginAudioUri(Uri url) async {
+    // Download the signed URL without the API key used for synthesis.
+    final audio =
+        await _httpClient.get(url).timeout(const Duration(seconds: 20));
+    if (audio.statusCode < 200 ||
+        audio.statusCode >= 300 ||
+        audio.bodyBytes.isEmpty) {
+      throw Exception(
+        currentL10n().ttsAudioDownloadFailed(audio.statusCode),
+      );
+    }
+    return SynthesizedSpeech(bytes: audio.bodyBytes, contentType: 'audio/wav');
   }
 
   Future<SynthesizedSpeech> _synthesizeWithOpenAiCompatiblePlugin(
@@ -733,41 +1134,10 @@ class CloudSpeechService {
     }
     final overrides =
         speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
-    final modelKey = modelSettingFieldKeyForCapability(capability);
-    final resolved = base.copyWith(
-      model: overrides[modelKey.id] ??
-          overrides[SpeechPluginSettingFieldKey.model.id] ??
-          base.model,
-      baseUrl:
-          overrides[SpeechPluginSettingFieldKey.baseUrl.id] ?? base.baseUrl,
-      path: overrides[SpeechPluginSettingFieldKey.path.id] ?? base.path,
-      websocketUrl: overrides[SpeechPluginSettingFieldKey.websocketUrl.id] ??
-          base.websocketUrl,
-      authHeader: overrides[SpeechPluginSettingFieldKey.authHeader.id] ??
-          base.authHeader,
-      authScheme: overrides[SpeechPluginSettingFieldKey.authScheme.id] ??
-          base.authScheme,
-    );
-
+    final resolved = base.withSettingOverrides(capability, overrides);
     for (final field in manifest.settingFieldsForCapability(capability)) {
-      final value = switch (field.key) {
-        SpeechPluginSettingFieldKey.model ||
-        SpeechPluginSettingFieldKey.batchAsrModel ||
-        SpeechPluginSettingFieldKey.ttsModel =>
-          resolved.model.trim(),
-        SpeechPluginSettingFieldKey.baseUrl => resolved.baseUrl.trim(),
-        SpeechPluginSettingFieldKey.path => resolved.path?.trim() ?? '',
-        SpeechPluginSettingFieldKey.websocketUrl =>
-          resolved.websocketUrl?.trim() ?? '',
-        SpeechPluginSettingFieldKey.resourceId =>
-          (overrides[field.key.id] ?? resolved.eventMap[field.key.id] ?? '')
-              .trim(),
-        SpeechPluginSettingFieldKey.authHeader =>
-          resolved.authHeader?.trim() ?? '',
-        SpeechPluginSettingFieldKey.authScheme =>
-          resolved.authScheme?.trim() ?? '',
-      };
-      if (field.required && value.isEmpty) {
+      if (speechSettingFieldIsRequired(field, overrides) &&
+          resolved.settingValue(field.key, overrides).isEmpty) {
         throw Exception(
           'Plugin setting required: ${field.localizedLabel(_pluginLocaleTag())}',
         );

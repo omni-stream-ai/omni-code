@@ -667,9 +667,10 @@ jobs:
           license_sha=$(sha256sum ../LICENSE | awk '{print $1}')
 
           bash ../scripts/generate-aur-bin.sh "${VERSION}" "${GITHUB_REPOSITORY}" "${license_sha}" "${linux_x86_sha}" .
+          cp ../assets/app-icon.svg ./omni-code.svg
           cp ../web/icons/Icon-512.png ./omni-code.png
 
-          git add PKGBUILD .SRCINFO omni-code.desktop omni-code.png
+          git add PKGBUILD .SRCINFO omni-code.desktop omni-code.svg omni-code.png
           if git diff --cached --quiet; then
             echo "No AUR changes to commit."
             exit 0

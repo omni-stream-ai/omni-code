@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Material 3 动效预览 · Omni Code</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --surface: #fefefc;
+    --panel: #f3f5e9;
+    --ink: #1a1c16;
+    --muted: #44483d;
+    --line: #c4c8ba;
+    --accent: #4a662d;
+    --selected: #dbe7c8;
+    font: 15px/1.55 "Noto Sans CJK SC", "PingFang SC", sans-serif;
+    background: var(--surface);
+    color: var(--ink);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --surface: #12140e;
+      --panel: #262922;
+      --ink: #e2e3d8;
+      --muted: #c4c8ba;
+      --line: #75796c;
+      --accent: #b0d18b;
+      --selected: #404a34;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { max-width: 1056px; padding: 24px clamp(16px, 4vw, 48px); margin: auto; }
+  header, .actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+  h1 { font-size: clamp(25px, 4vw, 34px); margin: 0; font-weight: 650; }
+  h2 { font-size: 20px; margin: 0; }
+  p { margin: 0; }
+  .choices { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 18px; }
+  button { border: 1px solid var(--line); color: inherit; background: var(--surface); font: inherit; border-radius: 20px; padding: 7px 14px; min-height: 42px; cursor: pointer; }
+  button[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); font-weight: 600; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+  label { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); }
+  .demo { border: 1px solid var(--line); border-radius: 18px; background: var(--panel); overflow: hidden; }
+  .actions { padding: 15px 18px; border-bottom: 1px solid var(--line); }
+  .demo-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+  #change { background: var(--selected); border-color: transparent; }
+  #timing { color: var(--muted); font-variant-numeric: tabular-nums; padding: 10px 18px; }
+  .canvas { padding: 12px 12px 0; }
+  .scene {
+    background-color: #fefefc;
+    width: min(100%, var(--limit, clamp(230px, 35svh, 334px)));
+    aspect-ratio: var(--ratio, 390 / 832);
+    margin: auto;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px #75796c60;
+  }
+  .scene.desktop { --limit: 740px; }
+  .snapshot, .layer { display: block; position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .layer { transition: opacity var(--duration) var(--easing), transform var(--duration) var(--easing); }
+  .scrim { background: #000; opacity: 0; transition: opacity var(--duration) var(--easing); }
+  .open .scrim { opacity: .28; }
+  .drawer { inset: 4.447% 0 0 18.462%; width: auto; height: auto; overflow: hidden; transform: translateX(100%); }
+  .drawer .snapshot { inset: -4.654% 0 0 -22.643%; width: 122.643%; height: 104.654%; }
+  .sheet { inset: 57.933% 0 0; width: auto; height: auto; overflow: hidden; border-radius: 18px 18px 0 0; transform: translateY(100%); }
+  .sheet .snapshot { top: -137.714%; height: 237.714%; }
+  .picker { inset: 27.8846% 0 0; width: auto; height: auto; border-radius: 18px 18px 0 0; overflow: hidden; opacity: 0; transform: translateY(8px); }
+  .picker .snapshot { top: -38.667%; height: 138.667%; }
+  .project-picker .picker { transform: none; opacity: 1; }
+  .project-picker .sheet { opacity: 0; }
+  .popover { inset: 6.223% 1.111% 36% 68.333%; width: auto; height: auto; overflow: hidden; border-radius: 9px; opacity: 0; transform: translateY(-5px) scale(.98); transform-origin: top right; }
+  .popover .snapshot { inset: -10.77% 0 0 -223.636%; width: 327.273%; height: 173.077%; }
+  .open .drawer, .open .sheet, .open .popover, .open .overlay, .open .route, .open .draft {
+    transform: none;
+    opacity: 1;
+  }
+  .overlay { opacity: 0; transform: scale(.98); }
+  .case-route { background: #fefefc; }
+  .route-shell { clip-path: polygon(0 0, 100% 0, 100% 4.762%, 16.25% 4.762%, 16.25% 100%, 0 100%); }
+  .route, .route-origin { clip-path: inset(4.762% 0 0 16.25%); transition: opacity var(--phase) var(--easing); }
+  .route { opacity: 0; }
+  .route-origin { opacity: 1; transition-delay: var(--offset); }
+  .open .route-origin { opacity: 0; transition-delay: 0ms; }
+  .open .route { transition-delay: var(--offset); }
+  .case-composer { background: #fefefc; }
+  .draft { opacity: 0; }
+  .draft-content { clip-path: inset(49.505% 0 0); }
+  .draft-attachment { clip-path: inset(0 0 56.436%); transform: translateY(7px); }
+  .open .draft-attachment { transform: none; opacity: 1; }
+  .rail-left { opacity: 0; clip-path: inset(4.762% 83.75% 0 0); }
+  .open .rail-left { opacity: 1; clip-path: inset(4.762% 95% 0 0); }
+  .rail-right { opacity: 0; transform: translateX(11.25%); clip-path: inset(4.762% 0 0 5%); }
+  .open .rail-right { opacity: 1; transform: none; }
+  .rail-left { transition: opacity var(--duration) var(--easing), clip-path var(--duration) var(--easing); }
+  .modal { inset: 26.31% auto auto 30.31%; width: 42.66%; height: 47.5%; border-radius: 10px; overflow: hidden; opacity: 0; transform: scale(.96); }
+  .modal .snapshot { inset: -55.39% auto auto -71.06%; width: 234.43%; height: 210.53%; }
+  .open .modal { opacity: 1; transform: none; }
+  .case-dialog.open .scrim { opacity: .6; }
+  .message-status { opacity: 0; }
+  .open .message-status { opacity: 1; }
+  .feedback { inset: 22.4% 15.25% auto auto; width: 17%; height: 4%; border: 1px solid #4a662d; background: #4a662d20; border-radius: 18px; opacity: 0; }
+  .open .feedback { opacity: 1; }
+  html.instant .scene * { transition: none !important; }
+  @media (prefers-reduced-motion: reduce) {
+    .scene * { transition: none !important; }
+  }
+</style>
+<main>
+  <header>
+    <h1>Material 3 动效预览</h1>
+    <label><input type="checkbox" id="reduce"> 减少动态效果</label>
+  </header>
+  <nav class="choices" aria-label="动效场景"></nav>
+  <section class="demo" aria-labelledby="case-title">
+    <div class="actions">
+      <h2 id="case-title"></h2>
+      <div class="demo-buttons">
+        <button id="nested" type="button" hidden>选择项目</button>
+        <button id="change" type="button"></button>
+      </div>
+    </div>
+    <div class="canvas">
+      <div class="scene" aria-hidden="true"></div>
+    </div>
+    <p id="timing"></p>
+    <p id="state" role="status" style="position:absolute;clip-path:inset(50%);"></p>
+  </section>
+</main>
+<script type="application/json" id="motion-spec">
+{
+  "durations": {"short-2":100,"short-3":150,"short-4":200,"medium-1":250,"medium-2":300,"medium-3":350,"medium-4":400},
+  "easings": {
+    "standard": [0.2,0,0,1],
+    "standard-decelerate": [0,0,0,1],
+    "standard-accelerate": [0.3,0,1,1],
+    "emphasized-decelerate": [0.05,0.7,0.1,1],
+    "emphasized-accelerate": [0.3,0,0.8,0.15]
+  },
+  "cases": [
+    {"id":"controls","title":"控件反馈","enter":["short-2","standard"],"exit":["short-2","standard"],"on":"突出筛选","off":"清除突出","description":"按钮和焦点状态只过渡表面色或描边，按下即时响应。","reduced":"表面色与焦点描边即时更新。","source":"home-1"},
+    {"id":"composer","title":"输入与附件","enter":["short-4","standard"],"exit":["short-4","standard"],"on":"添加截图","off":"移除截图","description":"附件区向上展开，输入框底边、光标与键盘焦点保持稳定。听写与发送在同一位置切换。","reduced":"附件区即时更新，保留输入焦点。","source":"home-body-review-assistant"},
+    {"id":"rail","title":"桌面侧栏","enter":["medium-1","standard"],"exit":["medium-1","standard"],"on":"收起侧栏","off":"展开侧栏","description":"侧栏宽度和正文边界一起移动，导航图标保持中心线，标签在侧栏内过渡。","reduced":"侧栏和正文边界即时对齐。","source":"home-c-rail"},
+    {"id":"drawer","title":"手机导航抽屉","enter":["medium-3","emphasized-decelerate"],"exit":["short-4","emphasized-accelerate"],"on":"打开导航","off":"收起导航","description":"抽屉从当前右侧入口滑入，遮罩随抽屉淡入。关闭后焦点回到入口。","reduced":"抽屉与遮罩即时显示或隐藏。","source":"mobile-home-navigation-shared-drawer"},
+    {"id":"sheet","title":"筛选与项目面板","enter":["medium-4","emphasized-decelerate"],"exit":["short-4","emphasized-accelerate"],"on":"打开筛选","off":"关闭筛选","description":"面板从底边进入，遮罩单独淡入。筛选与项目选择之间在面板内切换，返回时保留草稿。","reduced":"直接切换面板和内容，保留焦点与已选项。","source":"home-mobile-filter-sheet-overlay"},
+    {"id":"popover","title":"菜单与状态浮层","enter":["short-4","standard-decelerate"],"exit":["short-3","standard-accelerate"],"on":"查看会话状态","off":"关闭状态浮层","description":"浮层从触发位置淡入并轻微展开。桌面背景可见，关闭后返回触发按钮。","reduced":"浮层即时开关，关闭后返回触发按钮。","source":"n10136"},
+    {"id":"image","title":"全屏图片查看器","enter":["medium-2","emphasized-decelerate"],"exit":["short-4","emphasized-accelerate"],"on":"打开图片","off":"关闭图片","description":"遮罩与图片预览区淡入并轻微缩放，沿用消息原图和原比例。关闭后回到缩略图。","reduced":"即时进入或退出预览，保留手势缩放功能。","source":"supp-session-image-fullscreen-md-stage"},
+    {"id":"dialog","title":"确认对话框","enter":["medium-2","emphasized-decelerate"],"exit":["short-4","emphasized-accelerate"],"on":"打开确认框","off":"关闭确认框","description":"对话框与遮罩一起淡入，表面从中心轻微放大。打开时聚焦标题或取消操作。","reduced":"即时显示对话框，保留同样的焦点顺序。","source":"supp-settings-device-revoke-dd-61"},
+    {"id":"message","title":"会话状态反馈","enter":["short-3","standard"],"exit":["short-3","standard"],"on":"显示发送失败","off":"恢复待发送","description":"在原来一条消息的位置更新状态。错误文案和重试入口立即可用，只有提示表面过渡。","reduced":"即时显示错误和重试入口。","source":"session-design-67"},
+    {"id":"route","title":"同级页面切换","enter":["medium-2","standard"],"exit":["medium-2","standard"],"on":"切到项目","off":"回到首页","description":"共用窗口栏和侧栏保持稳定，正文用淡出再淡入过渡，保留各页滚动位置。","reduced":"正文即时切换，保持导航选中态与焦点。","source":"supp-projects-dl"}
+  ]
+}
+</script>
+<script>
+  const spec = JSON.parse(document.querySelector('#motion-spec').textContent)
+  const choices = document.querySelector('.choices')
+  const stage = document.querySelector('.scene')
+  const title = document.querySelector('#case-title')
+  const timing = document.querySelector('#timing')
+  const state = document.querySelector('#state')
+  const change = document.querySelector('#change')
+  const reduce = document.querySelector('#reduce')
+  const nested = document.querySelector('#nested')
+  const assetRoot = 'previews/material3-final/'
+  let current
+  let opened = false
+  let pickingProject = false
+
+  function snapshot(name, extra = '') {
+    const image = new Image()
+    image.src = assetRoot + name + '.png'
+    image.alt = ''
+    image.className = 'snapshot ' + extra
+    return image
+  }
+
+  function layer(name, image) {
+    const node = document.createElement('div')
+    node.className = 'layer ' + name
+    if (image) node.append(snapshot(image))
+    return node
+  }
+
+  const scenes = {
+    controls: () => [snapshot('home-1'), layer('feedback')],
+    composer: () => [
+      snapshot('motion-composer-empty'), layer('draft draft-content', 'motion-composer-draft'),
+      layer('draft draft-attachment', 'motion-composer-draft')
+    ],
+    rail: () => [
+      snapshot('home-body-review'), layer('rail-left', 'motion-rail-folded'),
+      layer('rail-right', 'motion-rail-folded')
+    ],
+    drawer: () => [snapshot('home-1'), layer('scrim'), layer('drawer', 'motion-mobile-drawer')],
+    sheet: () => [
+      snapshot('home-1'), layer('scrim'), layer('sheet', 'home-mobile-filter-sheet'),
+      layer('picker', 'motion-project-picker')
+    ],
+    popover: () => [snapshot('motion-status-closed'), layer('popover', 'n10036')],
+    image: () => [snapshot('inline-media-sent'), layer('overlay', 'supp-session-image-fullscreen-md')],
+    dialog: () => [snapshot('motion-dialog-closed'), layer('scrim'), layer('modal', 'motion-dialog-open')],
+    message: () => [snapshot('session-design-0'), layer('message-status', 'motion-message-failed')],
+    route: () => [
+      snapshot('home-body-review', 'route-shell'), layer('route-origin', 'home-body-review'), layer('route', 'motion-projects')
+    ],
+  }
+  const easings = {
+    standard: '标准',
+    'standard-decelerate': '标准减速',
+    'standard-accelerate': '标准加速',
+    'emphasized-decelerate': '强调减速',
+    'emphasized-accelerate': '强调加速',
+  }
+  const desktop = {composer: '760 / 202', rail: '1280 / 840', popover: '1440 / 900', dialog: '1280 / 840', route: '1280 / 840'}
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)')
+  function updateReduced() {
+    const instant = reduce.checked || reducedMotion.matches
+    document.documentElement.classList.toggle('instant', instant)
+    if (instant) {
+      timing.textContent = '减少动态效果 · ' + current.reduced
+      return
+    }
+    const [enter, enterCurve] = current.enter
+    const [exit, exitCurve] = current.exit
+    timing.textContent = `进入 ${spec.durations[enter]} ms · ${easings[enterCurve]} / 退出 ${spec.durations[exit]} ms · ${easings[exitCurve]}　${current.description}`
+  }
+  function select(item) {
+    current = item
+    opened = false
+    pickingProject = false
+    nested.hidden = true
+    nested.textContent = '选择项目'
+    stage.className = 'scene' + (desktop[item.id] ? ' desktop' : '') + ' case-' + item.id
+    stage.style.setProperty('--ratio', desktop[item.id] || (['image', 'message'].includes(item.id) ? '390 / 844' : '390 / 832'))
+    stage.replaceChildren(...scenes[item.id]())
+    title.textContent = item.title
+    change.textContent = item.on
+    for (const button of choices.children) button.setAttribute('aria-pressed', String(button.dataset.case === item.id))
+    updateReduced()
+  }
+  function setTiming([duration, easing]) {
+    const milliseconds = spec.durations[duration]
+    stage.style.setProperty('--duration', milliseconds + 'ms')
+    stage.style.setProperty('--offset', milliseconds * .35 + 'ms')
+    stage.style.setProperty('--phase', milliseconds * .65 + 'ms')
+    stage.style.setProperty('--easing', 'cubic-bezier(' + spec.easings[easing].join(',') + ')')
+  }
+  function toggleProject() {
+    pickingProject = !pickingProject
+    setTiming(['short-4', 'standard'])
+    stage.classList.toggle('project-picker', pickingProject)
+    nested.textContent = pickingProject ? '返回筛选' : '选择项目'
+    state.textContent = nested.textContent
+  }
+  function toggle() {
+    opened = !opened
+    if (pickingProject) toggleProject()
+    setTiming(opened ? current.enter : current.exit)
+    stage.classList.toggle('open', opened)
+    nested.hidden = !opened || current.id !== 'sheet'
+    change.textContent = opened ? current.off : current.on
+    state.textContent = current.title + (opened ? ' · 已切换' : ' · 初始状态')
+  }
+  for (const item of spec.cases) {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.dataset.case = item.id
+    button.textContent = item.title
+    button.addEventListener('click', () => select(item))
+    choices.append(button)
+  }
+  change.addEventListener('click', toggle)
+  nested.addEventListener('click', toggleProject)
+  window.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && opened) {
+      if (pickingProject) {
+        toggleProject()
+        nested.focus()
+      } else {
+        toggle()
+        change.focus()
+      }
+    }
+  })
+  reduce.addEventListener('change', updateReduced)
+  reducedMotion.addEventListener('change', updateReduced)
+  select(spec.cases[0])
+</script>
+</html>

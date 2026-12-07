@@ -34,8 +34,14 @@ class LocalBridgeSetupCard extends StatelessWidget {
     };
     final error = switch (failure) {
       LocalBridgeSetupFailure.existingBridge => l10n.localBridgeExistingError,
-      LocalBridgeSetupFailure.incompatibleVersion =>
-        l10n.localBridgeIncompatibleError,
+      LocalBridgeSetupFailure.noCompatibleRelease =>
+        l10n.localBridgeNoCompatibleRelease(localBridgeMinimumVersion),
+      LocalBridgeSetupFailure.versionCheckFailed =>
+        l10n.localBridgeVersionCheckFailed,
+      LocalBridgeSetupFailure.versionTooOld =>
+        l10n.localBridgeVersionTooOld(localBridgeMinimumVersion),
+      LocalBridgeSetupFailure.workspaceAgentUnavailable =>
+        l10n.localBridgeWorkspaceAgentUnavailable,
       LocalBridgeSetupFailure.downloadFailed => l10n.localBridgeDownloadError,
       LocalBridgeSetupFailure.verificationFailed => l10n.localBridgeVerifyError,
       LocalBridgeSetupFailure.startupFailed => l10n.localBridgeStartupError,

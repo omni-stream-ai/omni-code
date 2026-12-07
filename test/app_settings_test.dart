@@ -1,8 +1,104 @@
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
+import 'package:omni_code/src/settings/app_settings_store.dart';
+import 'package:omni_code/src/settings/app_settings_store_io.dart';
+import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 void main() {
+  test('native settings recover an encrypted backup after a fresh load',
+      () async {
+    final directory = await Directory.systemTemp.createTemp('omni-config-test-');
+    final previousPathProvider = PathProviderPlatform.instance;
+    PathProviderPlatform.instance = _SettingsTestPath(directory.path);
+    addTearDown(() async {
+      PathProviderPlatform.instance = previousPathProvider;
+      await directory.delete(recursive: true);
+    });
+    AppSettingsController open() => AppSettingsController()
+      ..debugReplaceStore(
+        FileAppSettingsStore('settings'),
+        backup: FileAppSettingsStore('settings-backup'),
+      );
+
+    final first = open();
+    addTearDown(first.dispose);
+    await first.load();
+    final expected = first.settings.copyWith(appLanguage: 'zh');
+    await first.save(expected);
+    await first.save(expected.copyWith(appLanguage: 'en'));
+    final backup = File('${directory.path}/settings-backup.json');
+    expect(await backup.readAsString(), isNot(contains(expected.clientId)));
+    await File('${directory.path}/settings.json').writeAsString('{damaged');
+
+    final reopened = open();
+    addTearDown(reopened.dispose);
+    await reopened.load();
+    expect(reopened.loadFailed, isTrue);
+    expect(await reopened.hasReadableBackup(), isTrue);
+    await reopened.recover(restoreBackup: true);
+    expect(reopened.loadFailed, isFalse);
+    expect(reopened.settings.appLanguage, 'zh');
+    expect(reopened.settings.clientId, expected.clientId);
+
+    final verified = open();
+    addTearDown(verified.dispose);
+    await verified.load();
+    expect(verified.loadFailed, isFalse);
+    expect(verified.settings.appLanguage, 'zh');
+    expect(
+      await directory.list().where((entry) => entry is Directory).toList(),
+      isEmpty,
+    );
+  });
+
+  test('restores the previous client settings after a corrupt read', () async {
+    final store = _MemorySettingsStore();
+    final backup = _MemorySettingsStore();
+    final controller = AppSettingsController()
+      ..debugReplaceStore(store, backup: backup);
+    addTearDown(controller.dispose);
+    await controller.load();
+    final saved = controller.settings.copyWith(
+      appLanguage: 'zh',
+      errorReportingEnabled: true,
+    );
+    await controller.save(saved);
+    await controller.save(saved.copyWith(appLanguage: 'en'));
+    store.body = '{damaged';
+
+    await controller.load();
+    expect(controller.loadFailed, isTrue);
+    expect(await controller.hasReadableBackup(), isTrue);
+    await expectLater(controller.save(saved), throwsStateError);
+    expect(store.body, '{damaged');
+
+    await controller.recover(restoreBackup: true);
+    expect(controller.loadFailed, isFalse);
+    expect(controller.settings.appLanguage, 'zh');
+    expect(controller.settings.clientId, saved.clientId);
+    expect(controller.settings.errorReportingEnabled, isFalse);
+    await controller.load();
+    expect(controller.settings.appLanguage, 'zh');
+  });
+
+  test('resets corrupt client settings when no backup can be read', () async {
+    final store = _MemorySettingsStore()..body = 'damaged';
+    final controller = AppSettingsController()
+      ..debugReplaceStore(store, backup: _MemorySettingsStore());
+    addTearDown(controller.dispose);
+    await controller.load();
+    expect(controller.loadFailed, isTrue);
+    expect(await controller.hasReadableBackup(), isFalse);
+    await controller.recover(restoreBackup: false);
+    expect(controller.loadFailed, isFalse);
+    await controller.load();
+    expect(controller.loadFailed, isFalse);
+    expect(controller.settings.appLanguage, 'system');
+  });
+
   test('automatic task analysis defaults on and persists both choices', () {
     expect(AppSettings.defaults().autoTaskAnalysisEnabled, isTrue);
     expect(AppSettings.fromJson({}).autoTaskAnalysisEnabled, isTrue);
@@ -62,13 +158,13 @@ void main() {
         isFalse);
   });
 
-  test('error reporting defaults to enabled and round-trips', () {
-    expect(AppSettings.defaults().errorReportingEnabled, isTrue);
+  test('error reporting defaults to disabled and preserves opt-in', () {
+    expect(AppSettings.defaults().errorReportingEnabled, isFalse);
 
     final restored = AppSettings.fromJson(
-      AppSettings.defaults().copyWith(errorReportingEnabled: false).toJson(),
+      AppSettings.defaults().copyWith(errorReportingEnabled: true).toJson(),
     );
-    expect(restored.errorReportingEnabled, isFalse);
+    expect(restored.errorReportingEnabled, isTrue);
   });
 
   test('notification sound defaults to important only', () {
@@ -76,6 +172,39 @@ void main() {
       AppSettings.defaults().notificationSoundMode,
       NotificationSoundMode.importantOnly,
     );
+  });
+
+  test('silence trimming is opt-in and persists across reloads', () {
+    expect(AppSettings.defaults().trimAsrSilence, isFalse);
+    expect(AppSettings.fromJson({}).trimAsrSilence, isFalse);
+    final enabled = AppSettings.defaults().copyWith(trimAsrSilence: true);
+    expect(AppSettings.fromJson(enabled.toJson()).trimAsrSilence, isTrue);
+  });
+
+  test('default session options round-trip independently per Bridge', () {
+    final settings = AppSettings.defaults();
+    final configured = settings.copyWith(defaultSessionOptionsByBridge: {
+      settings.connectionUrl: (agent: 'codex', provider: null, model: null),
+      'http://other.example:8787': (
+        agent: 'pi',
+        provider: 'primary',
+        model: 'model-v2'
+      ),
+    });
+    final restored = AppSettings.fromJson(configured.toJson());
+
+    expect(restored.defaultSessionOptions?.agent, 'codex');
+    expect(
+        restored
+            .copyWith(bridgeUrl: 'http://other.example:8787')
+            .defaultSessionOptions
+            ?.model,
+        'model-v2');
+    expect(
+        restored
+            .copyWith(bridgeUrl: 'http://new.example:8787')
+            .defaultSessionOptions,
+        isNull);
   });
 
   test('notification sound mode round-trips and rejects unknown values', () {
@@ -510,4 +639,24 @@ void main() {
       'plugin-1': {'model': 'ep-123'},
     });
   });
+}
+
+class _MemorySettingsStore implements AppSettingsStore {
+  String? body;
+
+  @override
+  Future<String?> read() async => body;
+
+  @override
+  Future<void> write(String value) async {
+    body = value;
+  }
+}
+
+class _SettingsTestPath extends PathProviderPlatform {
+  _SettingsTestPath(this.path);
+  final String path;
+
+  @override
+  Future<String?> getApplicationDocumentsPath() async => path;
 }

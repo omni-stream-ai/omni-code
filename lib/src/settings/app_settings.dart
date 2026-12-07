@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,8 @@ import '../models.dart';
 import '../plugins/speech_plugin_models.dart';
 import '../plugins/speech_plugin_registry.dart';
 import 'app_settings_store.dart';
+import 'realtime_voice_settings.dart';
+export 'realtime_voice_settings.dart';
 import '../shortcuts/desktop_shortcut.dart';
 import '../relay/relay_settings.dart';
 
@@ -28,6 +31,10 @@ enum AsrProvider {
 }
 
 enum AppThemeModeSetting { system, light, dark }
+
+typedef DefaultSessionOptions = ({String agent, String? provider, String? model});
+
+enum SettingsNotification { approval, input, reply, failure, deviceAccess }
 
 enum NotificationSoundMode { all, importantOnly, muted }
 
@@ -59,16 +66,21 @@ class AppSettings {
     required this.aiApprovalMaxRisk,
     required this.notificationMaxChars,
     required this.notificationSoundMode,
+    this.disabledNotifications = const {},
     required this.errorReportingEnabled,
     required this.autoSpeakReplies,
     required this.speechPlaybackPromptEnabled,
+    this.trimAsrSilence = false,
     required this.compressAssistantReplies,
     required this.compressAssistantReplyMaxChars,
+    this.callModeResultsOnly = false,
+    this.realtimeVoice = const RealtimeVoiceSettings(),
     required this.callModeAllowInterruptions,
     required this.callModeSpeechPauseMillis,
     required this.callModeWakeWordEnabled,
     required this.callModeWakeWords,
     required this.lastSelectedAgent,
+    this.defaultSessionOptionsByBridge = const {},
     required this.cachedAgents,
     required this.lastSelectedProviderByProject,
     this.lastSelectedModelByProject = const {},
@@ -117,16 +129,27 @@ class AppSettings {
   final String aiApprovalMaxRisk;
   final int notificationMaxChars;
   final NotificationSoundMode notificationSoundMode;
+  final Set<SettingsNotification> disabledNotifications;
+
+  bool allowsNotification(SettingsNotification kind) =>
+      !disabledNotifications.contains(kind);
   final bool errorReportingEnabled;
   final bool autoSpeakReplies;
   final bool speechPlaybackPromptEnabled;
+  final bool trimAsrSilence;
   final bool compressAssistantReplies;
   final int compressAssistantReplyMaxChars;
+  final bool callModeResultsOnly;
+  final RealtimeVoiceSettings realtimeVoice;
   final bool callModeAllowInterruptions;
   final int callModeSpeechPauseMillis;
   final bool callModeWakeWordEnabled;
   final String callModeWakeWords;
   final String lastSelectedAgent;
+  final Map<String, DefaultSessionOptions> defaultSessionOptionsByBridge;
+
+  DefaultSessionOptions? get defaultSessionOptions =>
+      defaultSessionOptionsByBridge[connectionUrl];
   final List<AgentSummary> cachedAgents;
   final Map<String, String?> lastSelectedProviderByProject;
   final Map<String, String?> lastSelectedModelByProject;
@@ -195,7 +218,7 @@ class AppSettings {
       aiApprovalMaxRisk: 'low',
       notificationMaxChars: _defaultNotificationMaxChars,
       notificationSoundMode: NotificationSoundMode.importantOnly,
-      errorReportingEnabled: true,
+      errorReportingEnabled: false,
       autoSpeakReplies: false,
       speechPlaybackPromptEnabled: true,
       compressAssistantReplies: false,
@@ -253,16 +276,21 @@ class AppSettings {
     String? aiApprovalMaxRisk,
     int? notificationMaxChars,
     NotificationSoundMode? notificationSoundMode,
+    Set<SettingsNotification>? disabledNotifications,
     bool? errorReportingEnabled,
     bool? autoSpeakReplies,
     bool? speechPlaybackPromptEnabled,
+    bool? trimAsrSilence,
     bool? compressAssistantReplies,
     int? compressAssistantReplyMaxChars,
+    bool? callModeResultsOnly,
+    RealtimeVoiceSettings? realtimeVoice,
     bool? callModeAllowInterruptions,
     int? callModeSpeechPauseMillis,
     bool? callModeWakeWordEnabled,
     String? callModeWakeWords,
     String? lastSelectedAgent,
+    Map<String, DefaultSessionOptions>? defaultSessionOptionsByBridge,
     List<AgentSummary>? cachedAgents,
     Map<String, String?>? lastSelectedProviderByProject,
     Map<String, String?>? lastSelectedModelByProject,
@@ -320,17 +348,21 @@ class AppSettings {
       notificationMaxChars: notificationMaxChars ?? this.notificationMaxChars,
       notificationSoundMode:
           notificationSoundMode ?? this.notificationSoundMode,
+      disabledNotifications: disabledNotifications ?? this.disabledNotifications,
       errorReportingEnabled:
           errorReportingEnabled ?? this.errorReportingEnabled,
       autoSpeakReplies: autoSpeakReplies ?? this.autoSpeakReplies,
       speechPlaybackPromptEnabled:
           speechPlaybackPromptEnabled ?? this.speechPlaybackPromptEnabled,
+      trimAsrSilence: trimAsrSilence ?? this.trimAsrSilence,
       compressAssistantReplies:
           compressAssistantReplies ?? this.compressAssistantReplies,
       compressAssistantReplyMaxChars: _normalizePositiveInt(
         compressAssistantReplyMaxChars ?? this.compressAssistantReplyMaxChars,
         this.compressAssistantReplyMaxChars,
       ),
+      callModeResultsOnly: callModeResultsOnly ?? this.callModeResultsOnly,
+      realtimeVoice: realtimeVoice ?? this.realtimeVoice,
       callModeAllowInterruptions:
           callModeAllowInterruptions ?? this.callModeAllowInterruptions,
       callModeSpeechPauseMillis: _normalizeCallModeSpeechPauseMillis(
@@ -342,6 +374,9 @@ class AppSettings {
       callModeWakeWords: _normalizeCallModeWakeWords(
           callModeWakeWords ?? this.callModeWakeWords),
       lastSelectedAgent: lastSelectedAgent ?? this.lastSelectedAgent,
+      defaultSessionOptionsByBridge: defaultSessionOptionsByBridge == null
+          ? this.defaultSessionOptionsByBridge
+          : Map.unmodifiable(defaultSessionOptionsByBridge),
       lastSelectedModelByProject: Map<String, String?>.unmodifiable(
         lastSelectedModelByProject ?? this.lastSelectedModelByProject,
       ),
@@ -426,16 +461,27 @@ class AppSettings {
       'ai_approval_model': aiApprovalModel,
       'ai_approval_max_risk': aiApprovalMaxRisk,
       'notification_sound_mode': notificationSoundMode.name,
+      'disabled_notifications': disabledNotifications.map((kind) => kind.name).toList(),
       'error_reporting_enabled': errorReportingEnabled,
       'auto_speak_replies': autoSpeakReplies,
       'speech_playback_prompt_enabled': speechPlaybackPromptEnabled,
+      'trim_asr_silence': trimAsrSilence,
       'compress_assistant_replies': compressAssistantReplies,
       'compress_assistant_reply_max_chars': compressAssistantReplyMaxChars,
+      'call_mode_results_only': callModeResultsOnly,
+      'realtime_voice': realtimeVoice.toJson(),
       'call_mode_allow_interruptions': callModeAllowInterruptions,
       'call_mode_speech_pause_millis': callModeSpeechPauseMillis,
       'call_mode_wake_word_enabled': callModeWakeWordEnabled,
       'call_mode_wake_words': callModeWakeWords,
       'last_selected_agent': lastSelectedAgent,
+      'default_session_options_by_bridge': defaultSessionOptionsByBridge.map(
+        (target, choice) => MapEntry(target, {
+          'agent': choice.agent,
+          'provider': choice.provider,
+          'model': choice.model,
+        }),
+      ),
       'cached_agents': [
         for (final agent in cachedAgents) agent.toJson(),
       ],
@@ -519,6 +565,11 @@ class AppSettings {
         defaults.aiApprovalMaxRisk,
       ),
       notificationMaxChars: defaults.notificationMaxChars,
+      disabledNotifications: Set.unmodifiable({
+        for (final kind in SettingsNotification.values)
+          if (json['disabled_notifications'] is List &&
+              (json['disabled_notifications'] as List).contains(kind.name)) kind,
+      }),
       notificationSoundMode: _parseNotificationSoundMode(
         _readNullableString(json, 'notification_sound_mode'),
         defaults.notificationSoundMode,
@@ -548,6 +599,13 @@ class AppSettings {
         ),
         defaults.compressAssistantReplyMaxChars,
       ),
+      trimAsrSilence: _readBool(
+        json,
+        'trim_asr_silence',
+        defaults.trimAsrSilence,
+      ),
+      callModeResultsOnly: _readBool(json, 'call_mode_results_only', false),
+      realtimeVoice: RealtimeVoiceSettings.fromJson(json['realtime_voice']),
       callModeAllowInterruptions: _readBool(
         json,
         'call_mode_allow_interruptions',
@@ -573,6 +631,7 @@ class AppSettings {
           defaults.callModeWakeWords,
         ),
       ),
+      defaultSessionOptionsByBridge: _readDefaultSessionOptions(json['default_session_options_by_bridge']),
       lastSelectedAgent: _readString(
         json,
         'last_selected_agent',
@@ -646,6 +705,68 @@ class AppSettings {
     );
   }
 
+  AppSettings _migrateDoubaoSpeechPlugins() {
+    const realtimeId = 'doubao-realtime-asr';
+    const ttsId = 'doubao-tts';
+    final legacyIds = legacyDoubaoSpeechPluginIds;
+    String? manifestId(Map<String, dynamic> installed) {
+      return switch (installed['manifest']) {
+        {'id': final String id} => id,
+        _ => null,
+      };
+    }
+
+    if (!installedPlugins.any(
+          (plugin) => legacyIds.contains(manifestId(plugin)),
+        ) &&
+        !selectedPluginByCapability.values.any(legacyIds.contains) &&
+        !pluginSecretsByPluginId.keys.any(legacyIds.contains) &&
+        !pluginSettingsByPluginId.keys.any(legacyIds.contains)) {
+      return this;
+    }
+
+    final id = doubaoSpeechManifest.id;
+    final secrets = Map<String, Map<String, String>>.of(
+      pluginSecretsByPluginId,
+    );
+    final settings = Map<String, Map<String, String>>.of(
+      pluginSettingsByPluginId,
+    );
+    final oldKeys = {
+      for (final legacyId in [realtimeId, ttsId])
+        if (secrets[legacyId]?['api_key'] case final key? when key.isNotEmpty)
+          key,
+    };
+    // Distinct keys may have different permissions. Keep the shared field
+    // empty until the user supplies a key for the services they use.
+    if (secrets[id]?['api_key'] == null && oldKeys.length == 1) {
+      secrets[id] = {...?secrets[id], 'api_key': oldKeys.single};
+    }
+    final migratedSettings = <String, String>{
+      if (settings[realtimeId]?['resource_id'] case final resource?)
+        'resource_id': resource,
+      if (settings[ttsId]?['model'] case final model?) 'tts_model': model,
+      if (settings[ttsId]?['resource_id'] case final voice?) 'voice': voice,
+      ...?settings[id],
+    };
+    if (migratedSettings.isNotEmpty) settings[id] = migratedSettings;
+    for (final legacyId in legacyIds) {
+      secrets.remove(legacyId);
+      settings.remove(legacyId);
+    }
+    return copyWith(
+      installedPlugins: installedPlugins
+          .where((plugin) => !legacyIds.contains(manifestId(plugin)))
+          .toList(),
+      selectedPluginByCapability: {
+        for (final entry in selectedPluginByCapability.entries)
+          entry.key: legacyIds.contains(entry.value) ? id : entry.value,
+      },
+      pluginSecretsByPluginId: secrets,
+      pluginSettingsByPluginId: settings,
+    );
+  }
+
   static String _readString(
     Map<String, dynamic> json,
     String key, [
@@ -658,6 +779,19 @@ class AppSettings {
   static String? _readNullableString(Map<String, dynamic> json, String key) {
     final value = json[key];
     return value is String ? value : null;
+  }
+
+  static Map<String, DefaultSessionOptions> _readDefaultSessionOptions(Object? value) {
+    if (value is! Map<String, dynamic>) return const {};
+    return Map.unmodifiable({
+      for (final entry in value.entries)
+        if (entry.value case {
+          'agent': final String agent,
+          'provider': final String? provider,
+          'model': final String? model,
+        } when agent.trim().isNotEmpty)
+          entry.key: (agent: agent, provider: provider, model: model),
+    });
   }
 
   static NotificationSoundMode _parseNotificationSoundMode(
@@ -1052,11 +1186,19 @@ class AppSettings {
 }
 
 class AppSettingsController extends ChangeNotifier {
+  static const _doubaoMigrationKey = 'doubao_speech_plugins_migrated';
+
+  Future<void>? _saveTail;
   AppSettings _settings = AppSettings.defaults();
   AppSettingsStore _store = createAppSettingsStore();
+  AppSettingsStore? _backupStore =
+      createAppSettingsStore(name: 'omni-code-settings-backup');
+  String? _lastReadableSettings;
+  bool _loadFailed = false;
   AppSettings? _persistedSettingsOverrideBase;
 
   AppSettings get settings => _settings;
+  bool get loadFailed => _loadFailed;
 
   @visibleForTesting
   void debugReplaceSettings(AppSettings next) {
@@ -1065,12 +1207,17 @@ class AppSettingsController extends ChangeNotifier {
   }
 
   @visibleForTesting
-  void debugReplaceStore(AppSettingsStore store) {
+  void debugReplaceStore(AppSettingsStore store, {AppSettingsStore? backup}) {
     _store = store;
+    _backupStore = backup;
+    _lastReadableSettings = null;
+    _loadFailed = false;
   }
 
   Future<void> load() async {
     var shouldPersist = false;
+    _loadFailed = false;
+    _lastReadableSettings = null;
     try {
       final body = await _store.read();
       if (body == null) {
@@ -1189,18 +1336,18 @@ class AppSettingsController extends ChangeNotifier {
             json.containsKey('speech_plugin_settings_by_plugin_id')) {
           shouldPersist = true;
         }
-        _settings = AppSettings.fromJson(json);
+        _settings = _decodeSettings(json);
+        shouldPersist = shouldPersist || json[_doubaoMigrationKey] != true;
+        _lastReadableSettings = body;
       }
-    } catch (error) {
-      debugPrint(
-          'Failed to load app settings, keeping current settings: $error');
+    } catch (_) {
+      _loadFailed = true;
+      debugPrint('Failed to load app settings, keeping current settings.');
       shouldPersist = false;
     }
     if (shouldPersist) {
       try {
-        await _store.write(
-          const JsonEncoder.withIndent('  ').convert(_settings.toJson()),
-        );
+        await _writeSettings(_settings);
       } catch (_) {
         // Best effort migration for local settings file.
       }
@@ -1208,13 +1355,98 @@ class AppSettingsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> save(AppSettings next) async {
-    await _store
-        .write(const JsonEncoder.withIndent('  ').convert(next.toJson()));
+  Future<T> _serializeSave<T>(Future<T> Function() operation) async {
+    final previous = _saveTail;
+    final completion = Completer<void>();
+    final pending = completion.future;
+    _saveTail = pending;
+    try {
+      if (previous != null) await previous;
+      return await operation();
+    } finally {
+      if (identical(_saveTail, pending)) _saveTail = null;
+      completion.complete();
+    }
+  }
+
+  Future<void> save(AppSettings next) => _serializeSave(() => _save(next));
+
+  Future<bool> forgetRelaySession(RelaySettings session) => updateIf(
+        (settings) => settings.relay.matchesSession(session),
+        (settings) => settings.copyWith(relay: settings.relay.signedOut()),
+      );
+
+  Future<bool> updateIf(
+    bool Function(AppSettings current) accepts,
+    AppSettings Function(AppSettings current) update,
+  ) => _serializeSave(() async {
+    if (!accepts(_settings)) return false;
+    final next = update(_settings);
+    if (!identical(next, _settings)) await _save(next);
+    return true;
+  });
+
+  Future<void> _save(AppSettings next) async {
+    if (_loadFailed) throw StateError('Client settings require recovery');
+    await _commitSettings(next);
+  }
+
+  Future<void> _commitSettings(AppSettings next) async {
+    await _writeSettings(next);
     _settings = next;
+    _loadFailed = false;
     _persistedSettingsOverrideBase = null;
     notifyListeners();
   }
+
+  Future<void> _writeSettings(AppSettings next) async {
+    final body = const JsonEncoder.withIndent('  ').convert({
+      ...next.toJson(),
+      _doubaoMigrationKey: true,
+    });
+    if (_lastReadableSettings case final previous? when previous != body) {
+      await _backupStore?.write(previous);
+    }
+    await _store.write(body);
+    _lastReadableSettings = body;
+  }
+
+  Future<AppSettings?> _readBackup() async {
+    final body = await _backupStore?.read();
+    if (body == null) return null;
+    return _decodeSettings(jsonDecode(body) as Map<String, dynamic>);
+  }
+
+  AppSettings _decodeSettings(Map<String, dynamic> json) {
+    final settings = AppSettings.fromJson(json);
+    // Migrate older profiles once. Users can install the separate plugins
+    // again if their repository still provides them.
+    return json[_doubaoMigrationKey] == true
+        ? settings
+        : settings._migrateDoubaoSpeechPlugins();
+  }
+
+  Future<bool> hasReadableBackup() async {
+    try {
+      return await _readBackup() != null;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> recover({required bool restoreBackup}) =>
+      _serializeSave(() async {
+        if (!_loadFailed) return;
+        final restored = restoreBackup ? await _readBackup() : null;
+        if (restoreBackup && restored == null) {
+          throw StateError('No settings backup is available');
+        }
+        // A historical opt-in may have been revoked after the backup.
+        await _commitSettings(
+          restored?.copyWith(errorReportingEnabled: false) ??
+              AppSettings.defaults(),
+        );
+      });
 
   void pushEphemeralSettings(AppSettings next) {
     _persistedSettingsOverrideBase ??= _settings;

@@ -1,4 +1,16 @@
-enum AppRouteKind { home, settings, projects, project, session, unknown }
+enum AppRouteKind {
+  home,
+  settings,
+  statistics,
+  scheduledTasks,
+  plugins,
+  projects,
+  project,
+  session,
+  unknown
+}
+
+enum SettingsEntry { directAddress }
 
 class AppRouteMatch {
   const AppRouteMatch._({
@@ -10,6 +22,14 @@ class AppRouteMatch {
   const AppRouteMatch.home() : this._(kind: AppRouteKind.home);
 
   const AppRouteMatch.settings() : this._(kind: AppRouteKind.settings);
+
+  const AppRouteMatch.statistics()
+      : this._(kind: AppRouteKind.statistics);
+
+  const AppRouteMatch.scheduledTasks()
+      : this._(kind: AppRouteKind.scheduledTasks);
+
+  const AppRouteMatch.plugins() : this._(kind: AppRouteKind.plugins);
 
   const AppRouteMatch.projects() : this._(kind: AppRouteKind.projects);
 
@@ -35,15 +55,18 @@ class AppRouteMatch {
 abstract final class AppRoutes {
   static const home = '/';
   static const settings = '/settings';
+  static const statistics = '/statistics';
+  static const scheduledTasks = '/scheduled-tasks';
+  static const plugins = '/plugins';
   static const projects = '/projects';
   static const sessions = 'sessions';
 
   static String project(String projectId) {
-    return '$projects/${Uri.encodeFull(projectId)}';
+    return '$projects/${Uri.encodeComponent(projectId)}';
   }
 
   static String session(String projectId, String sessionId) {
-    return '${project(projectId)}/${Uri.encodeFull(sessionId)}';
+    return '${project(projectId)}/${Uri.encodeComponent(sessionId)}';
   }
 
   static AppRouteMatch parse(String? location) {
@@ -67,18 +90,30 @@ abstract final class AppRoutes {
       return const AppRouteMatch.settings();
     }
 
+    if (path == statistics) {
+      return const AppRouteMatch.statistics();
+    }
+
+    if (path == scheduledTasks) {
+      return const AppRouteMatch.scheduledTasks();
+    }
+
+    if (path == plugins) {
+      return const AppRouteMatch.plugins();
+    }
+
     if (segments.length == 1 && segments.first == 'projects') {
       return const AppRouteMatch.projects();
     }
 
     if (segments.length == 2 && segments.first == 'projects') {
-      return AppRouteMatch.project(Uri.decodeFull(segments[1]));
+      return AppRouteMatch.project(segments[1]);
     }
 
     if (segments.length == 3 && segments.first == 'projects') {
       return AppRouteMatch.session(
-        projectId: Uri.decodeFull(segments[1]),
-        sessionId: Uri.decodeFull(segments[2]),
+        projectId: segments[1],
+        sessionId: segments[2],
       );
     }
 
@@ -86,8 +121,8 @@ abstract final class AppRoutes {
         segments.first == 'projects' &&
         segments[2] == sessions) {
       return AppRouteMatch.session(
-        projectId: Uri.decodeFull(segments[1]),
-        sessionId: Uri.decodeFull(segments[3]),
+        projectId: segments[1],
+        sessionId: segments[3],
       );
     }
 

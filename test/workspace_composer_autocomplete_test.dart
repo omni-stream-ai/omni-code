@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:omni_code/src/bridge_client.dart';
+import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/widgets/workspace_agent_composer.dart';
 import 'package:omni_code/src/widgets/workspace_agent_panel.dart';
@@ -36,6 +37,8 @@ BridgeClient client({Future<http.Response> Function(http.Request)? handler}) =>
       }
       if (handler != null) return handler(request);
       if (request.url.path == '/agents/commands') {
+        expectSync(request.url.queryParameters['project_id'], 'alpha');
+        expectSync(request.url.queryParameters['agent'], anyOf('codex', 'pi'));
         return ok([
           {
             'kind': 'codex',
@@ -50,7 +53,8 @@ BridgeClient client({Future<http.Response> Function(http.Request)? handler}) =>
           {
             'kind': 'pi',
             'commands': [
-              {'name': '/compact'}
+              {'name': '/compact'},
+              {'name': r'$release-notes', 'description': 'Draft release notes'},
             ]
           },
         ]);
@@ -100,13 +104,62 @@ void main() {
     await tester.pumpAndSettle();
     expect(suggestions, findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await tester.pump();
     expect(sends, 0);
     expect(draft.text.text, '/new');
+    expect(draft.text.value.composing, const TextRange(start: 0, end: 4));
     await tester.pumpWidget(const SizedBox());
     draft.dispose();
     bridge.dispose();
   });
+
+  testWidgets(
+      'shift enter inserts newlines without accepting suggestions or sending',
+      (tester) async {
+    final bridge = client();
+    final draft = WorkspaceAgentComposerController(bridge);
+    final sent = <String>[];
+    await tester
+        .pumpWidget(app(draft, onSend: () => sent.add(draft.text.text)));
+    await tester.pumpAndSettle();
+    await tester.enterText(input, '/ne');
+    await tester.pumpAndSettle();
+    expect(option('/new'), findsOneWidget);
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(draft.text.text, '/ne\n');
+    expect(suggestions, findsNothing);
+    expect(sent, isEmpty);
+
+    draft.text.value = const TextEditingValue(
+        text: 'FirstreplaceSecond',
+        selection: TextSelection(baseOffset: 12, extentOffset: 5));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.sendKeyRepeatEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.numpadEnter);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+    await tester.pumpAndSettle();
+    expect(draft.text.text, 'First\n\nSecond');
+    expect(draft.text.selection, const TextSelection.collapsed(offset: 7));
+    expect(sent, isEmpty);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(sent, ['First\n\nSecond']);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
+    bridge.dispose();
+  },
+      variant:
+          const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}));
 
   testWidgets('mobile reference menus fit large text and a visible keyboard',
       (tester) async {
@@ -289,8 +342,105 @@ void main() {
     await tester.enterText(input, r'$re');
     await tester.pumpAndSettle();
     expect(option(r'$review'), findsNothing);
+    expect(option(r'$release-notes'), findsOneWidget);
     expect(draft.references, isEmpty);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(draft.text.text, r'$release-notes ');
+    expect(draft.references.single.toJson(),
+        {'kind': 'skill', 'project_id': 'alpha', 'name': 'release-notes'});
+    expect(sends, 1);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(sends, 2);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
+    bridge.dispose();
+  });
+
+  testWidgets('preloads skills and shows cached candidates through refresh',
+      (tester) async {
+    final pending = Completer<http.Response>();
+    final refresh = Completer<http.Response>();
+    final policyRefresh = Completer<http.Response>();
+    final skeleton = find.byKey(const Key('skill-suggestions-skeleton'));
+    var reads = 0;
+    final bridge = client(handler: (request) async {
+      if (request.url.path == '/v2/agent-resources/defaults') {
+        expectSync(request.method, 'PUT');
+        return ok({'policy': jsonDecode(request.body)});
+      }
+      if (request.url.path != '/agents/commands') return ok([]);
+      if (++reads == 1) return pending.future;
+      if (reads == 2) return refresh.future;
+      return policyRefresh.future;
+    });
+    final draft = WorkspaceAgentComposerController(bridge);
+    await tester.pumpWidget(app(draft, projectId: 'alpha'));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    await tester.enterText(input, r'$');
+    await tester.pumpAndSettle();
+    expect(skeleton, findsOneWidget);
+    await tester.enterText(input, r'$de');
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    pending.complete(ok([
+      {
+        'kind': 'codex',
+        'commands': [
+          {'name': r'$design-draft'},
+          {'name': r'$openpencil-design'},
+        ],
+      },
+    ]));
+    await tester.pumpAndSettle();
+    expect(option(r'$design-draft'), findsOneWidget);
+    expect(option(r'$openpencil-design'), findsNothing);
+    await tester.enterText(input, r'$open');
+    await tester.pumpAndSettle();
+    expect(option(r'$design-draft'), findsNothing);
+    expect(option(r'$openpencil-design'), findsOneWidget);
+    expect(skeleton, findsNothing);
+    expect(reads, 1);
+
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(app(draft, projectId: 'alpha'));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    await tester.enterText(input, r'$');
+    await tester.pumpAndSettle();
+    expect(option(r'$openpencil-design'), findsOneWidget);
+    expect(skeleton, findsNothing);
+    refresh.complete(ok([
+      {
+        'kind': 'codex',
+        'commands': [
+          {'name': r'$updated-skill'},
+        ],
+      },
+    ]));
+    await tester.pumpAndSettle();
+    expect(option(r'$openpencil-design'), findsNothing);
+    expect(option(r'$updated-skill'), findsOneWidget);
+    expect(reads, 2);
+
+    await bridge.agentResourcesRequest(
+      agentId: 'codex',
+      projectId: 'alpha',
+      policy: {
+        'skills': {'mode': 'off'},
+      },
+    );
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    expect(option(r'$updated-skill'), findsOneWidget);
+    expect(skeleton, findsNothing);
+    policyRefresh.complete(ok([]));
+    await tester.pumpAndSettle();
+    expect(option(r'$updated-skill'), findsNothing);
+    expect(find.text('No matching skills'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     draft.dispose();
     bridge.dispose();
@@ -344,6 +494,8 @@ void main() {
       return ok({'scope': {}, 'tasks': [], 'chat': [], 'running': false});
     });
     await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: WorkspaceAgentChat(
             client: bridge,
             projectId: 'alpha',

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_routes.dart';
+import '../bridge_client.dart';
 import '../models.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -25,6 +26,8 @@ class DesktopNavigationSidebar extends StatelessWidget {
     this.agentLabelFor,
     this.collapsed = false,
     this.onToggleCollapsed,
+    this.scheduledTasksClient,
+    this.footer,
   });
 
   final AppRouteKind activeRoute;
@@ -43,25 +46,23 @@ class DesktopNavigationSidebar extends StatelessWidget {
   final AgentLabelResolver? agentLabelFor;
   final bool collapsed;
   final VoidCallback? onToggleCollapsed;
+  final BridgeClient? scheduledTasksClient;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
-    final line = AppColors.outlineFor(Theme.of(context).brightness);
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.block,
-        AppSpacing.block,
-        AppSpacing.compact,
-        AppSpacing.block,
-      ),
-      decoration: BoxDecoration(
-        border: Border(
-          right: BorderSide(color: line),
+    final brightness = Theme.of(context).brightness;
+    return Material(
+      color: AppColors.boardFor(brightness),
+      child: Padding(
+        padding: EdgeInsets.symmetric(
+          horizontal: collapsed ? AppSpacing.compact : AppSpacing.block,
+          vertical: AppSpacing.block,
         ),
-      ),
       child: NavigationPanel(
         activeRoute: activeRoute,
+        scheduledTasksClient: scheduledTasksClient,
+        footer: footer,
         onNavigateHome: onNavigateHome,
         onNavigateProjects: onNavigateProjects,
         onNavigateSettings: onNavigateSettings,
@@ -77,9 +78,9 @@ class DesktopNavigationSidebar extends StatelessWidget {
         agentLabelFor: agentLabelFor,
         collapsed: collapsed,
         onToggleCollapsed: onToggleCollapsed,
-        showRecentContent: activeRoute != AppRouteKind.home,
         headerStyle: NavigationHeaderStyle.compact,
         showDesktopShortcuts: true,
+      ),
       ),
     );
   }

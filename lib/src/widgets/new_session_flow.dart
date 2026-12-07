@@ -9,130 +9,168 @@ import '../l10n/app_locale.dart';
 import '../models.dart';
 import '../screens/session_detail_screen.dart';
 import '../settings/app_settings.dart';
+import 'default_session_options.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
-import 'create_session_dialog.dart';
+import '../app_routes.dart';
+
+final _creatingSession = Expando<bool>();
 
 Future<void> startNewSessionFlow(
   BuildContext context, {
   BridgeClient? client,
   List<ProjectSummary>? initialProjects,
-  ProjectSummary? initialProject,
+  String? projectId,
+  DefaultSessionOptions? initialOptions,
+  String? Function(String sessionId)? initialDraft,
   FutureOr<void> Function()? onSessionClosed,
 }) async {
   final resolvedClient = client ?? bridgeClient;
+  final connectionRevision = resolvedClient.connectionRevision;
   final messenger = ScaffoldMessenger.of(context);
   final l10n = context.l10n;
+  final origin = ModalRoute.of(context) ?? context;
+  if (_creatingSession[origin] == true) return;
+  _creatingSession[origin] = true;
 
-  ProjectSummary? project = initialProject;
-  if (project == null) {
-    var projects = initialProjects ?? resolvedClient.peekProjects();
-    if (projects == null) {
-      try {
-        projects = await resolvedClient.listProjects(forceRefresh: true);
-      } catch (error) {
-        if (!context.mounted) {
+  try {
+    var targetId = projectId ??
+        AppRoutes.parse(ModalRoute.of(context)?.settings.name).projectId;
+    if (targetId == null || targetId.isEmpty) {
+      var projects = initialProjects ?? resolvedClient.peekProjects();
+      if (projects == null) {
+        try {
+          projects = await resolvedClient.listProjects(forceRefresh: true);
+        } catch (error) {
+          if (context.mounted) {
+            messenger.showSnackBar(AppSnackBar(
+                isError: true,
+                content: Text(l10n.loadProjectsFailed('$error'))));
+          }
           return;
         }
-        messenger.showSnackBar(
-          AppSnackBar(
-              isError: true, content: Text(l10n.loadProjectsFailed('$error'))),
-        );
+      }
+      if (!context.mounted ||
+          connectionRevision != resolvedClient.connectionRevision) {
         return;
       }
-    }
 
-    if (!context.mounted) {
+      if (projects.isEmpty) {
+        targetId = (await _createProject(context, resolvedClient))?.id;
+      } else {
+        final selection = await showDialog<_ProjectSelection>(
+          context: context,
+          builder: (context) => SelectProjectDialog(projects: projects!),
+        );
+        if (selection == null ||
+            !context.mounted ||
+            connectionRevision != resolvedClient.connectionRevision) {
+          return;
+        }
+        if (selection is ExistingProjectSelection) {
+          targetId = selection.project.id;
+        } else {
+          targetId = (await _createProject(context, resolvedClient))?.id;
+        }
+      }
+    }
+    final selectedProjectId = targetId;
+    if (selectedProjectId == null ||
+        selectedProjectId.isEmpty ||
+        !context.mounted ||
+        connectionRevision != resolvedClient.connectionRevision) {
       return;
     }
-    if (projects.isEmpty) {
-      project = await _createProject(context, resolvedClient);
-      if (project == null || !context.mounted) {
-        return;
-      }
-    } else {
-      final selection = await showDialog<_ProjectSelection>(
-        context: context,
-        builder: (context) => SelectProjectDialog(projects: projects!),
-      );
-      if (selection == null || !context.mounted) {
-        return;
-      }
-      if (selection is ExistingProjectSelection) {
-        project = selection.project;
-      } else {
-        project = await _createProject(context, resolvedClient);
-        if (project == null || !context.mounted) {
-          return;
-        }
-      }
-    }
-  }
 
-  final sessionResult = await showDialog<CreateSessionDialogResult>(
-    context: context,
-    builder: (context) => CreateSessionDialog(
+    final choice = await resolveNewSessionOptions(
+      context,
       client: resolvedClient,
-      initialProviderId: appSettingsController
-          .settings.lastSelectedProviderByProject[project!.id],
-      initialModel:
-          appSettingsController.settings.lastSelectedModelByProject[project.id],
-    ),
-  );
-  if (sessionResult == null || !context.mounted) {
-    return;
-  }
+      projectId: selectedProjectId,
+      explicitOptions: initialOptions == null
+          ? null
+          : (
+              null,
+              initialOptions.agent,
+              initialOptions.provider,
+              initialOptions.model,
+              null
+            ),
+      useSuggestedAgent: initialDraft == null,
+    );
+    if (!context.mounted ||
+        choice == null ||
+        connectionRevision != resolvedClient.connectionRevision) {
+      return;
+    }
+    final clientId = BridgeClient.newClientSessionId();
+    final sessionId = initialDraft == null ? 'first-work-$clientId' : clientId;
+    final briefReplyMode =
+        appSettingsController.settings.compressAssistantReplies;
+    Future<SessionSummary> createSession() async {
+      if (connectionRevision != resolvedClient.connectionRevision) {
+        throw StateError('Connection changed while creating the session');
+      }
+      final session = await resolvedClient
+          .createSession(
+            projectId: selectedProjectId,
+            agent: choice.agent,
+            providerId: choice.provider,
+            model: choice.model,
+            briefReplyMode: briefReplyMode,
+            clientSessionId: sessionId,
+            publishOnCreate: false,
+          )
+          .timeout(const Duration(seconds: 35));
+      if (connectionRevision != resolvedClient.connectionRevision) {
+        throw StateError('Connection changed while creating the session');
+      }
+      if (session.id != sessionId || session.projectId != selectedProjectId) {
+        throw const FormatException('Session acknowledgement mismatch');
+      }
+      return session;
+    }
 
-  final savedProviderSelections = Map<String, String?>.from(
-    appSettingsController.settings.lastSelectedProviderByProject,
-  )..[project.id] = sessionResult.$3;
-  unawaited(
-    appSettingsController.save(
-      appSettingsController.settings.copyWith(
-        lastSelectedAgent: sessionResult.$2,
-        lastSelectedProviderByProject: savedProviderSelections,
-        lastSelectedModelByProject: {
-          ...appSettingsController.settings.lastSelectedModelByProject,
-          project.id: sessionResult.$4,
-        },
-      ),
-    ),
-  );
-
-  final initialTitle = sessionResult.$1?.trim();
-  final clientSessionId = BridgeClient.newClientSessionId();
-  final placeholderSession = SessionSummary(
-    id: clientSessionId,
-    projectId: project.id,
-    title: (initialTitle != null && initialTitle.isNotEmpty)
-        ? initialTitle
-        : l10n.newSession,
-    agentId: sessionResult.$2,
-    briefReplyMode: appSettingsController.settings.compressAssistantReplies,
-    status: SessionStatus.idle,
-    updatedAt: DateTime.now(),
-    unreadCount: 0,
-    providerId: sessionResult.$3,
-    model: sessionResult.$4,
-  );
-  final sessionFuture = resolvedClient.createSession(
-    projectId: project.id,
-    title: sessionResult.$1,
-    agent: sessionResult.$2,
-    clientSessionId: clientSessionId,
-    briefReplyMode: appSettingsController.settings.compressAssistantReplies,
-    providerId: sessionResult.$3,
-    model: sessionResult.$4,
-  );
-
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(
+    final session = initialDraft == null
+        ? SessionSummary(
+            id: sessionId,
+            projectId: selectedProjectId,
+            title: l10n.newSession,
+            agentId: choice.agent,
+            providerId: choice.provider,
+            model: choice.model,
+            briefReplyMode: briefReplyMode,
+            status: SessionStatus.idle,
+            updatedAt: DateTime.now(),
+            unreadCount: 0,
+          )
+        : await createSession();
+    if (!context.mounted ||
+        connectionRevision != resolvedClient.connectionRevision) {
+      return;
+    }
+    if (initialDraft != null) resolvedClient.syncSessionSummary(session);
+    final draft = initialDraft?.call(session.id);
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      settings: RouteSettings(
+          name: AppRoutes.session(session.projectId, session.id),
+          arguments: session),
       builder: (_) => SessionDetailScreen(
-        session: placeholderSession,
-        sessionInitializer: sessionFuture,
+        session: session,
+        client: resolvedClient,
+        sessionInitializer: initialDraft == null ? createSession : null,
+        initialDraft: draft,
       ),
-    ),
-  );
+    ));
+  } catch (error) {
+    if (context.mounted) {
+      messenger
+          .showSnackBar(AppSnackBar(isError: true, content: Text('$error')));
+    }
+    return;
+  } finally {
+    _creatingSession[origin] = false;
+  }
+  if (!context.mounted) return;
   await onSessionClosed?.call();
 }
 
@@ -140,11 +178,14 @@ Future<ProjectSummary?> _createProject(
   BuildContext context,
   BridgeClient client,
 ) async {
+  final revision = client.connectionRevision;
   final result = await showDialog<(String, String)>(
     context: context,
     builder: (context) => const CreateProjectDialog(),
   );
-  if (result == null) {
+  if (result == null ||
+      !context.mounted ||
+      revision != client.connectionRevision) {
     return null;
   }
   return client.createProject(name: result.$1, rootPath: result.$2);

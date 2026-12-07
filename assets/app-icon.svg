@@ -10,7 +10,7 @@
       <stop offset="0.46" stop-color="#63E6C9"/>
       <stop offset="1" stop-color="#2196F3"/>
     </linearGradient>
-    <linearGradient id="mark" x1="372" y1="318" x2="652" y2="716" gradientUnits="userSpaceOnUse">
+    <linearGradient id="mark" x1="360" y1="420" x2="656" y2="588" gradientUnits="userSpaceOnUse">
       <stop stop-color="#FBFFFE"/>
       <stop offset="1" stop-color="#D4FFF6"/>
     </linearGradient>
@@ -21,13 +21,10 @@
   <circle cx="512" cy="512" r="286" stroke="url(#ring)" stroke-width="72"/>
 
   <path
-    d="M598 362H465C414 362 376 393 376 436C376 469 401 492 449 504L553 529C616 544 655 581 655 640C655 706 604 752 531 752H400V684H526C571 684 599 667 599 635C599 611 581 596 540 586L438 562C370 546 328 510 328 448C328 390 376 362 452 362H598Z"
-    fill="url(#mark)"
-  />
-
-  <path
-    d="M579 306H653L486 718H412L579 306Z"
-    fill="#0C2436"
-    fill-opacity="0.5"
+    d="M360 420L472 504L360 588M542 588H656"
+    stroke="url(#mark)"
+    stroke-width="64"
+    stroke-linecap="round"
+    stroke-linejoin="round"
   />
 </svg>

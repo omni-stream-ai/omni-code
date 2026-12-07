@@ -147,6 +147,14 @@ install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)
 
+# Nix puts GTK's compiled settings outside the standard XDG data directories.
+# Include them so the file chooser also works when launching the bundle directly.
+set(GTK_SCHEMA_DIR "${GTK_PREFIX}/share/gsettings-schemas/gtk+3-${GTK_VERSION}/glib-2.0/schemas")
+if(EXISTS "${GTK_SCHEMA_DIR}/gschemas.compiled")
+  install(FILES "${GTK_SCHEMA_DIR}/gschemas.compiled"
+    DESTINATION "${INSTALL_BUNDLE_DATA_DIR}/glib-2.0/schemas" COMPONENT Runtime)
+endif()
+
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 

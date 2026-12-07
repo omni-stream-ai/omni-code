@@ -31,6 +31,9 @@ class AppSpacing {
   static const double radiusHero = radiusScreen - micro;
   static const double radiusPill = 999.0;
   static const double contentMaxWidth = 620.0;
+  static const double workspaceContentMaxWidth = 860.0;
+  static const double settingsDetailMaxWidth = 762.0;
+  static const double workspaceToolbarInset = 56.0;
 
   static const EdgeInsets screenPadding = EdgeInsets.fromLTRB(
     screenX,

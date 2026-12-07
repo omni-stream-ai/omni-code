@@ -1,0 +1,1517 @@
+{
+  "version": "0.8.5",
+  "name": "OpenPencil CLI Session",
+  "children": [
+    {
+      "type": "frame",
+      "id": "n1",
+      "name": "方案一 · 分类导航改版",
+      "x": 0.0,
+      "y": 0.0,
+      "width": 1280.0,
+      "height": 820.0,
+      "layout": "none",
+      "clipContent": true,
+      "cornerRadius": 0.0,
+      "fill": [
+        {
+          "type": "solid",
+          "color": "#FDFDFE"
+        }
+      ],
+      "children": [
+        {
+          "type": "frame",
+          "id": "n2",
+          "name": "工作区导航",
+          "x": 0.0,
+          "y": 0.0,
+          "width": 232.0,
+          "height": 820.0,
+          "layout": "none",
+          "cornerRadius": 0.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#FFFFFF"
+            }
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "n3",
+              "name": "Omni Code",
+              "x": 18.0,
+              "y": 22.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "Omni Code",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n4",
+              "name": "panel-left",
+              "x": 194.0,
+              "y": 24.0,
+              "iconFontName": "panel-left",
+              "width": 18.0,
+              "height": 18.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n5",
+              "name": "house",
+              "x": 22.0,
+              "y": 81.0,
+              "iconFontName": "house",
+              "width": 18.0,
+              "height": 18.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n6",
+              "name": "首页",
+              "x": 52.0,
+              "y": 78.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "首页",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n7",
+              "name": "folder",
+              "x": 22.0,
+              "y": 125.0,
+              "iconFontName": "folder",
+              "width": 18.0,
+              "height": 18.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n8",
+              "name": "项目",
+              "x": 52.0,
+              "y": 122.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "项目",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n9",
+              "name": "当前页面",
+              "x": 12.0,
+              "y": 156.0,
+              "width": 208.0,
+              "height": 40.0,
+              "layout": "none",
+              "cornerRadius": 9.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#F3F6F9"
+                }
+              ],
+              "stroke": {
+                "thickness": 1.0,
+                "align": "inside",
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#CBD6E1"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n10",
+                  "name": "settings",
+                  "x": 10.0,
+                  "y": 11.0,
+                  "iconFontName": "settings",
+                  "width": 18.0,
+                  "height": 18.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#111820"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n11",
+                  "name": "设置",
+                  "x": 40.0,
+                  "y": 8.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "设置",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#111820"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n12",
+              "name": "最近会话",
+              "x": 20.0,
+              "y": 229.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "最近会话",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n13",
+              "name": "检查登录流程",
+              "x": 20.0,
+              "y": 258.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "检查登录流程",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 13.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n14",
+              "name": "最近项目",
+              "x": 20.0,
+              "y": 306.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "最近项目",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n15",
+              "name": "Omni Code",
+              "x": 20.0,
+              "y": 336.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "Omni Code",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 13.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n16",
+              "name": "新会话",
+              "x": 16.0,
+              "y": 758.0,
+              "width": 200.0,
+              "height": 44.0,
+              "layout": "none",
+              "cornerRadius": 10.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ],
+              "children": [
+                {
+                  "type": "text",
+                  "id": "n17",
+                  "name": "新会话",
+                  "x": 76.0,
+                  "y": 11.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "新会话",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#FFFFFF"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n18",
+              "name": "表面",
+              "x": 231.0,
+              "y": 0.0,
+              "width": 1.0,
+              "height": 820.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#CBD6E1"
+                }
+              ],
+              "children": []
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n19",
+          "name": "设置分类",
+          "x": 232.0,
+          "y": 0.0,
+          "width": 244.0,
+          "height": 820.0,
+          "layout": "none",
+          "cornerRadius": 0.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#F7F9FB"
+            }
+          ],
+          "children": [
+            {
+              "type": "text",
+              "id": "n20",
+              "name": "设置",
+              "x": 24.0,
+              "y": 28.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "设置",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 26.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n21",
+              "name": "连接与设备",
+              "x": 12.0,
+              "y": 91.0,
+              "width": 220.0,
+              "height": 42.0,
+              "layout": "none",
+              "cornerRadius": 8.0,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n22",
+                  "name": "link",
+                  "x": 14.0,
+                  "y": 12.0,
+                  "iconFontName": "link",
+                  "width": 17.0,
+                  "height": 17.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n23",
+                  "name": "连接与设备",
+                  "x": 43.0,
+                  "y": 10.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "连接与设备",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 15.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n24",
+              "name": "客户端偏好",
+              "x": 12.0,
+              "y": 138.0,
+              "width": 220.0,
+              "height": 42.0,
+              "layout": "none",
+              "cornerRadius": 8.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E8F0FC"
+                }
+              ],
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n25",
+                  "name": "表面",
+                  "x": 0.0,
+                  "y": 10.0,
+                  "width": 3.0,
+                  "height": 22.0,
+                  "layout": "none",
+                  "cornerRadius": 2.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#075DE8"
+                    }
+                  ],
+                  "children": []
+                },
+                {
+                  "type": "icon_font",
+                  "id": "n26",
+                  "name": "settings",
+                  "x": 14.0,
+                  "y": 12.0,
+                  "iconFontName": "settings",
+                  "width": 17.0,
+                  "height": 17.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#075DE8"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n27",
+                  "name": "客户端偏好",
+                  "x": 43.0,
+                  "y": 10.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "客户端偏好",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 15.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#174A95"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n28",
+              "name": "Agent 与工具",
+              "x": 12.0,
+              "y": 185.0,
+              "width": 220.0,
+              "height": 42.0,
+              "layout": "none",
+              "cornerRadius": 8.0,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n29",
+                  "name": "box",
+                  "x": 14.0,
+                  "y": 12.0,
+                  "iconFontName": "box",
+                  "width": 17.0,
+                  "height": 17.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n30",
+                  "name": "Agent 与工具",
+                  "x": 43.0,
+                  "y": 10.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "Agent 与工具",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 15.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n31",
+              "name": "语音与验收",
+              "x": 12.0,
+              "y": 232.0,
+              "width": 220.0,
+              "height": 42.0,
+              "layout": "none",
+              "cornerRadius": 8.0,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n32",
+                  "name": "mic",
+                  "x": 14.0,
+                  "y": 12.0,
+                  "iconFontName": "mic",
+                  "width": 17.0,
+                  "height": 17.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n33",
+                  "name": "语音与验收",
+                  "x": 43.0,
+                  "y": 10.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "语音与验收",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 15.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n34",
+              "name": "版本与诊断",
+              "x": 12.0,
+              "y": 279.0,
+              "width": 220.0,
+              "height": 42.0,
+              "layout": "none",
+              "cornerRadius": 8.0,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n35",
+                  "name": "shield",
+                  "x": 14.0,
+                  "y": 12.0,
+                  "iconFontName": "shield",
+                  "width": 17.0,
+                  "height": 17.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n36",
+                  "name": "版本与诊断",
+                  "x": 43.0,
+                  "y": 10.0,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "版本与诊断",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 15.0,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n37",
+              "name": "表面",
+              "x": 243.0,
+              "y": 0.0,
+              "width": 1.0,
+              "height": 820.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "n38",
+          "name": "客户端偏好",
+          "x": 522.0,
+          "y": 35.0,
+          "width": "fit_content",
+          "height": "fit_content",
+          "content": "客户端偏好",
+          "fontFamily": "Noto Sans SC",
+          "fontSize": 30.0,
+          "fontWeight": 500,
+          "lineHeight": 1.4,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#111820"
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "n39",
+          "name": "这些设置仅在此客户端生效，更改后自动保存。",
+          "x": 523.0,
+          "y": 80.0,
+          "width": "fit_content",
+          "height": "fit_content",
+          "content": "这些设置仅在此客户端生效，更改后自动保存。",
+          "fontFamily": "Noto Sans SC",
+          "fontSize": 14.0,
+          "fontWeight": 400,
+          "lineHeight": 1.4,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#536273"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n40",
+          "name": "当前 Bridge",
+          "x": 990.0,
+          "y": 45.0,
+          "width": 243.0,
+          "height": 42.0,
+          "layout": "none",
+          "cornerRadius": 10.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#F3F6F9"
+            }
+          ],
+          "stroke": {
+            "thickness": 1.0,
+            "align": "inside",
+            "fill": [
+              {
+                "type": "solid",
+                "color": "#E1E7EE"
+              }
+            ]
+          },
+          "children": [
+            {
+              "type": "icon_font",
+              "id": "n41",
+              "name": "link",
+              "x": 13.0,
+              "y": 12.0,
+              "iconFontName": "link",
+              "width": 16.0,
+              "height": 16.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n42",
+              "name": "工作室 Mac",
+              "x": 40.0,
+              "y": 9.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "工作室 Mac",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n43",
+              "name": "已连接",
+              "x": 162.0,
+              "y": 10.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "已连接",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 13.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#24633D"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n44",
+              "name": "chevron-right",
+              "x": 214.0,
+              "y": 13.0,
+              "iconFontName": "chevron-right",
+              "width": 14.0,
+              "height": 14.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n45",
+          "name": "表面",
+          "x": 522.0,
+          "y": 116.0,
+          "width": 711.0,
+          "height": 1.0,
+          "layout": "none",
+          "cornerRadius": 0.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#E1E7EE"
+            }
+          ],
+          "children": []
+        },
+        {
+          "type": "text",
+          "id": "n46",
+          "name": "语言与外观",
+          "x": 522.0,
+          "y": 138.0,
+          "width": "fit_content",
+          "height": "fit_content",
+          "content": "语言与外观",
+          "fontFamily": "Noto Sans SC",
+          "fontSize": 17.0,
+          "fontWeight": 500,
+          "lineHeight": 1.4,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#111820"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n47",
+          "name": "语言与外观",
+          "x": 522.0,
+          "y": 171.0,
+          "width": 711.0,
+          "height": 108.0,
+          "layout": "none",
+          "cornerRadius": 12.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#FFFFFF"
+            }
+          ],
+          "stroke": {
+            "thickness": 1.0,
+            "align": "inside",
+            "fill": [
+              {
+                "type": "solid",
+                "color": "#E1E7EE"
+              }
+            ]
+          },
+          "children": [
+            {
+              "type": "text",
+              "id": "n48",
+              "name": "语言",
+              "x": 16.0,
+              "y": 16.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "语言",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n49",
+              "name": "简体中文",
+              "x": 589.0,
+              "y": 17.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "简体中文",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n50",
+              "name": "chevron-down",
+              "x": 679.0,
+              "y": 19.0,
+              "iconFontName": "chevron-down",
+              "width": 15.0,
+              "height": 15.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n51",
+              "name": "表面",
+              "x": 16.0,
+              "y": 54.0,
+              "width": 679.0,
+              "height": 1.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n52",
+              "name": "主题",
+              "x": 16.0,
+              "y": 70.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "主题",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n53",
+              "name": "跟随系统",
+              "x": 589.0,
+              "y": 71.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "跟随系统",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n54",
+              "name": "chevron-down",
+              "x": 679.0,
+              "y": 73.0,
+              "iconFontName": "chevron-down",
+              "width": 15.0,
+              "height": 15.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "n55",
+          "name": "通知与回复",
+          "x": 522.0,
+          "y": 299.0,
+          "width": "fit_content",
+          "height": "fit_content",
+          "content": "通知与回复",
+          "fontFamily": "Noto Sans SC",
+          "fontSize": 17.0,
+          "fontWeight": 500,
+          "lineHeight": 1.4,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#111820"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n56",
+          "name": "通知与回复",
+          "x": 522.0,
+          "y": 332.0,
+          "width": 711.0,
+          "height": 216.0,
+          "layout": "none",
+          "cornerRadius": 12.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#FFFFFF"
+            }
+          ],
+          "stroke": {
+            "thickness": 1.0,
+            "align": "inside",
+            "fill": [
+              {
+                "type": "solid",
+                "color": "#E1E7EE"
+              }
+            ]
+          },
+          "children": [
+            {
+              "type": "text",
+              "id": "n57",
+              "name": "通知",
+              "x": 16.0,
+              "y": 7.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "通知",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n58",
+              "name": "管理审批、待输入、完成和失败提醒",
+              "x": 16.0,
+              "y": 29.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "管理审批、待输入、完成和失败提醒",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n59",
+              "name": "chevron-right",
+              "x": 679.0,
+              "y": 19.0,
+              "iconFontName": "chevron-right",
+              "width": 15.0,
+              "height": 15.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n60",
+              "name": "表面",
+              "x": 16.0,
+              "y": 54.0,
+              "width": 679.0,
+              "height": 1.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n61",
+              "name": "通知音效",
+              "x": 16.0,
+              "y": 70.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "通知音效",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n62",
+              "name": "仅重要",
+              "x": 589.0,
+              "y": 71.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "仅重要",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n63",
+              "name": "chevron-down",
+              "x": 679.0,
+              "y": 73.0,
+              "iconFontName": "chevron-down",
+              "width": 15.0,
+              "height": 15.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n64",
+              "name": "表面",
+              "x": 16.0,
+              "y": 108.0,
+              "width": 679.0,
+              "height": 1.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n65",
+              "name": "自动播报回复",
+              "x": 16.0,
+              "y": 115.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "自动播报回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n66",
+              "name": "收到回复后自动播放",
+              "x": 16.0,
+              "y": 137.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "收到回复后自动播放",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n67",
+              "name": "关闭",
+              "x": 645.0,
+              "y": 122.0,
+              "width": 44.0,
+              "height": 26.0,
+              "layout": "none",
+              "cornerRadius": 13.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E5EBF2"
+                }
+              ],
+              "stroke": {
+                "thickness": 1.0,
+                "align": "inside",
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#CBD6E1"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n68",
+                  "name": "表面",
+                  "x": 4.0,
+                  "y": 4.0,
+                  "width": 18.0,
+                  "height": 18.0,
+                  "layout": "none",
+                  "cornerRadius": 9.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n69",
+              "name": "表面",
+              "x": 16.0,
+              "y": 162.0,
+              "width": 679.0,
+              "height": 1.0,
+              "layout": "none",
+              "cornerRadius": 0.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n70",
+              "name": "压缩回复",
+              "x": 16.0,
+              "y": 169.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "压缩回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n71",
+              "name": "在会话中折叠较长回复",
+              "x": 16.0,
+              "y": 191.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "在会话中折叠较长回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n72",
+              "name": "开启",
+              "x": 645.0,
+              "y": 176.0,
+              "width": 44.0,
+              "height": 26.0,
+              "layout": "none",
+              "cornerRadius": 13.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#AEFF2D"
+                }
+              ],
+              "stroke": {
+                "thickness": 1.0,
+                "align": "inside",
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#CBD6E1"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n73",
+                  "name": "表面",
+                  "x": 22.0,
+                  "y": 4.0,
+                  "width": 18.0,
+                  "height": 18.0,
+                  "layout": "none",
+                  "cornerRadius": 9.0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#111820"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "id": "n74",
+          "name": "快捷键",
+          "x": 522.0,
+          "y": 570.0,
+          "width": "fit_content",
+          "height": "fit_content",
+          "content": "快捷键",
+          "fontFamily": "Noto Sans SC",
+          "fontSize": 17.0,
+          "fontWeight": 500,
+          "lineHeight": 1.4,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#111820"
+            }
+          ]
+        },
+        {
+          "type": "frame",
+          "id": "n75",
+          "name": "快捷键",
+          "x": 522.0,
+          "y": 603.0,
+          "width": 711.0,
+          "height": 54.0,
+          "layout": "none",
+          "cornerRadius": 12.0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#FFFFFF"
+            }
+          ],
+          "stroke": {
+            "thickness": 1.0,
+            "align": "inside",
+            "fill": [
+              {
+                "type": "solid",
+                "color": "#E1E7EE"
+              }
+            ]
+          },
+          "children": [
+            {
+              "type": "text",
+              "id": "n76",
+              "name": "桌面快捷键",
+              "x": 16.0,
+              "y": 7.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "桌面快捷键",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15.0,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n77",
+              "name": "查看、录制和恢复按键组合",
+              "x": 16.0,
+              "y": 29.0,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "查看、录制和恢复按键组合",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12.0,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n78",
+              "name": "chevron-right",
+              "x": 679.0,
+              "y": 19.0,
+              "iconFontName": "chevron-right",
+              "width": 15.0,
+              "height": 15.0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "editorMeta": {
+    "activePageIndex": 0,
+    "preserveAuthoredGeometry": false
+  }
+}

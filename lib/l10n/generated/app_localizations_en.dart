@@ -9,6 +9,450 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
+  String get relayCopyDeviceCode => 'Copy device code';
+
+  @override
+  String get relayPairingUpdates =>
+      'This window updates after you approve the device.';
+
+  @override
+  String get relayLoadingComputers => 'Loading computers…';
+
+  @override
+  String get accountConnection => 'Current connection';
+
+  @override
+  String get accountAndConnection => 'Account and connection';
+
+  @override
+  String get accountSignIn => 'Sign in';
+
+  @override
+  String get accountSignedIn => 'Signed in';
+
+  @override
+  String get accountSignedOut => 'Signed out';
+
+  @override
+  String get accountThisComputer => 'This computer';
+
+  @override
+  String get accountCurrentComputer => 'Current computer';
+
+  @override
+  String get accountNoComputer => 'No computer connected';
+
+  @override
+  String get accountConnectionOptions => 'View connection options';
+
+  @override
+  String get accountConnected => 'Connected';
+
+  @override
+  String get accountConnectionPrompt =>
+      'Sign in to choose an authorized computer.';
+
+  @override
+  String get accountConnectionMethod => 'Connection method';
+
+  @override
+  String get accountLocalConnection => 'Local connection';
+
+  @override
+  String get accountDirectConnection => 'Direct connection';
+
+  @override
+  String get accountRelayConnection => 'Account connection';
+
+  @override
+  String get accountNoConnection => 'No connection';
+
+  @override
+  String get accountLabel => 'Account';
+
+  @override
+  String get accountComputerAddress => 'Computer address';
+
+  @override
+  String get accountSwitchComputer => 'Switch computer';
+
+  @override
+  String get accountUseAddress => 'Use computer address';
+
+  @override
+  String get mobileAdbChoose => 'Select ADB phone';
+
+  @override
+  String get mobileAdbNone => 'No phone';
+
+  @override
+  String get mobileAdbThisPhone => 'This phone';
+
+  @override
+  String get mobileAdbEmpty =>
+      'No phones available. Connect another phone to this Bridge and enable sharing on its remote debugging screen.';
+
+  @override
+  String get mobileAdbShare => 'Share with authorized clients of this Bridge';
+
+  @override
+  String get mobileAdbChat => 'Chat with an agent about this phone';
+
+  @override
+  String get mobileAdbPromptToggle => 'Include ADB phone';
+
+  @override
+  String get mobileAdbChatTask =>
+      'Inspect and describe the current screen on this phone.';
+
+  @override
+  String get mobileAdbHttpTitle => 'Connect over HTTP?';
+
+  @override
+  String mobileAdbHttpNotice(String origin) {
+    return '$origin uses an unencrypted connection. Others on the network could read or tamper with Bridge credentials, pairing codes and screenshots. Continue only on a trusted network or encrypted VPN.';
+  }
+
+  @override
+  String get mobileAdbHttpAllow => 'Use HTTP for this session';
+
+  @override
+  String get mobileAdbOpenSettings => 'Open Developer options';
+
+  @override
+  String get mobileAdbPairSteps =>
+      '1. Tap Open Developer options. If both apps do not appear side by side, open Recents, tap the icon above the Settings card, choose Split screen, then select Omni Code.\n2. In Wireless debugging, select Pair device with pairing code and keep the dialog open.\n3. Enter the port after the colon and the six-digit code from the dialog, then tap Pair. After pairing, enter the connection port.';
+
+  @override
+  String get mobileAdbConnectSteps =>
+      'For a new Bridge, enable First-time pairing above.\nIf already paired, enter the number after the colon in IP address & port on the Wireless debugging screen. Tap Start remote debugging to let the Bridge control this phone. Leaving this page ends the session.';
+
+  @override
+  String get mobileAdbSettingsFallback =>
+      'Search for Developer options in Settings. If it is hidden, tap Build number seven times in About phone.';
+
+  @override
+  String get mobileAdbAuthDenied =>
+      'Bridge denied the connection. For a direct connection, request device access on the home screen and approve it on the Bridge host. For Relay, check the device’s Relay authorization.';
+
+  @override
+  String get mobileAdbTitle => 'Android remote debugging';
+
+  @override
+  String get mobileAdbInstructions =>
+      'Connect to Wi-Fi. Open Developer options below, turn on Wireless debugging, then tap its name to view its details.';
+
+  @override
+  String get mobileAdbPairNew => 'First-time pairing';
+
+  @override
+  String get mobileAdbPairPort => 'Port in the pairing dialog';
+
+  @override
+  String get mobileAdbConnectPort =>
+      'Connection port on the Wireless debugging screen';
+
+  @override
+  String get mobileAdbCode => 'Six-digit pairing code';
+
+  @override
+  String get mobileAdbStop => 'Stop';
+
+  @override
+  String get mobileAdbPair => 'Pair';
+
+  @override
+  String get mobileAdbStart => 'Start remote debugging';
+
+  @override
+  String get mobileAdbCapture => 'Capture screen';
+
+  @override
+  String get mobileAdbInvalid => 'Check the port and pairing code.';
+
+  @override
+  String get mobileAdbOpening => 'Connecting…';
+
+  @override
+  String get mobileAdbPaired =>
+      'Paired. Enter the connection port on the Wireless debugging screen.';
+
+  @override
+  String get mobileAdbClosed => 'Connection closed.';
+
+  @override
+  String get mobileAdbStopped => 'Stopped.';
+
+  @override
+  String mobileAdbConnected(String device) {
+    return 'Bridge connected to $device';
+  }
+
+  @override
+  String mobileAdbFailed(String error) {
+    return 'Connection failed: $error';
+  }
+
+  @override
+  String get deviceAccessBackgroundRelayRequest =>
+      'Open Omni Code to review pending Relay access requests.';
+
+  @override
+  String get deviceAccessBackgroundRequest =>
+      'Open Omni Code to review a pending direct access request.';
+
+  @override
+  String get directScanAmbiguous =>
+      'More than one Bridge address is visible. Point the camera at just the target device’s code.';
+
+  @override
+  String get deviceAccessAllowDirect => 'Allow direct access';
+
+  @override
+  String get deviceAccessAllowRelay => 'Allow Relay access';
+
+  @override
+  String get deviceAccessRejectRequest => 'Reject request';
+
+  @override
+  String get deviceAccessNotProvided => 'Not provided';
+
+  @override
+  String deviceAccessNewRelayRequest(String device, String service) {
+    return '$device is requesting Relay access to $service.';
+  }
+
+  @override
+  String deviceAccessNewRequest(String device) {
+    return '$device is requesting direct access to this device.';
+  }
+
+  @override
+  String get deviceAccessRequestMissing =>
+      'This request is no longer in this device’s records.';
+
+  @override
+  String get directCodeNetworkError =>
+      'Could not read this device’s network addresses. Retry, or enter the Bridge address on the requesting device.';
+
+  @override
+  String get directReapply => 'Request access again';
+
+  @override
+  String get deviceAccessRemoved => 'Authorization removed';
+
+  @override
+  String get deviceAccessLocalSection => 'Local access';
+
+  @override
+  String get deviceAccessOsUser =>
+      'Uses the current operating system user’s permissions. No device pairing required.';
+
+  @override
+  String get deviceAccessLegacyDirect =>
+      'Legacy direct authorization for this client';
+
+  @override
+  String get deviceAccessOtherSection => 'Remote authorizations';
+
+  @override
+  String get deviceAccessRevokeAll => 'Revoke all remote authorizations';
+
+  @override
+  String deviceAccessBulkWarning(int count) {
+    return 'Revoke these $count removable direct and Relay authorizations for remote access? Local access, pending requests and device bans are unchanged.';
+  }
+
+  @override
+  String deviceAccessBulkResult(int confirmed, int remaining) {
+    return 'Revocation confirmed: $confirmed. Not confirmed: $remaining.';
+  }
+
+  @override
+  String deviceAccessApprovedResult(String device, String target) {
+    return 'Approved $device · $target.';
+  }
+
+  @override
+  String deviceAccessRejectedResult(String device, String target) {
+    return 'Rejected the request from $device · $target.';
+  }
+
+  @override
+  String get deviceAccessIdentifier => 'Device ID';
+
+  @override
+  String get deviceAccessTargetLabel => 'Access target';
+
+  @override
+  String get deviceAccessThisDevice => 'This device';
+
+  @override
+  String get deviceAccessScopeTitle => 'Access after approval';
+
+  @override
+  String deviceAccessQueueDeadline(String time) {
+    return 'Due $time';
+  }
+
+  @override
+  String deviceAccessRelayAllow(String device, String service) {
+    return 'Allow $device to access $service through Relay?';
+  }
+
+  @override
+  String get directSubmitRequest => 'Request access to this Bridge';
+
+  @override
+  String get directSwitchSeparate =>
+      'Save or discard approval settings before changing Bridge.';
+
+  @override
+  String get directScanTitle => 'Scan connection QR code';
+
+  @override
+  String get directScanGuide =>
+      'Scan the code displayed on the target computer. This only fills in its Bridge address.';
+
+  @override
+  String get directScanInvalid =>
+      'Not a Bridge address. Scan a connection QR code or enter the address manually.';
+
+  @override
+  String get directScanManual => 'Enter address manually';
+
+  @override
+  String get directScanDenied =>
+      'Camera permission was denied. You can still enter the address manually.';
+
+  @override
+  String get directScanUnavailable =>
+      'Camera unavailable. Enter the Bridge address manually.';
+
+  @override
+  String get directCodePortError => 'Enter a port between 1 and 65535.';
+
+  @override
+  String get directConnectionCode => 'Show connection QR code';
+
+  @override
+  String get directConnectHere => 'Connect to this computer';
+
+  @override
+  String get directCodeGuide =>
+      'Choose the address reachable from the requesting device and check the Bridge port. Scan the code or enter the address. Scanning does not grant access or submit a request.';
+
+  @override
+  String get directCodeNetwork => 'Network address';
+
+  @override
+  String get directCodePort => 'Bridge port';
+
+  @override
+  String get directCodeNoNetwork =>
+      'No local IPv4 address available. Connect to the network and retry, or enter the Bridge address on the requesting device.';
+
+  @override
+  String get deviceAccessRequestedAt => 'Requested at';
+
+  @override
+  String get deviceAccessEnable => 'Enable direct access';
+
+  @override
+  String get deviceAccessDisable => 'Disable direct access';
+
+  @override
+  String get deviceAccessRemove => 'Remove authorization';
+
+  @override
+  String get deviceAccessDisabled => 'Disabled';
+
+  @override
+  String get deviceAccessEnabled => 'Enabled';
+
+  @override
+  String deviceAccessGrantTarget(String device) {
+    return '$device · Direct → this computer';
+  }
+
+  @override
+  String get deviceAccessRemoveHint =>
+      'A new approval will be required. Other connection methods, projects and accepted tasks are unaffected.';
+
+  @override
+  String get deviceAccessTitle => 'Device access';
+
+  @override
+  String get deviceAccessLocal =>
+      'Manage access to this computer and its Relay service';
+
+  @override
+  String get deviceAccessRelayUnavailable =>
+      'Relay records could not be refreshed. Refresh to check the service.';
+
+  @override
+  String get deviceAccessRelayScope =>
+      'This device will be able to view current and future projects available to its identity on this service, read sessions, and start tasks. This does not grant direct access or permission to manage devices.';
+
+  @override
+  String get deviceAccessPending => 'Pending';
+
+  @override
+  String get deviceAccessRecords => 'Authorizations';
+
+  @override
+  String get deviceAccessNoPending => 'No pending requests';
+
+  @override
+  String get deviceAccessNoPendingHint =>
+      'New device access requests will appear here.';
+
+  @override
+  String get deviceAccessNoGrants => 'No authorized devices';
+
+  @override
+  String get deviceAccessDirect => 'Direct';
+
+  @override
+  String get deviceAccessUnknownDevice => 'Unknown device';
+
+  @override
+  String get deviceAccessScope =>
+      'This device will be able to view current and future projects available to its identity on this computer, read sessions, and start tasks. It will not be able to manage device access.';
+
+  @override
+  String deviceAccessAllowPrompt(String device) {
+    return 'Allow $device to access this computer directly?';
+  }
+
+  @override
+  String get directRequestTitle => 'Direct access request';
+
+  @override
+  String get directRequestPending => 'Awaiting approval';
+
+  @override
+  String get directRequestApproved => 'Approved';
+
+  @override
+  String get directRequestRejected => 'Rejected';
+
+  @override
+  String get directRequestExpired => 'Expired';
+
+  @override
+  String get directRequestWithdrawn => 'Withdrawn';
+
+  @override
+  String get directRequestWithdraw => 'Withdraw request';
+
+  @override
+  String get directRequestUnknown => 'Status not confirmed. Refresh to check.';
+
+  @override
+  String get directRequestDeadline => 'Expires at';
+
+  @override
   String get approvalMode => 'Approval mode';
 
   @override
@@ -73,6 +517,217 @@ class AppLocalizationsEn extends AppLocalizations {
   String get appTitle => 'Omni Code';
 
   @override
+  String get settingsConnectionCategory => 'Connection & devices';
+
+  @override
+  String get settingsConnectionCategoryDescription =>
+      'Direct connection, Relay, device access';
+
+  @override
+  String get settingsPreferencesCategory => 'Client preferences';
+
+  @override
+  String get settingsPreferencesCategoryDescription =>
+      'Language, appearance, notifications and replies';
+
+  @override
+  String get settingsToolsCategory => 'Agents & tools';
+
+  @override
+  String get settingsToolsCategoryDescription =>
+      'Models, extensions, approvals and task analysis';
+
+  @override
+  String get settingsSpeechCategory => 'Speech & acceptance';
+
+  @override
+  String get settingsSpeechCategoryDescription =>
+      'Speech services and application acceptance';
+
+  @override
+  String get settingsDiagnosticsCategory => 'Updates & diagnostics';
+
+  @override
+  String get settingsDiagnosticsCategoryDescription =>
+      'App updates, diagnostics and privacy';
+
+  @override
+  String get settingsPreferencesScope =>
+      'Applies to this client. Preferences save automatically.';
+
+  @override
+  String get settingsBridgeConnected => 'Connected';
+
+  @override
+  String get settingsBridgeUnverified => 'Connection unverified';
+
+  @override
+  String get settingsApprovalPending =>
+      'Bridge did not confirm the write. Check which settings took effect on the original Bridge before retrying.';
+
+  @override
+  String get settingsApprovalCheck => 'Check saved settings';
+
+  @override
+  String get settingsApprovalRetry => 'Retry approval settings';
+
+  @override
+  String get settingsApprovalDraftTargetChanged =>
+      'This draft belongs to a different Bridge connection. Reload approval settings before editing this Bridge.';
+
+  @override
+  String get settingsApprovalReload => 'Reload approval settings';
+
+  @override
+  String get settingsApprovalPolicyUnavailable =>
+      'Could not verify the approval policy on this Bridge. Reload before editing.';
+
+  @override
+  String get settingsApprovalLocalCopyFailed =>
+      'Bridge saved the approval settings. The client copy could not be saved.';
+
+  @override
+  String get settingsApprovalRetryLocal => 'Retry saving client copy';
+
+  @override
+  String get settingsDiagnosticDetails => 'Diagnostics and error details';
+
+  @override
+  String get settingsDiagnosticRecheck => 'Recheck Bridge connection';
+
+  @override
+  String get settingsLastError => 'Last settings error (UTC)';
+
+  @override
+  String get settingsDiagnosticCopy => 'Copy diagnostics summary';
+
+  @override
+  String get settingsDiagnosticConnectionMode => 'Connection mode';
+
+  @override
+  String get settingsDiagnosticReachable => 'Status reachable';
+
+  @override
+  String get settingsDiagnosticUnavailable => 'Status unavailable';
+
+  @override
+  String get settingsDiagnosticUnchecked => 'Not checked';
+
+  @override
+  String get settingsDiagnosticDirect => 'Direct';
+
+  @override
+  String get settingsDiagnosticBridgeVersion => 'Bridge version';
+
+  @override
+  String get settingsDiagnosticConnectionError =>
+      'Bridge connection failed. Check that the Bridge is online and review its address and access status.';
+
+  @override
+  String get settingsDiagnosticUpdateError =>
+      'The update could not be completed. Check the release channel and try again.';
+
+  @override
+  String get settingsDiagnosticSaveError =>
+      'The settings operation failed. Review the setting and try again.';
+
+  @override
+  String get settingsRecoveryTitle => 'Recover client settings';
+
+  @override
+  String get settingsRecoveryDescription =>
+      'This client could not read its saved settings. Restore the previous backup or reset this client\'s settings to their defaults.';
+
+  @override
+  String get settingsRecoveryRestore => 'Restore backup';
+
+  @override
+  String get settingsRecoveryReset => 'Reset client settings';
+
+  @override
+  String get settingsRecoveryUnavailable => 'No readable backup is available.';
+
+  @override
+  String get settingsRecoveryFailed =>
+      'Client settings could not be recovered. You can try again.';
+
+  @override
+  String get settingsCompatibilityTitle => 'Bridge version is incompatible';
+
+  @override
+  String get settingsCompatibilityDetails =>
+      'This Bridge can be inspected, but configuration, device access changes, and task requests are paused until you update.';
+
+  @override
+  String get settingsCompatibilityUpdate => 'Open update options';
+
+  @override
+  String get settingsDirectAddress => 'Direct connection address';
+
+  @override
+  String get settingsRegenerateClientId => 'Regenerate client ID';
+
+  @override
+  String get settingsRegenerateClientIdWarning =>
+      'This client will receive a new ID. A remote direct connection may need to be authorized again.';
+
+  @override
+  String get settingsNotifications => 'Notifications';
+
+  @override
+  String get settingsNotificationsSummary =>
+      'Choose which session and device alerts to receive.';
+
+  @override
+  String get settingsNotificationInput => 'Input required';
+
+  @override
+  String get settingsNotificationReplies => 'Replies and completion';
+
+  @override
+  String get settingsNotificationFailures => 'Task failures';
+
+  @override
+  String get settingsNotificationDeviceAccess => 'Device access requests';
+
+  @override
+  String get settingsNotificationSyncPending =>
+      'Saved on this client. Push settings still need to sync to this Bridge.';
+
+  @override
+  String get settingsNotificationTargetUnavailable =>
+      'This session is unavailable on the current Bridge. Check the connection and your access.';
+
+  @override
+  String get settingsDefaultSessionOptions => 'Default agent and model';
+
+  @override
+  String get settingsUseSessionOptions => 'Use this selection';
+
+  @override
+  String get settingsConfirmSessionOptions =>
+      'Confirm the recommended agent and model for this session.';
+
+  @override
+  String get settingsSessionOptionsUnavailable =>
+      'The saved agent or model is unavailable. Choose a replacement to keep this draft.';
+
+  @override
+  String get settingsNoAvailableAgent =>
+      'Set up an available agent for this Bridge before continuing.';
+
+  @override
+  String get settingsDefaultSessionOptionsScope =>
+      'Applies to new sessions on the current Bridge.';
+
+  @override
+  String get settingsDefaultSessionOptionsUnset => 'Choose an agent and model';
+
+  @override
+  String get settingsDefaultSessionOptionsTargetChanged =>
+      'The Bridge changed. Open the settings again to choose defaults for the current Bridge.';
+
+  @override
   String get settingsTitle => 'Settings';
 
   @override
@@ -83,7 +738,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get automaticTaskAnalysisHelp =>
-      'Identify tasks from conversations and update their progress automatically. When off, show linked conversations and hide task lists.';
+      'Bridge identifies tasks after replies finish, even when the app is closed. Turning this off also hides task lists.';
 
   @override
   String get taskAnalysisPrompt => 'Task analysis prompt';
@@ -112,7 +767,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get systemSection => 'System';
 
   @override
-  String get languageSection => 'Language';
+  String get languageSection => 'Language and appearance';
 
   @override
   String get languageLabel => 'App language';
@@ -300,6 +955,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get speechPlaybackPrompt => 'Optimize replies for speech playback';
 
   @override
+  String get trimAsrSilence => 'Trim silence before upload';
+
+  @override
+  String get trimAsrSilenceHelp =>
+      'Detect speech locally for live recognition and recorded transcription. Keep short pauses and send about one second of silence at longer pauses.';
+
+  @override
   String get speechPlaybackPromptSubtitle =>
       'When a reply will be spoken aloud, ask the agent to avoid hard-to-read-aloud content unless you explicitly request it.';
 
@@ -314,10 +976,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get compressReplyMaxChars => 'Compressed reply max chars';
 
   @override
+  String settingsReplyLimitValue(int count) {
+    return '$count characters';
+  }
+
+  @override
+  String get settingsReplyLimitInvalid => 'Enter a positive whole number.';
+
+  @override
   String get settingsSaved => 'Settings saved';
 
   @override
   String get connectingBridge => 'Connecting...';
+
+  @override
+  String get settingsReconnectBridge => 'Reconnect to Bridge';
 
   @override
   String get settingsSavedBridgeConnected =>
@@ -662,6 +1335,24 @@ class AppLocalizationsEn extends AppLocalizations {
       'This Bridge version is incompatible with the client. Update Bridge to a compatible release, or continue with Agent.';
 
   @override
+  String localBridgeNoCompatibleRelease(String version) {
+    return 'GitHub has no Bridge release that meets the minimum version requirement of $version.';
+  }
+
+  @override
+  String get localBridgeVersionCheckFailed =>
+      'Could not read the installed Bridge version using --version.';
+
+  @override
+  String localBridgeVersionTooOld(String version) {
+    return 'The installed Bridge is older than $version. Update Bridge and try again.';
+  }
+
+  @override
+  String get localBridgeWorkspaceAgentUnavailable =>
+      'The running Bridge does not support the /workspace-agent endpoint. Restart Bridge if you have already updated it.';
+
+  @override
   String get localBridgeDownloadError =>
       'Could not download a Bridge release for this computer. Check your connection to GitHub and retry.';
 
@@ -806,6 +1497,44 @@ class AppLocalizationsEn extends AppLocalizations {
   String get stopReply => 'Stop reply';
 
   @override
+  String get sessionStopPending => 'Waiting for the stop to be confirmed';
+
+  @override
+  String get sessionStopRejected => 'Could not stop this turn';
+
+  @override
+  String get sessionReplyRecordIncomplete =>
+      'Some of the execution record may be missing';
+
+  @override
+  String get openVisualization => 'Open visualization';
+
+  @override
+  String get sessionCompletedWithoutFinalReply =>
+      'Completed without a final reply';
+
+  @override
+  String get sessionAnswerPending => 'Waiting for your answer to be confirmed';
+
+  @override
+  String get sessionAnswerRejected => 'The answer was not accepted';
+
+  @override
+  String get sessionTerminalBusy => 'This session is open in the terminal';
+
+  @override
+  String get sessionTerminalBusyDetail =>
+      'Input unlocks when the terminal closes this session.';
+
+  @override
+  String get sessionFork => 'Fork';
+
+  @override
+  String sessionForkFailed(String error) {
+    return 'Could not fork this session: $error';
+  }
+
+  @override
   String get messageInputHint =>
       'Enter a task, for example: Help me inspect why the latest build failed';
 
@@ -937,7 +1666,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Call mode requires Omni Bridge Local or a realtime ASR plugin.';
 
   @override
-  String get callModeSection => 'Call mode';
+  String get callModeSection => 'Call settings';
 
   @override
   String get callModeAllowInterruptionsLabel => 'Allow speaking over replies';
@@ -1096,6 +1825,23 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String get ttsAudioLinkUnavailable =>
+      'The speech service did not return a usable audio link. Try generating the audio again.';
+
+  @override
+  String get ttsAudioDataMissing =>
+      'The speech service did not return audio data. Try generating the audio again.';
+
+  @override
+  String get doubaoTtsVoiceResourceMismatch =>
+      'This voice ID does not match the selected model. Enter a voice ID supported by that model in the Doubao Speech settings.';
+
+  @override
+  String ttsAudioDownloadFailed(int statusCode) {
+    return 'Could not download the generated audio (HTTP $statusCode). Try generating it again.';
+  }
+
+  @override
   String ttsInitFailed(Object error) {
     return 'TTS init timed out or failed: $error';
   }
@@ -1129,6 +1875,31 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String voiceTranscriptionFailed(Object error) {
     return 'Voice transcription failed: $error';
+  }
+
+  @override
+  String get voiceTokenPlanStreamingUnsupported =>
+      'Token Plan does not support streaming speech recognition yet. Use non-realtime transcription in the Qwen Speech settings instead.';
+
+  @override
+  String get voiceHarnessMcpStreamingUnsupported =>
+      'The Harness MCP benefit only covers text-to-speech. Use Token Plan or the Workspace API for streaming recognition.';
+
+  @override
+  String get voiceHarnessMcpAsrUnsupported =>
+      'The Harness MCP benefit only covers text-to-speech. Switch to Token Plan or the Workspace API for recorded-speech transcription.';
+
+  @override
+  String get voiceHarnessMcpKeyRequired =>
+      'The Harness MCP benefit requires an API key starting with sk-. sk-sp- keys are not supported.';
+
+  @override
+  String get voiceMcpApiKeyRequired =>
+      'Fill in a DashScope API key starting with sk- in the Qwen Speech plugin first.';
+
+  @override
+  String voiceMcpFailed(Object error) {
+    return 'MCP speech request failed: $error';
   }
 
   @override
@@ -1287,6 +2058,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get draftQueued => 'Queued';
 
   @override
+  String get sendToCurrentTurn => 'Add to current reply';
+
+  @override
+  String get steeringAwaitingConfirmation => 'Addition awaiting confirmation';
+
+  @override
+  String get steeringNotAccepted => 'Addition was not delivered';
+
+  @override
+  String get steeringQueueInstead => 'Send as next turn';
+
+  @override
   String get draftQueuedDescription =>
       'Waiting for the agent to receive this message';
 
@@ -1329,12 +2112,28 @@ class AppLocalizationsEn extends AppLocalizations {
   String get apkUrlInvalid => 'APK download URL is invalid';
 
   @override
+  String get apkDownloadIncomplete =>
+      'The update download is incomplete. Download it again.';
+
+  @override
+  String get apkInstallerOpened =>
+      'Download complete. Finish installing in Android’s system installer.';
+
+  @override
   String apkDownloadHttpFailed(Object statusCode) {
     return 'APK download failed: HTTP $statusCode';
   }
 
   @override
   String get cannotOpenInstaller => 'Unable to open system installer';
+
+  @override
+  String get apkInstallPermissionRequired =>
+      'Allow Omni Code to install apps in Android settings, then retry using the downloaded update.';
+
+  @override
+  String get apkInvalidPackage =>
+      'The downloaded package could not be read or belongs to another app.';
 
   @override
   String get updateManifestMissingVersionName =>
@@ -1694,10 +2493,27 @@ class AppLocalizationsEn extends AppLocalizations {
   String get providerApiKey => 'API Key';
 
   @override
-  String get providerModel => 'Model (optional)';
+  String get providerModel => 'Model (required)';
 
   @override
-  String get providerModelHint => 'Leave empty for default';
+  String get providerModelHint => 'Enter a model ID';
+
+  @override
+  String get providerSelectModel => 'Choose model from API';
+
+  @override
+  String get providerSearchModels => 'Search model IDs';
+
+  @override
+  String get providerModelsEmpty =>
+      'The provider returned no models. Enter a model ID manually.';
+
+  @override
+  String get providerModelsLoadFailed =>
+      'Could not load models. Check the provider settings or enter a model ID manually.';
+
+  @override
+  String get providerModelsNoMatches => 'No matching models';
 
   @override
   String get providerFormat => 'API Format';
@@ -1928,7 +2744,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get clientId => 'Client ID';
 
   @override
-  String get replyBehaviorSection => 'Reply behavior';
+  String get replyBehaviorSection => 'Notifications and replies';
 
   @override
   String get currentVersionLabel => 'Current version';
@@ -2110,6 +2926,11 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get microphonePermissionRequired =>
       'Microphone permission is required.';
+
+  @override
+  String linuxRecordingToolsMissing(String tools, String installCommand) {
+    return 'Linux recording tools are missing or unavailable ($tools).\nOn Debian or Ubuntu, run $installCommand. On NixOS, use the Nix package or launch from nix develop. Restart the app and try again.';
+  }
 
   @override
   String get recordingStartedSpeakThenStop =>
@@ -2449,6 +3270,149 @@ class AppLocalizationsEn extends AppLocalizations {
       'Upload anonymous diagnostics when the app encounters an error to help us identify issues and improve stability. Conversations, input text, and credentials are never included.';
 
   @override
+  String agentPluginsTitle(String agent) {
+    return '$agent marketplace';
+  }
+
+  @override
+  String get agentPluginsEmpty => 'No installed plugins.';
+
+  @override
+  String get agentPluginsEmptyBody =>
+      'Browse the marketplace to find a plugin to install.';
+
+  @override
+  String get agentPluginsUnsupported =>
+      'Update Bridge to manage these plugins.';
+
+  @override
+  String get agentPluginsPartial => 'Some marketplaces could not be read.';
+
+  @override
+  String get agentPluginsBrowse => 'Browse plugins';
+
+  @override
+  String get agentPluginsSearch => 'Search plugins';
+
+  @override
+  String get agentPluginsMarketSearch => 'Search by name or source';
+
+  @override
+  String get agentPluginsNoAvailable => 'No matching marketplace plugins.';
+
+  @override
+  String get agentPluginsMarketEmpty => 'No plugins available to install';
+
+  @override
+  String agentPluginConfirm(String plugin, String agent) {
+    return 'Apply this change to $plugin in $agent on the connected computer. The change applies to the user account.';
+  }
+
+  @override
+  String agentPluginNeedsAuth(String agent) {
+    return 'Finish authorizing this plugin in $agent.';
+  }
+
+  @override
+  String agentPluginNativeManagement(String agent) {
+    return 'Managed by $agent';
+  }
+
+  @override
+  String agentPluginRequestFailed(String detail) {
+    return 'Plugin request failed. $detail';
+  }
+
+  @override
+  String get agentPluginEnable => 'Enable';
+
+  @override
+  String get agentPluginDisable => 'Disable';
+
+  @override
+  String get agentPluginUpdate => 'Update';
+
+  @override
+  String get agentPluginUserScope => 'User';
+
+  @override
+  String get agentPluginProjectScope => 'Project';
+
+  @override
+  String get agentPluginLocalScope => 'Local to project';
+
+  @override
+  String get agentPluginManagedScope => 'Managed';
+
+  @override
+  String get pluginCenterTitle => 'Plugins';
+
+  @override
+  String get pluginCenterAll => 'All';
+
+  @override
+  String get pluginCenterVoice => 'Voice';
+
+  @override
+  String get pluginCenterDirectory => 'Plugin directory';
+
+  @override
+  String get pluginCenterBack => 'Back to plugins';
+
+  @override
+  String pluginCenterViewAll(int count) {
+    return 'View all $count';
+  }
+
+  @override
+  String pluginCenterInstalledCount(int count) {
+    return 'Installed $count';
+  }
+
+  @override
+  String pluginCenterResultCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count results',
+      one: '1 result',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get pluginCenterSearchEmptyBody =>
+      'Try a shorter keyword or search by plugin name or source.';
+
+  @override
+  String pluginCenterSearchIncomplete(String sources) {
+    return 'Some plugins could not be searched ($sources).';
+  }
+
+  @override
+  String get speechPluginsTitle => 'Speech plugins';
+
+  @override
+  String get speechPluginConfigurationTitle => 'Speech plugin settings';
+
+  @override
+  String get speechPluginUseFor => 'Use plugin for';
+
+  @override
+  String get speechPluginCatalogFailed =>
+      'Could not load the speech plugin catalog.';
+
+  @override
+  String get speechPluginInstallFailed =>
+      'Could not install the speech plugin.';
+
+  @override
+  String get pluginUnavailable => 'This plugin is no longer available.';
+
+  @override
+  String get pluginDisabled => 'Disabled';
+
+  @override
   String get piPluginsTitle => 'Pi plugins';
 
   @override
@@ -2457,6 +3421,10 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get piPluginEmpty => 'No Pi plugins installed';
+
+  @override
+  String get piPluginEmptyBody =>
+      'Install an extension from a package, link, or file.';
 
   @override
   String get piPluginAdd => 'Install plugin';
@@ -2490,6 +3458,24 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get piPluginGlobal => 'All projects';
+
+  @override
+  String get piPluginSelectProject => 'Select at least one project.';
+
+  @override
+  String get piPluginInvalidConfig =>
+      'Configuration must be a valid JSON object.';
+
+  @override
+  String get piPluginMissingSource => 'Enter a source or upload a file.';
+
+  @override
+  String get piPluginTargetChanged =>
+      'The Bridge changed. Review the plugin on the current Bridge and try again.';
+
+  @override
+  String get piPluginAlreadyInstalled =>
+      'The original installation succeeded. Close this form and edit the installed plugin to apply your changes.';
 
   @override
   String get piPluginSelectedProjects => 'Selected projects';
@@ -2908,14 +3894,17 @@ class AppLocalizationsEn extends AppLocalizations {
       'Enter an image name or Dockerfile.';
 
   @override
+  String get acceptanceEnvironmentTargetChanged =>
+      'The Bridge changed. Reopen this project’s environment on the current Bridge to continue.';
+
+  @override
   String get acceptanceFullscreen => 'Fullscreen desktop';
 
   @override
   String get acceptanceExitFullscreen => 'Exit fullscreen';
 
   @override
-  String get acceptanceIntro =>
-      'Verify every delivery, from requirements to results';
+  String get acceptanceIntro => 'Acceptance workflow';
 
   @override
   String get acceptanceIntroHint =>
@@ -3004,7 +3993,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get executionLongWait => 'No recent progress';
 
   @override
-  String get executionCheck => 'Check again';
+  String get executionStatusTitle => 'Execution status';
+
+  @override
+  String get executionCheck => 'Check status';
 
   @override
   String get executionChecking => 'Checking status';
@@ -3058,6 +4050,18 @@ class AppLocalizationsEn extends AppLocalizations {
   String get relayTitle => 'Relay remote access';
 
   @override
+  String get relayConnectionTitle => 'Remote connection';
+
+  @override
+  String get relayConnectionOptions => 'Connection options';
+
+  @override
+  String get relayConnectComputer => 'Connect to a remote computer';
+
+  @override
+  String get relayUseDirect => 'Switch to direct connection';
+
+  @override
   String get relayUse => 'Connect through Relay';
 
   @override
@@ -3099,7 +4103,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get relayRequestAccess => 'Request access';
 
   @override
-  String get relayHost => 'Remote access to the computer';
+  String get relayHost => 'Let other devices access this computer';
 
   @override
   String get relayHostHint =>
@@ -3118,7 +4122,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get relayLoginEnable => 'Sign in and enable remote access';
 
   @override
-  String get relayEnable => 'Enable remote access';
+  String get relayEnable => 'Enable remote access to this computer';
 
   @override
   String get relayDisable => 'Disable remote access';
@@ -3151,8 +4155,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get relayUnban => 'Unban';
 
   @override
-  String get relayLoginRequired =>
-      'Relay login expired. Sign in again in settings.';
+  String get relayLoginRequired => 'Relay login expired. Sign in again.';
 
   @override
   String relayFailure(String error) {
@@ -3261,6 +4264,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get shortcutToggleNavigation => 'Toggle navigation sidebar';
+
+  @override
+  String get shortcutEnterZenMode => 'Enter Zen Mode';
+
+  @override
+  String get shortcutExitZenMode => 'Exit Zen Mode';
 
   @override
   String get shortcutGoBack => 'Go back';
@@ -3429,6 +4438,17 @@ class AppLocalizationsEn extends AppLocalizations {
   String get projectRuntimeTargetRequired => 'This field is required.';
 
   @override
+  String get projectRuntimeTargetRestoreDefaults => 'Restore detected values';
+
+  @override
+  String get projectRuntimeTargetDefaultsRestored =>
+      'Detected values filled in. Save to apply them.';
+
+  @override
+  String get projectRuntimeTargetNoDefaults =>
+      'The scanner found no default settings for this subproject. Your draft is still available.';
+
+  @override
   String projectRuntimeDeleteTargetConfirm(String name) {
     return 'Delete $name?';
   }
@@ -3438,7 +4458,48 @@ class AppLocalizationsEn extends AppLocalizations {
       'Remove this runtime configuration and exclude it from automatic detection. Source files are kept. You can add the directory again manually.';
 
   @override
-  String get projectRuntimeAutoConfigure => 'Auto-configure all environments';
+  String get projectRuntimeAutoConfigure => 'Detect start commands';
+
+  @override
+  String projectRuntimeCommandSummary(int ready, int total) {
+    return '$ready of $total subprojects have a start command';
+  }
+
+  @override
+  String get projectRuntimeAgentDetect => 'Detect with Agent';
+
+  @override
+  String get projectRuntimeAgentDiscuss => 'Discuss commands';
+
+  @override
+  String get projectRuntimeAgentTitle => 'Runtime commands';
+
+  @override
+  String get projectRuntimeAgentGuide =>
+      'Tell Agent which project or command to review. You can review its suggestions before applying them.';
+
+  @override
+  String get projectRuntimeAgentPrompt => 'e.g. Use make dev to start the API';
+
+  @override
+  String get projectRuntimeAgentSend => 'Send to Agent';
+
+  @override
+  String get projectRuntimeAgentApply => 'Apply changes';
+
+  @override
+  String get projectRuntimeAgentNoChanges =>
+      'Agent proposed no command changes.';
+
+  @override
+  String get projectRuntimeAgentReconnect =>
+      'The Bridge connection changed. Reopen the discussion to continue.';
+
+  @override
+  String get projectRuntimeDetectOrStart => 'Detect or start';
+
+  @override
+  String get projectRuntimeStatusStale => 'Could not refresh runtimes';
 
   @override
   String get projectRuntimeAutoConfiguring =>
@@ -3451,7 +4512,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get projectRuntimeStartRequired =>
-      'A start command is required. Edit settings or use auto-configuration.';
+      'No start command is configured. Detect one or enter it manually.';
 
   @override
   String get projectRuntimeConfigHint =>
@@ -3509,7 +4570,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get projectRuntimeEmpty =>
-      'No subprojects yet. Add one manually or use auto-configuration.';
+      'No subprojects yet. Detect them or add one manually.';
 
   @override
   String get projectRuntimeAvailable => 'Available for an Agent to lease';
@@ -3575,4 +4636,107 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get acceptanceAnalysisNoSession =>
       'This run has no source session. You can analyze it in a new session.';
+
+  @override
+  String get sessionReplyUnavailable => 'Unable to retrieve the reply';
+
+  @override
+  String get sessionFetchingReply => 'Retrieving the reply…';
+
+  @override
+  String sessionReplyRetryCountdown(int seconds) {
+    return 'Retrying automatically in ${seconds}s';
+  }
+
+  @override
+  String get sessionRetryFetchNow => 'Retry now';
+
+  @override
+  String get sessionRemoveAttachment => 'Remove attachment';
+
+  @override
+  String get sessionReplyFailed => 'Reply failed';
+
+  @override
+  String get sessionRetryReply => 'Retry reply';
+
+  @override
+  String get sessionOutboxDeliveryUnconfirmed =>
+      'Unable to confirm delivery. Check the original task.';
+
+  @override
+  String sessionOutboxAttachmentFailures(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count attachments failed',
+      one: '1 attachment failed',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get callMute => 'Mute microphone';
+
+  @override
+  String get callUnmute => 'Unmute microphone';
+
+  @override
+  String get callMuted => 'Microphone muted';
+
+  @override
+  String get callReceived => 'Received.';
+
+  @override
+  String get callDetailsInChat => 'I’ve left the details in the conversation.';
+
+  @override
+  String get callConnectionFailed =>
+      'The voice call stopped. Check your microphone and voice settings, or continue by typing.';
+
+  @override
+  String get callReplyFrequency => 'Spoken replies';
+
+  @override
+  String get callReplyAll => 'All replies';
+
+  @override
+  String get callReplyResults => 'Acknowledgment and results';
+
+  @override
+  String get callReplyFrequencyHelp =>
+      'Progress stays visible in the conversation.';
+
+  @override
+  String get callRealtimeModel => 'Realtime voice model';
+
+  @override
+  String get callRealtimeModelHelp =>
+      'Sends microphone audio and short announcements to the configured provider. Available in desktop and mobile apps.';
+
+  @override
+  String get callRealtimeEndpoint => 'Realtime WebSocket URL';
+
+  @override
+  String get callRealtimeModelName => 'Model';
+
+  @override
+  String get callRealtimeVoiceName => 'Voice';
+
+  @override
+  String get callRealtimeApiKey => 'API key';
+
+  @override
+  String get callRealtimeInvalid =>
+      'Enter a secure WebSocket URL, model, voice, and API key.';
+
+  @override
+  String get callRealtimeTest => 'Test connection';
+
+  @override
+  String get callRealtimeTestSucceeded => 'Realtime model connected.';
+
+  @override
+  String get callRealtimeTestFailed =>
+      'Could not connect to the realtime model. Check the endpoint and credentials.';
 }

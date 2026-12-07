@@ -1,0 +1,25 @@
+{
+  "model": "gpt-6-astra",
+  "main_flow": {
+    "passed": true,
+    "related_sessions": 4,
+    "checks": [
+      "real_model_history_and_requirement",
+      "real_model_mcp_and_version_query",
+      "contextual_followup_does_not_write",
+      "cancel_preserves_actual_mcp_config",
+      "confirmed_mcp_write_and_requery",
+      "confirmed_session_rename",
+      "confirmed_session_archive",
+      "confirmed_session_restore"
+    ]
+  },
+  "edge_cases": {
+    "passed": true,
+    "checks": [
+      "zero_matches_still_answers_and_offers_creation",
+      "same_title_requires_target_selection",
+      "exact_target_selection_and_cancel"
+    ]
+  }
+}

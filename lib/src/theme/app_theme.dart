@@ -12,6 +12,66 @@ class AppTheme {
 
   static ThemeData get lightTheme => _buildTheme(AppColors.lightColorScheme);
 
+  static ThemeData desktopContent(ThemeData theme) {
+    final background = AppColors.desktopContentFor(theme.brightness);
+    return theme.scaffoldBackgroundColor == background
+        ? theme
+        : theme.copyWith(scaffoldBackgroundColor: background);
+  }
+
+  static ThemeData settings(ThemeData theme) {
+    final dark = theme.brightness == Brightness.dark;
+    final accent = AppColors.assistantActionFor(theme.brightness);
+    final onAccent = AppColors.assistantActionOnFor(theme.brightness);
+    final divider = AppColors.workspaceDividerFor(theme.brightness);
+    return theme.copyWith(
+      colorScheme:
+          theme.colorScheme.copyWith(primary: accent, onPrimary: onAccent),
+      dividerTheme: theme.dividerTheme.copyWith(color: divider, thickness: 1),
+      dialogTheme: theme.dialogTheme.copyWith(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: theme.filledButtonTheme.style?.copyWith(
+          textStyle: WidgetStatePropertyAll(theme.textTheme.labelLarge),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled) ? null : accent,
+          ),
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled) ? null : onAccent,
+          ),
+        ),
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: theme.textButtonTheme.style?.copyWith(
+          textStyle: WidgetStatePropertyAll(theme.textTheme.labelLarge),
+        ),
+      ),
+      switchTheme: theme.switchTheme.copyWith(
+        thumbColor: WidgetStateProperty.resolveWith((states) {
+          if (!states.contains(WidgetState.disabled) &&
+              states.contains(WidgetState.selected)) {
+            return accent;
+          }
+          return dark ? const Color(0xFF8E9285) : const Color(0xFF75796C);
+        }),
+        trackColor: WidgetStateProperty.resolveWith((states) {
+          if (!states.contains(WidgetState.disabled) &&
+              states.contains(WidgetState.selected)) {
+            return accent.withValues(alpha: .28);
+          }
+          return dark ? const Color(0xFF262922) : const Color(0xFFEDEFE4);
+        }),
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected) ? accent : divider,
+        ),
+        trackOutlineWidth: const WidgetStatePropertyAll(1),
+      ),
+    );
+  }
+
   static ThemeData _buildTheme(ColorScheme colorScheme) {
     final brightness = colorScheme.brightness;
     final accentBlue = AppColors.accentBlueFor(brightness);
@@ -118,6 +178,10 @@ class AppTheme {
         ),
       ),
       dividerColor: outline,
+      dividerTheme: DividerThemeData(
+        color: AppColors.workspaceDividerFor(brightness),
+        thickness: AppSpacing.hairline,
+      ),
       iconTheme: IconThemeData(color: softText),
       snackBarTheme: SnackBarThemeData(
         backgroundColor: panelDeep,

@@ -11,7 +11,7 @@ The desktop welcome screen offers two ways to connect:
 Installation runs only after the user clicks the install button. It downloads
 the matching official GitHub release, checks its SHA-256 digest from the release
 metadata before executing it, and checks service health before authorization.
-The installer requires Bridge **0.8.0-beta.3 or later**. It prefers a compatible
+The installer requires Bridge **0.8.0-beta.4 or later**. It prefers a compatible
 stable release, then a compatible prerelease when the latest stable release is
 too old or lacks the platform asset. It checks the executable's version before
 installing or starting it, then verifies the authenticated workspace-agent API

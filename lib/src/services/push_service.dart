@@ -4,8 +4,10 @@ import 'dart:io';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier, setEquals;
 
 import '../bridge_client.dart';
+import '../settings/app_settings.dart';
 import 'notification_service.dart';
 
 @pragma('vm:entry-point')
@@ -15,12 +17,49 @@ Future<void> firebaseMessagingBackgroundHandler(RemoteMessage message) async {
   }
 }
 
-class PushService {
+class PushService extends ChangeNotifier {
   final DeviceInfoPlugin _deviceInfo = DeviceInfoPlugin();
   bool _backgroundHandlerRegistered = false;
   bool _remoteNotificationsRegistered = false;
+  int? _registeredRevision;
+  int? _observedRevision;
+  Future<bool> _registrationTail = Future.value(false);
+  FirebaseMessaging? _messaging;
+  Set<SettingsNotification> _registeredDisabledNotifications = const {};
+  NotificationSoundMode? _registeredSoundMode;
+  NotificationSoundMode? _observedSoundMode;
 
-  bool get remoteNotificationsRegistered => _remoteNotificationsRegistered;
+  bool get remoteNotificationsRegistered =>
+      _remoteNotificationsRegistered &&
+      _registeredRevision == bridgeClient.connectionRevision;
+
+  Set<SettingsNotification> get _pushPreferences => {
+        for (final kind in appSettingsController.settings.disabledNotifications)
+          if (kind == SettingsNotification.approval ||
+              kind == SettingsNotification.reply ||
+              kind == SettingsNotification.input ||
+              kind == SettingsNotification.failure)
+            kind,
+      };
+
+  bool get notificationSettingsPending =>
+      _messaging != null &&
+      (!remoteNotificationsRegistered ||
+          !setEquals(_registeredDisabledNotifications, _pushPreferences) ||
+          _registeredSoundMode !=
+              appSettingsController.settings.notificationSoundMode);
+
+  Future<bool> syncNotificationSettings() {
+    final messaging = _messaging;
+    if (messaging == null) return Future.value(true);
+    final revision = bridgeClient.connectionRevision;
+    return _registrationTail = _registrationTail.then<bool>((_) {
+      if (revision != bridgeClient.connectionRevision) return false;
+      return _registerCurrentDevice(messaging, revision);
+    }).whenComplete(() {
+      notifyListeners();
+    });
+  }
 
   Future<void> initialize() async {
     if (!Platform.isAndroid && !Platform.isIOS) {
@@ -44,9 +83,13 @@ class PushService {
         provisional: false,
       );
 
-      await _registerCurrentDevice(messaging);
+      _messaging = messaging;
+      _observedRevision = bridgeClient.connectionRevision;
+      _observedSoundMode = appSettingsController.settings.notificationSoundMode;
+      await syncNotificationSettings();
+      appSettingsController.addListener(_onSettingsChanged);
       messaging.onTokenRefresh.listen((_) {
-        unawaited(_registerCurrentDevice(messaging));
+        unawaited(syncNotificationSettings());
       });
 
       FirebaseMessaging.onMessage.listen(_handleForegroundMessage);
@@ -60,21 +103,31 @@ class PushService {
     }
   }
 
-  Future<void> _registerCurrentDevice(FirebaseMessaging messaging) async {
-    final token = await messaging.getToken();
-    if (token == null || token.trim().isEmpty) {
-      return;
-    }
+  void _onSettingsChanged() {
+    final revision = bridgeClient.connectionRevision;
+    final mode = appSettingsController.settings.notificationSoundMode;
+    if (_observedRevision == revision && _observedSoundMode == mode) return;
+    _observedRevision = revision;
+    _observedSoundMode = mode;
+    notifyListeners();
+    unawaited(syncNotificationSettings());
+  }
 
-    String? manufacturer;
-    String? model;
-    if (Platform.isAndroid) {
-      final info = await _deviceInfo.androidInfo;
-      manufacturer = info.manufacturer;
-      model = info.model;
-    }
-
+  Future<bool> _registerCurrentDevice(
+      FirebaseMessaging messaging, int revision) async {
     try {
+      final token = await messaging.getToken();
+      if (token == null || token.trim().isEmpty) return false;
+      String? manufacturer;
+      String? model;
+      if (Platform.isAndroid) {
+        final info = await _deviceInfo.androidInfo;
+        manufacturer = info.manufacturer;
+        model = info.model;
+      }
+      if (revision != bridgeClient.connectionRevision) return false;
+      final disabled = _pushPreferences;
+      final mode = appSettingsController.settings.notificationSoundMode;
       await bridgeClient.registerPushDevice(
         platform: Platform.operatingSystem,
         manufacturer: manufacturer,
@@ -82,10 +135,18 @@ class PushService {
         appVersion: null,
         fcmToken: token,
         miPushRegId: null,
+        disabledNotifications: disabled,
+        notificationSoundMode: mode,
+        bridgeTarget: notificationService.currentBridgeTarget,
       );
+      if (revision != bridgeClient.connectionRevision) return false;
+      _registeredRevision = revision;
+      _registeredDisabledNotifications = disabled;
+      _registeredSoundMode = mode;
       _remoteNotificationsRegistered = true;
+      return true;
     } catch (_) {
-      return;
+      return false;
     }
   }
 
@@ -102,6 +163,14 @@ class PushService {
     final notificationType = message.data['notification_type'] as String?;
     final title = message.notification?.title;
     final body = message.notification?.body;
+    if (notificationType == 'input' || notificationType == 'failure') {
+      unawaited(notificationService.showRemoteSessionAlert(
+        payload: payload,
+        kind: notificationType!,
+        title: title,
+      ));
+      return;
+    }
     unawaited(
       notificationType == 'approval_request'
           ? notificationService.showRemoteApprovalRequestNotification(

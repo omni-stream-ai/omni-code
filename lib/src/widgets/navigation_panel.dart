@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import 'app_logo.dart';
 import 'app_snack_bar.dart';
 import 'project_avatar.dart';
 import '../app_routes.dart';
+import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
 import '../models.dart';
 import '../settings/app_settings.dart';
@@ -22,7 +26,7 @@ typedef AgentLabelResolver = String Function(String agentId);
 
 const _recentSessionScopeSvg = '''
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
-  <path d="M4 6h16M7 12h10M10 18h4" fill="none" stroke="#000000"
+  <path d="M3 7h4m6 0h8M3 17h10m6 0h2 M13 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0 M19 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0" fill="none" stroke="#000000"
     stroke-width="2" stroke-linecap="round"/>
 </svg>
 ''';
@@ -45,12 +49,14 @@ class NavigationPanel extends StatelessWidget {
     this.onNewSessionForSession,
     this.agentLabelFor,
     this.collapsed = false,
-    this.showRecentContent = false,
+    this.showRecentContent = true,
     this.alwaysShowRecentMenus = false,
     this.onBeforeNavigate,
     this.headerStyle = NavigationHeaderStyle.compact,
     this.onToggleCollapsed,
     this.showDesktopShortcuts = false,
+    this.scheduledTasksClient,
+    this.footer,
   });
 
   final AppRouteKind activeRoute;
@@ -74,40 +80,45 @@ class NavigationPanel extends StatelessWidget {
   final NavigationHeaderStyle headerStyle;
   final VoidCallback? onToggleCollapsed;
   final bool showDesktopShortcuts;
+  final BridgeClient? scheduledTasksClient;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: appSettingsController,
-        builder: (context, _) => _buildPanel(context),
+        builder: (context, _) => _ProjectFilter(builder: (project, select) => _buildPanel(context, project, select)),
       );
 
-  Widget _buildPanel(BuildContext context) {
+  Widget _buildPanel(BuildContext context, String? project, ValueChanged<String?> select) {
     final brightness = Theme.of(context).brightness;
-    final muted = AppColors.mutedFor(brightness);
     final text = AppColors.textFor(brightness);
     final shortcutScope = DesktopShortcutScope.maybeOf(context);
     final integratedHeader = DesktopWindowHeaderScope.isActive(context);
-    final showShortcuts = showDesktopShortcuts &&
+    final showShortcuts = activeRoute != AppRouteKind.home && showDesktopShortcuts &&
         supportsDesktopShortcuts &&
         shortcutScope != null;
     final currentProjectOnly =
         appSettingsController.settings.recentSessionsCurrentProjectOnly;
     final visibleSessions = visibleRecentSessions(recentSessions,
-        activeProjectId: activeProjectId,
-        currentProjectOnly: currentProjectOnly);
-    final hasRecentContent = showRecentContent &&
-        (recentSessions.isNotEmpty || recentProjects.isNotEmpty);
+        activeProjectId: activeProjectId ?? project,
+        currentProjectOnly: activeProjectId == null ? project != null : currentProjectOnly);
+    final hasRecentContent = activeRoute != AppRouteKind.home && showRecentContent &&
+        (visibleSessions.isNotEmpty || recentProjects.isNotEmpty ||
+            (activeProjectId != null && recentSessions.isNotEmpty));
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!integratedHeader) ...[
+        ...[
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.center,
             mainAxisAlignment: collapsed
                 ? MainAxisAlignment.center
                 : MainAxisAlignment.spaceBetween,
             children: [
+              if (!collapsed || integratedHeader || onToggleCollapsed == null)
+                const AppLogo(size: 28),
+              if (!collapsed) const SizedBox(width: 8),
               if (!collapsed)
                 Expanded(
                   child: Text(
@@ -115,7 +126,8 @@ class NavigationPanel extends StatelessWidget {
                     style: _headerTextStyle(context, text),
                   ),
                 ),
-              if (onToggleCollapsed != null)
+              if (onBeforeNavigate != null) CloseButton(onPressed: onBeforeNavigate),
+              if (!integratedHeader && onToggleCollapsed != null)
                 IconButton(
                   tooltip: showShortcuts
                       ? shortcutTooltip(context.l10n.shortcutToggleNavigation,
@@ -142,19 +154,100 @@ class NavigationPanel extends StatelessWidget {
                 ),
             ],
           ),
-          if (!collapsed) ...[
-            const SizedBox(height: AppSpacing.compact),
-            Text(
-              'A quieter desk for active sessions.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: muted,
-                    height: 1.45,
-                  ),
-            ),
-          ],
-          const SizedBox(height: AppSpacing.section),
+          const SizedBox(height: 26),
         ],
-        if (showShortcuts) ...[
+        Tooltip(
+            message: shortcutTooltip(
+                context.l10n.shortcutHome, DesktopShortcutAction.home),
+            child: NavigationPrimaryItem(
+              collapsed: collapsed,
+              label: Localizations.localeOf(context).languageCode == 'zh' ? '首页' : 'Home',
+              icon: Icons.home_outlined,
+              onTap: _wrapAction(onNavigateHome),
+              active: activeRoute == AppRouteKind.home,
+            )),
+        const SizedBox(height: AppSpacing.compact),
+        Tooltip(
+            message: shortcutTooltip(
+                context.l10n.shortcutProjects, DesktopShortcutAction.projects),
+            child: NavigationPrimaryItem(
+              collapsed: collapsed,
+              label: context.l10n.projectsTitle,
+              icon: Icons.folder_outlined,
+              onTap: _wrapAction(onNavigateProjects),
+              active: activeRoute == AppRouteKind.projects ||
+                  activeRoute == AppRouteKind.project ||
+                  activeRoute == AppRouteKind.session,
+            )),
+        const SizedBox(height: AppSpacing.compact),
+        Tooltip(
+            message: shortcutTooltip(
+                context.l10n.shortcutSettings, DesktopShortcutAction.settings),
+            child: NavigationPrimaryItem(
+              collapsed: collapsed,
+              label: context.l10n.settingsTitle,
+              icon: Icons.settings_outlined,
+              onTap: _wrapAction(onNavigateSettings),
+              active: activeRoute == AppRouteKind.settings,
+            )),
+        const SizedBox(height: AppSpacing.compact),
+        Tooltip(
+          message: Localizations.localeOf(context).languageCode == 'zh'
+              ? '使用统计'
+              : 'Usage',
+          child: NavigationPrimaryItem(
+            key: const Key('navigation-statistics'),
+            collapsed: collapsed,
+            label: Localizations.localeOf(context).languageCode == 'zh'
+                ? '使用统计'
+                : 'Usage',
+            icon: Icons.insights_outlined,
+            active: activeRoute == AppRouteKind.statistics,
+            onTap: () {
+              final navigator = Navigator.of(context);
+              onBeforeNavigate?.call();
+              if (activeRoute == AppRouteKind.statistics) {
+                navigator.popUntil((route) =>
+                    route.settings.name == AppRoutes.statistics ||
+                    route.isFirst);
+              } else {
+                navigator.pushNamed(AppRoutes.statistics);
+              }
+            },
+          ),
+        ),
+        if (scheduledTasksClient case final client?) ...[
+          const SizedBox(height: AppSpacing.compact),
+          _ScheduledTasksItem(
+            key: ValueKey(client.connectionRevision),
+            client: client,
+            collapsed: collapsed,
+            active: activeRoute == AppRouteKind.scheduledTasks,
+            onBeforeNavigate: onBeforeNavigate,
+          ),
+        ],
+        const SizedBox(height: AppSpacing.compact),
+        Tooltip(
+          message: context.l10n.pluginCenterTitle,
+          child: NavigationPrimaryItem(
+            key: const Key('navigation-plugins'),
+            collapsed: collapsed,
+            label: context.l10n.pluginCenterTitle,
+            icon: Icons.extension_outlined,
+            active: activeRoute == AppRouteKind.plugins,
+            onTap: () {
+              final navigator = Navigator.of(context);
+              onBeforeNavigate?.call();
+              if (activeRoute == AppRouteKind.plugins) {
+                navigator.popUntil((route) =>
+                    route.settings.name == AppRoutes.plugins || route.isFirst);
+              } else {
+                navigator.pushNamed(AppRoutes.plugins);
+              }
+            },
+          ),
+        ),
+        if (showShortcuts && !integratedHeader) ...[
           if (!integratedHeader || MediaQuery.sizeOf(context).width < 320) ...[
             Tooltip(
               message: shortcutTooltip(
@@ -215,40 +308,6 @@ class NavigationPanel extends StatelessWidget {
           ),
           const SizedBox(height: AppSpacing.compact),
         ],
-        Tooltip(
-            message: shortcutTooltip(
-                context.l10n.shortcutHome, DesktopShortcutAction.home),
-            child: NavigationPrimaryItem(
-              collapsed: collapsed,
-              label: context.l10n.appTitle,
-              icon: Icons.home_outlined,
-              onTap: _wrapAction(onNavigateHome),
-              active: activeRoute == AppRouteKind.home,
-            )),
-        const SizedBox(height: AppSpacing.compact),
-        Tooltip(
-            message: shortcutTooltip(
-                context.l10n.shortcutProjects, DesktopShortcutAction.projects),
-            child: NavigationPrimaryItem(
-              collapsed: collapsed,
-              label: context.l10n.projectsTitle,
-              icon: Icons.folder_open_outlined,
-              onTap: _wrapAction(onNavigateProjects),
-              active: activeRoute == AppRouteKind.projects ||
-                  activeRoute == AppRouteKind.project ||
-                  activeRoute == AppRouteKind.session,
-            )),
-        const SizedBox(height: AppSpacing.compact),
-        Tooltip(
-            message: shortcutTooltip(
-                context.l10n.shortcutSettings, DesktopShortcutAction.settings),
-            child: NavigationPrimaryItem(
-              collapsed: collapsed,
-              label: context.l10n.settingsTitle,
-              icon: Icons.settings_outlined,
-              onTap: _wrapAction(onNavigateSettings),
-              active: activeRoute == AppRouteKind.settings,
-            )),
         if (hasRecentContent) ...[
           const SizedBox(height: AppSpacing.section),
           Expanded(
@@ -266,21 +325,14 @@ class NavigationPanel extends StatelessWidget {
                           icon: Icons.schedule_rounded,
                         )),
                         if (!collapsed)
-                          PopupMenuButton<bool>(
+                          PopupMenuButton<Object>(
                             key: const Key('navigation-recent-session-scope'),
-                            initialValue: currentProjectOnly,
+                            initialValue: activeProjectId != null ? currentProjectOnly : (project ?? false),
                             tooltip:
-                                '${context.l10n.recentSessionsScope}: ${currentProjectOnly ? context.l10n.recentSessionsCurrentProject : context.l10n.recentSessionsAllProjects}',
-                            child: Container(
+                                '${context.l10n.recentSessionsScope}: ${activeProjectId == null ? (project ?? context.l10n.recentSessionsAllProjects) : currentProjectOnly ? context.l10n.recentSessionsCurrentProject : context.l10n.recentSessionsAllProjects}',
+                            child: Padding(
                               padding: const EdgeInsets.symmetric(
                                   horizontal: 7, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: AppColors.panelDeepFor(brightness),
-                                borderRadius: BorderRadius.circular(
-                                    AppSpacing.radiusControl),
-                                border: Border.all(
-                                    color: AppColors.outlineFor(brightness)),
-                              ),
                               child: RepaintBoundary(
                                 key: const Key(
                                     'navigation-recent-session-scope-icon'),
@@ -295,23 +347,30 @@ class NavigationPanel extends StatelessWidget {
                               ),
                             ),
                             itemBuilder: (_) => [
-                              _scopeMenuItem(context,
+                              if (activeProjectId != null) _scopeMenuItem(context,
                                   value: true,
                                   selected: currentProjectOnly,
                                   label: context
                                       .l10n.recentSessionsCurrentProject),
                               _scopeMenuItem(context,
                                   value: false,
-                                  selected: !currentProjectOnly,
+                                  selected: activeProjectId == null ? project == null : !currentProjectOnly,
                                   label:
                                       context.l10n.recentSessionsAllProjects),
+                              if (activeProjectId == null)
+                                for (final id in recentSessions.map((item) => item.projectId).toSet())
+                                  _scopeMenuItem(context, value: id, selected: project == id, label: recentProjects.where((item) => item.id == id).firstOrNull?.name ?? id),
                             ],
                             onSelected: (value) async {
+                              if (activeProjectId == null) {
+                                select(value is String ? value : null);
+                                return;
+                              }
                               try {
                                 await appSettingsController.save(
                                     appSettingsController.settings.copyWith(
                                         recentSessionsCurrentProjectOnly:
-                                            value));
+                                            value == true));
                               } catch (error) {
                                 if (context.mounted) {
                                   ScaffoldMessenger.maybeOf(context)
@@ -324,7 +383,7 @@ class NavigationPanel extends StatelessWidget {
                           ),
                       ],
                     ),
-                    if (showShortcuts &&
+                    if (showShortcuts && !integratedHeader &&
                         !collapsed &&
                         activeRoute == AppRouteKind.session &&
                         activeSessionId != null &&
@@ -351,7 +410,6 @@ class NavigationPanel extends StatelessWidget {
                           unreadCount: session.unreadCount,
                           status: session.status,
                           alwaysShowMenu: alwaysShowRecentMenus,
-                          icon: Icons.chat_bubble_outline_rounded,
                           menuChildren: _recentSessionMenuChildren(
                             context,
                             session,
@@ -414,7 +472,7 @@ class NavigationPanel extends StatelessWidget {
           ),
         ] else
           const Spacer(),
-        if (showShortcuts) ...[
+        if (showShortcuts && !integratedHeader) ...[
           Tooltip(
             message: context.l10n.desktopShortcutsTitle,
             child: TextButton(
@@ -432,7 +490,7 @@ class NavigationPanel extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (onNewSession != null)
+        if (activeRoute != AppRouteKind.home && onNewSession != null && showDesktopShortcuts && !integratedHeader)
           Tooltip(
               message: shortcutTooltip(
                   context.l10n.newSession, DesktopShortcutAction.newSession),
@@ -478,19 +536,23 @@ class NavigationPanel extends StatelessWidget {
                             ],
                           ]),
               )),
+        if (footer case final entry?) ...[
+          const SizedBox(height: AppSpacing.compact),
+          entry,
+        ],
       ],
     );
   }
 
-  PopupMenuItem<bool> _scopeMenuItem(
+  PopupMenuItem<Object> _scopeMenuItem(
     BuildContext context, {
-    required bool value,
+    required Object value,
     required bool selected,
     required String label,
   }) {
     final brightness = Theme.of(context).brightness;
     final accent = AppColors.accentBlueFor(brightness);
-    return PopupMenuItem<bool>(
+    return PopupMenuItem<Object>(
       key: Key('navigation-session-scope-$value'),
       value: value,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
@@ -532,7 +594,7 @@ class NavigationPanel extends StatelessWidget {
   TextStyle? _headerTextStyle(BuildContext context, Color text) {
     final textTheme = Theme.of(context).textTheme;
     return switch (headerStyle) {
-      NavigationHeaderStyle.compact => textTheme.labelSmall?.copyWith(
+      NavigationHeaderStyle.compact => textTheme.titleMedium?.copyWith(
           color: text,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.2,
@@ -690,7 +752,6 @@ class NavigationRecentItem extends StatefulWidget {
     this.unreadCount = 0,
     this.status,
     this.alwaysShowMenu = false,
-    this.icon,
     this.leading,
     this.menuChildren = const [],
     required this.onTap,
@@ -702,7 +763,6 @@ class NavigationRecentItem extends StatefulWidget {
   final int unreadCount;
   final SessionStatus? status;
   final bool alwaysShowMenu;
-  final IconData? icon;
   final Widget? leading;
   final List<Widget> menuChildren;
   final VoidCallback? onTap;
@@ -713,6 +773,7 @@ class NavigationRecentItem extends StatefulWidget {
 
 class _NavigationRecentItemState extends State<NavigationRecentItem> {
   final MenuController _menuController = MenuController();
+  final _tooltipKey = GlobalKey<TooltipState>();
   bool _hovered = false;
   bool _menuOpen = false;
 
@@ -725,7 +786,9 @@ class _NavigationRecentItemState extends State<NavigationRecentItem> {
       SessionStatus.awaitingApproval =>
         context.l10n.sessionStatusAwaitingApproval,
       SessionStatus.failed => context.l10n.sessionStatusFailed,
-      _ => null,
+      _ => widget.unreadCount > 0
+          ? Localizations.localeOf(context).languageCode == 'zh' ? '未读' : 'Unread'
+          : null,
     };
     final statusColor = switch (widget.status) {
       SessionStatus.failed => AppColors.errorFor(brightness),
@@ -737,7 +800,8 @@ class _NavigationRecentItemState extends State<NavigationRecentItem> {
           : Colors.green.shade600,
       _ => AppColors.accentBlueFor(brightness),
     };
-    final showIndicator = statusLabel != null || widget.unreadCount > 0;
+    final showIndicator = statusLabel != null;
+    final description = showIndicator ? '${widget.label} · $statusLabel' : widget.label;
     final statusDot = Container(
       width: 7,
       height: 7,
@@ -759,11 +823,15 @@ class _NavigationRecentItemState extends State<NavigationRecentItem> {
             : Colors.transparent;
     return InkWell(
       onTap: widget.onTap,
+      onFocusChange: (focused) {
+        if (focused && FocusManager.instance.highlightMode == FocusHighlightMode.traditional) {
+          _tooltipKey.currentState?.ensureTooltipVisible();
+        }
+      },
       borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
       child: Tooltip(
-        message: statusLabel == null
-            ? widget.label
-            : '${widget.label} · $statusLabel',
+        key: _tooltipKey,
+        message: description,
         child: MouseRegion(
           onEnter: (_) => setState(() => _hovered = true),
           onExit: (_) => setState(() => _hovered = false),
@@ -833,9 +901,9 @@ class _NavigationRecentItemState extends State<NavigationRecentItem> {
                                   ),
                         ),
                       ),
-                      if (showIndicator) ...[
+                      if (widget.status != null || showIndicator) ...[
                         const SizedBox(width: AppSpacing.micro),
-                        statusIndicator,
+                        SizedBox(width: 7, child: showIndicator ? statusIndicator : null),
                       ],
                       if (widget.menuChildren.isNotEmpty) ...[
                         const SizedBox(width: AppSpacing.micro),
@@ -1016,11 +1084,7 @@ String _compactNavigationLabel(String label) {
   }
 
   final compact = trimmed.replaceAll(RegExp(r'\s+'), '');
-  final runes = compact.runes.toList(growable: false);
-  if (runes.length <= 4) {
-    return compact;
-  }
-  return String.fromCharCodes(runes.take(4));
+  return compact.characters.take(2).toString();
 }
 
 class NavigationPrimaryItem extends StatefulWidget {
@@ -1031,6 +1095,7 @@ class NavigationPrimaryItem extends StatefulWidget {
     required this.icon,
     required this.onTap,
     this.active = false,
+    this.trailing,
   });
 
   final bool collapsed;
@@ -1038,6 +1103,7 @@ class NavigationPrimaryItem extends StatefulWidget {
   final IconData icon;
   final VoidCallback onTap;
   final bool active;
+  final Widget? trailing;
 
   @override
   State<NavigationPrimaryItem> createState() => _NavigationPrimaryItemState();
@@ -1045,64 +1111,192 @@ class NavigationPrimaryItem extends StatefulWidget {
 
 class _NavigationPrimaryItemState extends State<NavigationPrimaryItem> {
   bool _hovered = false;
+  bool _focused = false;
 
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final text = widget.active
-        ? AppColors.textFor(brightness)
+        ? (brightness == Brightness.light
+            ? const Color(0xff17655f)
+            : AppColors.textFor(brightness))
         : _hovered
             ? AppColors.textSoftFor(brightness)
             : AppColors.mutedSoftFor(brightness);
     final backgroundColor = widget.active
-        ? AppColors.panelFor(brightness)
+        ? (brightness == Brightness.light
+            ? const Color(0xffebf4f2)
+            : AppColors.panelFor(brightness))
         : _hovered
             ? AppColors.panelDeepFor(brightness).withValues(alpha: 0.45)
             : Colors.transparent;
 
-    return InkWell(
-      onTap: widget.onTap,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
-      child: MouseRegion(
-        onEnter: (_) => setState(() => _hovered = true),
-        onExit: (_) => setState(() => _hovered = false),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 120),
-          padding: EdgeInsets.symmetric(
-            horizontal:
-                widget.collapsed ? AppSpacing.compact : AppSpacing.tileX,
-            vertical: AppSpacing.compact,
+    return Semantics(
+        button: true,
+        selected: widget.active,
+        label: widget.collapsed ? widget.label : null,
+        child: InkWell(
+          onTap: widget.onTap,
+          onFocusChange: (focused) => setState(() => _focused = focused),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
+          child: MouseRegion(
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() => _hovered = false),
+            child: AnimatedContainer(
+              key: ValueKey(widget.collapsed),
+              duration: const Duration(milliseconds: 120),
+              constraints: const BoxConstraints(minHeight: 40),
+              padding: EdgeInsets.symmetric(
+                horizontal:
+                    widget.collapsed ? AppSpacing.compact : AppSpacing.tileX,
+                vertical: AppSpacing.compact,
+              ),
+              decoration: BoxDecoration(
+                color: backgroundColor,
+                border: Border.all(
+                    color: _focused &&
+                            FocusManager.instance.highlightMode ==
+                                FocusHighlightMode.traditional
+                        ? AppColors.linkFor(brightness)
+                        : Colors.transparent),
+                borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
+              ),
+              child: Row(
+                mainAxisAlignment: widget.collapsed
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.start,
+                children: [
+                  Icon(widget.icon, size: 17, color: text),
+                  if (!widget.collapsed) ...[
+                    const SizedBox(width: AppSpacing.compact),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: text,
+                              fontWeight: widget.active
+                                  ? FontWeight.w700
+                                  : FontWeight.w500,
+                            ),
+                      ),
+                    ),
+                    if (widget.trailing case final trailing?) trailing,
+                  ],
+                ],
+              ),
+            ),
           ),
-          decoration: BoxDecoration(
-            color: backgroundColor,
-            borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
-            border: widget.active
-                ? Border.all(color: AppColors.outlineFor(brightness))
-                : null,
-          ),
-          child: Row(
-            mainAxisAlignment: widget.collapsed
-                ? MainAxisAlignment.center
-                : MainAxisAlignment.start,
-            children: [
-              Icon(widget.icon, size: 17, color: text),
-              if (!widget.collapsed) ...[
-                const SizedBox(width: AppSpacing.compact),
-                Expanded(
-                  child: Text(
-                    widget.label,
-                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: text,
-                          fontWeight:
-                              widget.active ? FontWeight.w700 : FontWeight.w500,
-                        ),
+        ));
+  }
+}
+
+class _ScheduledTasksItem extends StatefulWidget {
+  const _ScheduledTasksItem({
+    super.key,
+    required this.client,
+    required this.collapsed,
+    required this.active,
+    required this.onBeforeNavigate,
+  });
+
+  final BridgeClient client;
+  final bool collapsed;
+  final bool active;
+  final VoidCallback? onBeforeNavigate;
+
+  @override
+  State<_ScheduledTasksItem> createState() => _ScheduledTasksItemState();
+}
+
+class _ScheduledTasksItemState extends State<_ScheduledTasksItem> {
+  late Future<int?> _count = _loadCount();
+  Timer? _poll;
+
+  @override
+  void initState() {
+    super.initState();
+    _poll = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (ModalRoute.isCurrentOf(context) == true) {
+        _refreshCount();
+      }
+    });
+  }
+
+  void _refreshCount() {
+    final count = _loadCount();
+    setState(() {
+      _count = count;
+    });
+  }
+
+  Future<int?> _loadCount() async {
+    try {
+      return (await widget.client.loadScheduledTasks())?.count;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _ScheduledTasksItem oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.client != widget.client) _count = _loadCount();
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = Localizations.localeOf(context).languageCode == 'zh';
+    final label = zh ? '定时任务' : 'Scheduled tasks';
+    final theme = Theme.of(context);
+    return FutureBuilder(
+      future: _count,
+      builder: (context, snapshot) => Tooltip(
+        message: label,
+        child: NavigationPrimaryItem(
+          key: const Key('navigation-scheduled-tasks'),
+          collapsed: widget.collapsed,
+          label: label,
+          icon: Icons.event_note_outlined,
+          active: widget.active,
+          trailing: (snapshot.data ?? 0) > 0
+              ? Container(
+                  margin: const EdgeInsetsDirectional.only(start: 4),
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.panelAltFor(theme.brightness),
+                    borderRadius: BorderRadius.circular(6),
                   ),
-                ),
-              ],
-            ],
-          ),
+                  child: Text('${snapshot.data}', style: theme.textTheme.labelSmall),
+                )
+              : null,
+          onTap: () async {
+            final navigator = Navigator.of(context);
+            widget.onBeforeNavigate?.call();
+            if (widget.active) return;
+            await navigator.pushNamed(AppRoutes.scheduledTasks);
+            if (mounted) _refreshCount();
+          },
         ),
       ),
     );
   }
+}
+
+class _ProjectFilter extends StatefulWidget {
+  const _ProjectFilter({required this.builder});
+  final Widget Function(String?, ValueChanged<String?>) builder;
+  @override
+  State<_ProjectFilter> createState() => _ProjectFilterState();
+}
+
+class _ProjectFilterState extends State<_ProjectFilter> {
+  String? project;
+  @override
+  Widget build(BuildContext context) => widget.builder(project, (value) => setState(() => project = value));
 }

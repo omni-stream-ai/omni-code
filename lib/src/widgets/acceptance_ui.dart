@@ -10,13 +10,14 @@ Color acceptanceAccent(BuildContext context) =>
         : const Color(0xFF176B60);
 
 class AcceptanceIntro extends StatelessWidget {
-  const AcceptanceIntro(
-      {super.key,
-      required this.title,
-      required this.subtitle,
-      this.icon = Icons.fact_check_outlined,
-      this.onTap,
-      this.child});
+  const AcceptanceIntro({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    this.icon = Icons.fact_check_outlined,
+    this.onTap,
+    this.child,
+  });
   final String title, subtitle;
   final IconData icon;
   final VoidCallback? onTap;
@@ -27,39 +28,64 @@ class AcceptanceIntro extends StatelessWidget {
     final theme = Theme.of(context);
     final accent = acceptanceAccent(context);
     return AppCard(
+      flat: true,
       onTap: onTap,
       color: Color.alphaBlend(
-          accent.withValues(alpha: .07), theme.colorScheme.surface),
-      borderSide: BorderSide(color: accent.withValues(alpha: .22)),
+        accent.withValues(alpha: .07),
+        theme.colorScheme.surface,
+      ),
       padding: const EdgeInsets.all(20),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Container(
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
                   color: accent.withValues(alpha: .12),
-                  borderRadius: BorderRadius.circular(16)),
-              child: Icon(icon, color: accent, size: 26)),
-          const SizedBox(width: 14),
-          Expanded(
-              child: Column(
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(icon, color: accent, size: 26),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                Text(title,
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(color: theme.colorScheme.onSurface)),
-                const SizedBox(height: 6),
-                Text(subtitle,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              ])),
-          if (onTap != null) ...[
-            const SizedBox(width: 8),
-            Icon(Icons.arrow_forward_rounded, size: 20, color: accent),
+                    Text(
+                      title,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        color: theme.colorScheme.onSurface,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      subtitle,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (onTap != null) ...[
+                const SizedBox(width: 8),
+                Icon(Icons.arrow_forward_rounded, size: 20, color: accent),
+              ],
+            ],
+          ),
+          if (child != null) ...[
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 14),
+              child: Divider(height: 1, color: accent.withValues(alpha: .18)),
+            ),
+            child!,
           ],
-        ]),
-        if (child != null) ...[const SizedBox(height: 20), child!],
-      ]),
+        ],
+      ),
     );
   }
 }
@@ -77,13 +103,13 @@ class AcceptanceJourney extends StatelessWidget {
       if (!manual) l.acceptanceStagePlan,
       l.acceptanceStageEnvironment,
       l.acceptanceStageRun,
-      l.acceptanceStageReview
+      l.acceptanceStageReview,
     ];
     final icons = [
       if (!manual) Icons.edit_note_rounded,
       Icons.layers_outlined,
       Icons.play_arrow_rounded,
-      Icons.fact_check_outlined
+      Icons.fact_check_outlined,
     ];
     final stage = value == null
         ? -1
@@ -118,66 +144,100 @@ class AcceptanceJourney extends StatelessWidget {
                     value.automation == 'revising_plan')) ||
             (value.running &&
                 value.automatic &&
-                !const ['awaiting_confirmation', 'completed']
-                    .contains(value.automation)));
+                !const [
+                  'awaiting_confirmation',
+                  'completed',
+                ].contains(value.automation)));
     final theme = Theme.of(context);
-    final accent = failed ? theme.colorScheme.error : acceptanceAccent(context);
-    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      for (var i = 0; i < labels.length; i++)
-        Expanded(
+    final accent = acceptanceAccent(context);
+    final current = failed ? theme.colorScheme.error : accent;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
             child: Semantics(
-          selected: i == stage,
-          child: Column(children: [
-            Row(children: [
-              Expanded(
-                  child: Divider(
-                      color: i == 0
-                          ? Colors.transparent
-                          : theme.colorScheme.outlineVariant)),
-              Container(
-                  width: 34,
-                  height: 34,
-                  decoration: BoxDecoration(
-                      color: i <= stage
-                          ? accent.withValues(alpha: .14)
-                          : theme.colorScheme.surfaceContainerHighest,
-                      shape: BoxShape.circle,
-                      border: i == stage ? Border.all(color: accent) : null),
-                  child: loading && i == stage
-                      ? Padding(
-                          padding: const EdgeInsets.all(7),
-                          child: CircularProgressIndicator(
-                            key: const Key('acceptance-journey-loading'),
-                            strokeWidth: 2,
-                            color: accent,
-                          ))
-                      : Icon(
-                          failed && i == stage
-                              ? Icons.error_outline_rounded
+              selected: i == stage,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Divider(
+                          color: i == 0
+                              ? Colors.transparent
+                              : i <= stage
+                                  ? accent
+                                  : theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                      Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: i == stage
+                              ? current
                               : i < stage
-                                  ? Icons.check_rounded
-                                  : icons[i],
-                          size: 19,
-                          color: i <= stage
-                              ? accent
-                              : theme.colorScheme.onSurfaceVariant)),
-              Expanded(
-                  child: Divider(
-                      color: i == labels.length - 1
-                          ? Colors.transparent
-                          : theme.colorScheme.outlineVariant)),
-            ]),
-            const SizedBox(height: 8),
-            Text(labels[i],
-                textAlign: TextAlign.center,
-                style: theme.textTheme.labelSmall?.copyWith(
-                    color: i == stage
-                        ? accent
-                        : theme.colorScheme.onSurfaceVariant,
-                    fontWeight:
-                        i == stage ? FontWeight.w700 : FontWeight.w500)),
-          ]),
-        )),
-    ]);
+                                  ? accent.withValues(alpha: .14)
+                                  : theme.colorScheme.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                          border: i > stage
+                              ? Border.all(
+                                  color: theme.colorScheme.outlineVariant,
+                                )
+                              : null,
+                        ),
+                        child: loading && i == stage
+                            ? Padding(
+                                padding: const EdgeInsets.all(7),
+                                child: CircularProgressIndicator(
+                                  key: const Key('acceptance-journey-loading'),
+                                  strokeWidth: 2,
+                                  color: theme.colorScheme.surface,
+                                ),
+                              )
+                            : Icon(
+                                failed && i == stage
+                                    ? Icons.error_outline_rounded
+                                    : i < stage
+                                        ? Icons.check_rounded
+                                        : icons[i],
+                                size: 19,
+                                color: i == stage
+                                    ? theme.colorScheme.surface
+                                    : i < stage
+                                        ? accent
+                                        : theme.colorScheme.onSurfaceVariant,
+                              ),
+                      ),
+                      Expanded(
+                        child: Divider(
+                          color: i == labels.length - 1
+                              ? Colors.transparent
+                              : i < stage
+                                  ? accent
+                                  : theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    labels[i],
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: i == stage
+                          ? current
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight:
+                          i == stage ? FontWeight.w700 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }

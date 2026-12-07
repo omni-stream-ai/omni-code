@@ -11,6 +11,8 @@ enum DesktopShortcutAction {
   home,
   projects,
   toggleNavigation,
+  enterZenMode,
+  exitZenMode,
   goBack,
 }
 
@@ -147,6 +149,8 @@ DesktopKeyBinding defaultDesktopShortcut(DesktopShortcutAction action) {
     DesktopShortcutAction.home => (LogicalKeyboardKey.keyH, true),
     DesktopShortcutAction.projects => (LogicalKeyboardKey.keyP, true),
     DesktopShortcutAction.toggleNavigation => (LogicalKeyboardKey.keyB, false),
+    DesktopShortcutAction.enterZenMode => (LogicalKeyboardKey.keyZ, false),
+    DesktopShortcutAction.exitZenMode => (LogicalKeyboardKey.keyX, false),
     DesktopShortcutAction.goBack => (LogicalKeyboardKey.arrowLeft, false),
   };
   if (action == DesktopShortcutAction.goBack) {
@@ -157,7 +161,9 @@ DesktopKeyBinding defaultDesktopShortcut(DesktopShortcutAction action) {
       meta: mac,
       shift: shift,
       alt: action == DesktopShortcutAction.previousSession ||
-          action == DesktopShortcutAction.nextSession);
+          action == DesktopShortcutAction.nextSession ||
+          action == DesktopShortcutAction.enterZenMode ||
+          action == DesktopShortcutAction.exitZenMode);
 }
 
 /// Missing entries use platform defaults; explicit null disables an action.

@@ -98,8 +98,8 @@ class _BridgeSetupAgentScreenState extends State<BridgeSetupAgentScreen> {
     try {
       final provider = await showModelProviderEditor(
         context,
+        client: widget.client,
         provider: _provider,
-        requireModel: true,
         title: l10n.bridgeAgentConfigureModel,
         saveLabel: l10n.bridgeAgentSaveAndContinue,
       );

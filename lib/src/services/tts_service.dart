@@ -9,6 +9,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'audio_playback.dart';
 import 'cloud_speech_service.dart';
 import 'authenticated_resource_client.dart';
 import '../plugins/speech_plugin_models.dart';
@@ -50,6 +51,8 @@ class TtsService {
   void Function()? _onCancel;
   void Function(String message)? _onError;
 
+  int _audioGeneration = 0;
+
   bool get isSystemTtsAvailable => _systemTtsReady && !_systemTtsUnavailable;
 
   Future<void> initialize({
@@ -73,9 +76,7 @@ class TtsService {
         appSettingsController.settings.ttsProvider == TtsProvider.system;
 
     if (!usesSystemTts) {
-      if (!SoLoud.instance.isInitialized) {
-        await SoLoud.instance.init();
-      }
+      await ensureAudioPlaybackInitialized();
       return;
     }
 
@@ -119,7 +120,9 @@ class TtsService {
     }
 
     try {
+      final generation = _audioGeneration + 1;
       await stop(notifyCancel: false);
+      if (generation != _audioGeneration) return;
       _streamingPlaybackStopping = false;
       final ttsPlugin = speechPluginRegistry.selectedPluginForCapability(
         SpeechPluginCapability.tts,
@@ -140,6 +143,7 @@ class TtsService {
         return;
       }
       final speech = await _speechService.synthesizeSpeech(text);
+      if (generation != _audioGeneration) return;
       _onStart?.call();
       if (speech.isStreaming) {
         if (!kIsWeb && Platform.isLinux) {
@@ -151,6 +155,10 @@ class TtsService {
         return;
       }
       final filePath = await _writeAudioFile(speech.bytes);
+      if (generation != _audioGeneration) {
+        await File(filePath).delete();
+        return;
+      }
       _currentAudioPath = filePath;
       await _playFile(filePath);
     } catch (error) {
@@ -159,7 +167,39 @@ class TtsService {
     }
   }
 
+  Future<void> playPcm(Uint8List pcm, int sampleRate,
+      {required VoidCallback onComplete}) async {
+    final generation = _audioGeneration + 1;
+    await stop(notifyCancel: false);
+    if (generation != _audioGeneration || pcm.isEmpty) return;
+    await ensureAudioPlaybackInitialized();
+    if (generation != _audioGeneration) return;
+    final wav = Uint8List(_wavHeaderLength + pcm.length);
+    final header = ByteData.sublistView(wav);
+    wav.setAll(0, 'RIFF'.codeUnits);
+    header.setUint32(4, wav.length - 8, Endian.little);
+    wav.setAll(8, 'WAVEfmt '.codeUnits);
+    header.setUint32(16, 16, Endian.little);
+    header.setUint16(20, 1, Endian.little);
+    header.setUint16(22, 1, Endian.little);
+    header.setUint32(24, sampleRate, Endian.little);
+    header.setUint32(28, sampleRate * 2, Endian.little);
+    header.setUint16(32, 2, Endian.little);
+    header.setUint16(34, 16, Endian.little);
+    wav.setAll(36, 'data'.codeUnits);
+    header.setUint32(40, pcm.length, Endian.little);
+    wav.setAll(_wavHeaderLength, pcm);
+    final source = await SoLoud.instance.loadMem('realtime-voice.wav', wav);
+    if (generation != _audioGeneration) {
+      await SoLoud.instance.disposeSource(source);
+      return;
+    }
+    _onStart?.call();
+    await _playSource(source, onComplete: onComplete);
+  }
+
   Future<void> stop({bool notifyCancel = true}) async {
+    _audioGeneration++;
     _linuxTtsRunId = (_linuxTtsRunId ?? 0) + 1;
     final linuxTtsProcess = _linuxTtsProcess;
     _linuxTtsProcess = null;
@@ -208,7 +248,12 @@ class TtsService {
   }
 
   Future<void> _playFile(String filePath) async {
+    final generation = _audioGeneration;
     final source = await SoLoud.instance.loadFile(filePath);
+    if (generation != _audioGeneration) {
+      await SoLoud.instance.disposeSource(source);
+      return;
+    }
     await _playSource(source);
   }
 
@@ -226,11 +271,12 @@ class TtsService {
     await _playSource(source);
   }
 
-  Future<void> _playSource(AudioSource source) async {
+  Future<void> _playSource(AudioSource source,
+      {VoidCallback? onComplete}) async {
     await _finishedSubscription?.cancel();
     _finishedSubscription = source.allInstancesFinished.listen((_) {
       _cleanupAudioFile();
-      _onComplete?.call();
+      (onComplete ?? _onComplete)?.call();
     });
     final previous = _loadedSource;
     _loadedSource = source;

@@ -63,9 +63,10 @@ class ShortcutKeycaps extends StatelessWidget {
 
 class ActionShortcutHint extends StatelessWidget {
   const ActionShortcutHint(
-      {super.key, required this.action, this.foregroundColor});
+      {super.key, required this.action, this.foregroundColor, this.plainText = false});
 
   final DesktopShortcutAction action;
+  final bool plainText;
   final Color? foregroundColor;
 
   @override
@@ -76,6 +77,11 @@ class ActionShortcutHint extends StatelessWidget {
               appSettingsController.settings.desktopShortcuts, action);
           if (!supportsDesktopShortcuts || binding == null) {
             return const SizedBox.shrink();
+          }
+          if (plainText) {
+            return Text(binding.label, maxLines: 1,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant));
           }
           return ShortcutKeycaps(
               labels: binding.keyLabels,

@@ -1,3 +1,5 @@
+import '../widgets/app_page_header.dart';
+import '../widgets/workspace_page_navigation.dart';
 import 'package:flutter/material.dart';
 
 import '../widgets/app_snack_bar.dart';
@@ -28,8 +30,9 @@ class _KeyboardShortcutsScreenState extends State<KeyboardShortcutsScreen> {
       Map<DesktopShortcutAction, DesktopKeyBinding?> bindings) async {
     setState(() => _saving = true);
     try {
-      await appSettingsController.save(
-        appSettingsController.settings.copyWith(desktopShortcuts: bindings),
+      await appSettingsController.updateIf(
+        (_) => mounted,
+        (current) => current.copyWith(desktopShortcuts: bindings),
       );
     } catch (error) {
       if (mounted) {
@@ -45,16 +48,36 @@ class _KeyboardShortcutsScreenState extends State<KeyboardShortcutsScreen> {
   }
 
   Future<void> _edit(DesktopShortcutAction action) async {
-    final binding = await showDialog<DesktopKeyBinding>(
+    final l10n = context.l10n;
+    await showDialog<DesktopKeyBinding>(
       context: context,
+      barrierDismissible: false,
       builder: (_) => ShortcutRecorderDialog(
         action: action,
         bindings: appSettingsController.settings.desktopShortcuts,
+        onSave: (binding) async {
+          DesktopShortcutAction? conflict;
+          final saved = await appSettingsController.updateIf(
+            (current) {
+              conflict = DesktopShortcutAction.values
+                  .where((other) =>
+                      other != action &&
+                      resolveDesktopShortcut(current.desktopShortcuts, other) ==
+                          binding)
+                  .firstOrNull;
+              return mounted && conflict == null;
+            },
+            (current) => current.copyWith(
+              desktopShortcuts: {...current.desktopShortcuts, action: binding},
+            ),
+          );
+          if (saved) return null;
+          return conflict == null
+              ? l10n.settingsDiagnosticSaveError
+              : l10n.shortcutConflict(conflict!.label(l10n));
+        },
       ),
     );
-    if (binding == null || !mounted) return;
-    await _save(
-        {...appSettingsController.settings.desktopShortcuts, action: binding});
   }
 
   Future<void> _reset(DesktopShortcutAction action) async {
@@ -76,12 +99,14 @@ class _KeyboardShortcutsScreenState extends State<KeyboardShortcutsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
+  Widget build(BuildContext context) => WorkspacePageNavigation(child: _buildContent(context));
+
+  Widget _buildContent(BuildContext context) => AnimatedBuilder(
         animation: appSettingsController,
         builder: (context, _) {
           final l10n = context.l10n;
           return Scaffold(
-            appBar: AppBar(title: Text(l10n.desktopShortcutsTitle)),
+            appBar: appPageHeader(context, title: Text(l10n.desktopShortcutsTitle), showDrawer: true),
             body: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 960),
@@ -103,6 +128,8 @@ class _KeyboardShortcutsScreenState extends State<KeyboardShortcutsScreen> {
                       DesktopShortcutAction.home,
                       DesktopShortcutAction.projects,
                       DesktopShortcutAction.toggleNavigation,
+                      DesktopShortcutAction.enterZenMode,
+                      DesktopShortcutAction.exitZenMode,
                       DesktopShortcutAction.goBack,
                     ]),
                     const SizedBox(height: AppSpacing.section),
@@ -217,6 +244,8 @@ class _KeyboardShortcutsScreenState extends State<KeyboardShortcutsScreen> {
       DesktopShortcutAction.home => Icons.home_outlined,
       DesktopShortcutAction.projects => Icons.folder_open_outlined,
       DesktopShortcutAction.toggleNavigation => Icons.view_sidebar_outlined,
+      DesktopShortcutAction.enterZenMode => Icons.fullscreen_rounded,
+      DesktopShortcutAction.exitZenMode => Icons.fullscreen_exit_rounded,
       DesktopShortcutAction.goBack => Icons.arrow_back_rounded,
     };
     final title = Row(children: [

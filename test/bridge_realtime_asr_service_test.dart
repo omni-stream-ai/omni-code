@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:omni_code/src/bridge_client.dart';
+import 'package:omni_code/src/plugins/speech_plugin_models.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
 import 'package:omni_code/src/services/bridge_realtime_asr_service.dart';
 
@@ -339,41 +340,157 @@ void main() {
     expect(utterances.last.isFinal, isTrue);
   });
 
-  test('volcengine realtime plugin uses SAUC binary websocket protocol',
+  test('silence trimming opens a fresh Qwen task for each spoken turn',
       () async {
+    final id = qwenSpeechManifest.id;
+    appSettingsController.debugReplaceSettings(AppSettings.defaults().copyWith(
+      trimAsrSilence: true,
+      selectedSpeechPluginByCapability: {
+        SpeechPluginCapability.realtimeAsr.id: id
+      },
+      speechPluginApiKeysByPluginId: {id: 'qwen-key'},
+      speechPluginSettingsByPluginId: {
+        id: {'workspace_id': 'ws-test'}
+      },
+    ));
+    final sockets = <_FakeBridgeRealtimeSocket>[];
+    final finished = StreamController<String>();
+    final turns = StreamIterator(finished.stream);
+    final service = BridgeRealtimeAsrService(
+      vadBackendFactory: () async => null,
+      connector: (uri, {headers}) async {
+        expect(uri.host, 'ws-test.cn-beijing.maas.aliyuncs.com');
+        expect(headers?['Authorization'], 'Bearer qwen-key');
+        final socket = _FakeBridgeRealtimeSocket(onSend: (socket, message) {
+          if (message is! String) return;
+          final header = jsonDecode(message)['header'];
+          final taskId = header['task_id'] as String;
+          final finishing = header['action'] == 'finish-task';
+          socket.emitText(jsonEncode({
+            'header': {
+              'task_id': taskId,
+              'event': finishing ? 'task-finished' : 'task-started',
+            },
+          }));
+          if (finishing) finished.add(taskId);
+        });
+        sockets.add(socket);
+        return socket;
+      },
+    );
+    final audio = StreamController<Uint8List>();
+    addTearDown(() async {
+      await service.cancel();
+      await audio.close();
+      await turns.cancel();
+      await finished.close();
+    });
+    await service.start(audioStream: audio.stream, onUtterance: (_) {});
+    appSettingsController.debugReplaceSettings(AppSettings.defaults());
+
+    final silence = Uint8List(16000 * 2 * 4);
+    audio.add(silence);
+    await Future<void>.delayed(Duration.zero);
+    expect(sockets, isEmpty);
+
+    final speech = Uint8List(16000 * 2 ~/ 2);
+    final samples = ByteData.sublistView(speech);
+    for (var offset = 0; offset < speech.length; offset += 2) {
+      samples.setInt16(offset, 2000, Endian.little);
+    }
+    audio.add(speech);
+    audio.add(silence);
+    expect(await turns.moveNext().timeout(const Duration(seconds: 3)), isTrue);
+    final firstTask = turns.current;
+
+    audio.add(speech);
+    final draining = service.finish();
+    await audio.close();
+    expect(await turns.moveNext().timeout(const Duration(seconds: 3)), isTrue);
+    await draining.timeout(const Duration(seconds: 3));
+    expect(turns.current, isNot(firstTask));
+    expect(sockets, hasLength(2));
+    for (final socket in sockets) {
+      final sent = socket.sentMessages.whereType<Uint8List>();
+      expect(sent.expand((chunk) => chunk).length, lessThan(16000 * 2 * 2));
+      expect(sent.expand((chunk) => chunk).length, greaterThan(speech.length));
+    }
+  });
+
+  test('Qwen Token Plan rejects streaming ASR with a clear message', () async {
+    final id = qwenSpeechManifest.id;
     appSettingsController.debugReplaceSettings(
       AppSettings.defaults().copyWith(
-        installedSpeechPlugins: const [
-          {
-            'installed_at': '2026-01-01T00:00:00.000Z',
-            'manifest': {
-              'id': 'doubao-realtime-asr',
-              'name': 'Doubao Realtime ASR',
-              'vendor': 'volcengine',
-              'version': '0.3.0',
-              'capabilities': ['speech.realtime_asr'],
-              'capability_configs': {
-                'speech.realtime_asr': {
-                  'websocket_url':
-                      'wss://openspeech.bytedance.com/api/v3/sauc/bigmodel_async',
-                  'event_map': {
-                    'protocol': 'volcengine_sauc',
-                  },
-                },
-              },
-            },
-          },
-        ],
-        selectedSpeechPluginByCapability: const {
-          'speech.realtime_asr': 'doubao-realtime-asr',
+        appLanguage: 'zh',
+        selectedSpeechPluginByCapability: {
+          SpeechPluginCapability.realtimeAsr.id: id,
         },
-        speechPluginApiKeysByPluginId: const {
-          'doubao-realtime-asr': 'secret-key',
+        speechPluginApiKeysByPluginId: {id: 'sk-sp-test'},
+        speechPluginSettingsByPluginId: {
+          id: {'billing_mode': 'token_plan'},
         },
-        speechPluginSettingsByPluginId: const {
-          'doubao-realtime-asr': {
-            'resource_id': 'volc.seedasr.sauc.concurrent',
-          },
+      ),
+    );
+    final audio = StreamController<Uint8List>();
+    addTearDown(() {
+      audio.close();
+    });
+    final service = BridgeRealtimeAsrService(
+      vadBackendFactory: () async => null,
+      connector: (_, {headers}) async =>
+          fail('Token Plan must not open a streaming socket'),
+    );
+
+    await expectLater(
+      service.start(audioStream: audio.stream, onUtterance: (_) {}),
+      throwsA(predicate(
+        (error) => error.toString().contains('Token 套餐暂不支持流式语音识别'),
+      )),
+    );
+  });
+
+  test('Qwen Harness MCP rejects streaming ASR with a clear message', () async {
+    final id = qwenSpeechManifest.id;
+    appSettingsController.debugReplaceSettings(
+      AppSettings.defaults().copyWith(
+        appLanguage: 'zh',
+        selectedSpeechPluginByCapability: {
+          SpeechPluginCapability.realtimeAsr.id: id,
+        },
+        speechPluginApiKeysByPluginId: {id: 'sk-test'},
+        speechPluginSettingsByPluginId: {
+          id: {'billing_mode': 'harness_mcp'},
+        },
+      ),
+    );
+    final audio = StreamController<Uint8List>();
+    addTearDown(() {
+      audio.close();
+    });
+    final service = BridgeRealtimeAsrService(
+      vadBackendFactory: () async => null,
+      connector: (_, {headers}) async =>
+          fail('Harness MCP must not open a streaming socket'),
+    );
+
+    await expectLater(
+      service.start(audioStream: audio.stream, onUtterance: (_) {}),
+      throwsA(predicate(
+        (error) => error.toString().contains('Harness MCP 赠送额度仅支持语音合成'),
+      )),
+    );
+  });
+
+  test('Doubao realtime speech uses the shared SAUC plugin', () async {
+    final id = doubaoSpeechManifest.id;
+    appSettingsController.debugReplaceSettings(
+      AppSettings.defaults().copyWith(
+        selectedSpeechPluginByCapability: {
+          SpeechPluginCapability.realtimeAsr.id: id
+        },
+        speechPluginApiKeysByPluginId: {id: 'secret-key'},
+        speechPluginSettingsByPluginId: {
+          id: {'resource_id': 'volc.seedasr.sauc.concurrent'},
         },
       ),
     );
@@ -519,6 +636,9 @@ class _FakeHttpClient extends http.BaseClient {
 }
 
 class _FakeBridgeRealtimeSocket implements BridgeRealtimeSocket {
+  _FakeBridgeRealtimeSocket({this.onSend});
+
+  final void Function(_FakeBridgeRealtimeSocket, dynamic)? onSend;
   final StreamController<dynamic> _controller =
       StreamController<dynamic>.broadcast();
   final List<dynamic> sentMessages = <dynamic>[];
@@ -529,6 +649,7 @@ class _FakeBridgeRealtimeSocket implements BridgeRealtimeSocket {
   @override
   void add(dynamic data) {
     sentMessages.add(data);
+    onSend?.call(this, data);
   }
 
   @override

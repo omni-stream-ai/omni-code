@@ -1,14 +1,54 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:omni_code/src/bridge_client.dart';
+import 'package:omni_code/src/relay/relay_settings.dart';
 import 'package:omni_code/src/bridge_speech_models.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 
 void main() {
+  test('ADB prompt selection belongs to one session and one live transport', () {
+    final client = BridgeClient();
+    addTearDown(client.dispose);
+    client.setMobileAdbAddress('127.0.0.1:31001');
+    expect(client.adbPrompt('first'), isNull);
+    client.toggleAdbPrompt('first', true);
+    expect(client.adbPrompt('first'), contains('adb -s 127.0.0.1:31001'));
+    expect(client.adbPrompt('second'), isNull);
+    client.toggleAdbPrompt('first', false);
+    expect(client.adbPrompt('first'), isNull);
+    client.toggleAdbPrompt('first', true);
+    client.setMobileAdbAddress(null);
+    client.setMobileAdbAddress('127.0.0.1:31002');
+    expect(client.adbPrompt('first'), isNull);
+  });
+
+  test('shared ADB phones are selected independently and reconnecting does not retarget a prompt', () async {
+    final rows = [
+      {'id': 'first', 'address': '127.0.0.1:32001', 'model': 'Android'},
+      {'id': 'second', 'address': '127.0.0.1:32002', 'model': 'Android'},
+    ];
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      expect(request.url.path, '/v2/mobile-adb/devices');
+      return http.Response(jsonEncode(rows), 200, headers: {'content-type': 'application/json'});
+    }));
+    addTearDown(client.dispose);
+    final phones = await client.listAdbPhones();
+    client.selectAdbPhone('a', phones.first);
+    client.selectAdbPhone('b', phones.last);
+    expect(await client.liveAdbPrompt('a'), contains('32001'));
+    expect(await client.liveAdbPrompt('b'), contains('32002'));
+    rows[0]['id'] = 'reconnected';
+    await expectLater(client.liveAdbPrompt('a'), throwsStateError);
+    expect(client.selectedAdbPhone('a'), isNull);
+    expect(await client.liveAdbPrompt('b'), contains('32002'));
+  });
+
   group('BridgeClient settings', () {
     test('does not include AI approval unless explicitly requested', () async {
       late Map<String, dynamic> body;
@@ -92,6 +132,33 @@ void main() {
       );
 
       expect(models, ['model-a', 'model-b']);
+    });
+
+    test('loads models with the Anthropic version and API key headers',
+        () async {
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          expect(request.url.toString(), 'https://api.anthropic.com/v1/models');
+          expect(request.headers['x-api-key'], 'test-key');
+          expect(request.headers['anthropic-version'], '2023-06-01');
+          expect(request.followRedirects, isFalse);
+          return http.Response(
+            '{"data":[{"id":"claude-test"}]}',
+            200,
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final models = await client.getProviderModels(const ModelProviderConfig(
+        id: 'anthropic',
+        name: 'Anthropic',
+        baseUrl: 'https://api.anthropic.com',
+        apiKey: 'test-key',
+        format: ApiFormat.anthropicMessages,
+      ));
+
+      expect(models, ['claude-test']);
     });
 
     test('updates the approval prompt through the dedicated endpoint',
@@ -223,6 +290,13 @@ void main() {
         expect(projects.map((item) => item.id).toList(), ['beta', 'alpha']);
         expect(projects.first.updatedAt, DateTime(2026, 5, 5, 12));
         expect(projects.first.lastSessionPreview, 'latest activity');
+        expect(client.peekRecentProjects().map((p) => p.id), ['beta', 'alpha']);
+        client.recordProjectVisit('alpha');
+        expect(client.peekRecentProjects().map((p) => p.id), ['alpha', 'beta']);
+        for (final id in ['alpha', 'beta', 'alpha']) {
+          client.recordProjectVisit(id);
+        }
+        expect(client.peekRecentProjects().map((p) => p.id), ['alpha', 'beta']);
       },
     );
   });
@@ -702,6 +776,32 @@ void main() {
           client.peekProjectSessions('project-1')!.single.id, 'session-domain');
     });
 
+    test('late domain session response cannot populate the next connection',
+        () async {
+      final previous = appSettingsController.settings;
+      addTearDown(() => appSettingsController.debugReplaceSettings(previous));
+      final headersReceived = Completer<void>();
+      final body =
+          StreamController<List<int>>(onListen: headersReceived.complete);
+      final client = BridgeClient(
+          httpClient: MockClient.streaming((request, stream) async =>
+              http.StreamedResponse(body.stream, 200)));
+      addTearDown(client.dispose);
+      final pending =
+          client.listDomainSessions(projectId: 'project-1', forceRefresh: true);
+      await headersReceived.future;
+      appSettingsController.debugReplaceSettings(
+          previous.copyWith(clientId: '${previous.clientId}-next'));
+      body.add(utf8.encode('{"data":[]}'));
+      unawaited(body.close());
+      await expectLater(
+          pending,
+          throwsA(isA<RelayException>()
+              .having((error) => error.code, 'code', 'connection_changed')));
+      expect(client.peekSessions(), isNull);
+      expect(client.peekProjectSessions('project-1'), isNull);
+    });
+
     test('lists profile sessions and preserves the source label', () async {
       final client = BridgeClient(
         httpClient: _FakeHttpClient((request) async {
@@ -1120,6 +1220,58 @@ void main() {
       expect(commands.first.aliases, ['/rev']);
     });
 
+    test('agent command cache keeps the last successful scoped catalog',
+        () async {
+      final oldRefresh = Completer<http.Response>();
+      final newRefresh = Completer<http.Response>();
+      http.Response catalog(String name) => http.Response(
+            jsonEncode({
+              'data': [
+                {
+                  'kind': 'codex',
+                  'commands': [
+                    {'name': name},
+                  ],
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+      var requests = 0;
+      final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+        final requestNumber = ++requests;
+        if (requestNumber == 1) return catalog(r'$cached');
+        if (requestNumber == 2) return oldRefresh.future;
+        if (requestNumber == 3) return newRefresh.future;
+        return http.Response('Unavailable', 503);
+      }));
+      addTearDown(client.dispose);
+      Future<List<AgentCommand>> fetch() =>
+          client.listAgentCommands(sessionId: 'session-1', profileId: 'work');
+      List<AgentCommand>? cached() =>
+          client.peekAgentCommands(sessionId: 'session-1', profileId: 'work');
+
+      await fetch();
+      expect(cached()!.single.name, r'$cached');
+      expect(client.peekAgentCommands(sessionId: 'session-1'), isNull);
+      final outdated = fetch();
+      expect(fetch(), same(outdated));
+      expect(cached()!.single.name, r'$cached');
+
+      client.omniPluginsRevision.value++;
+      final replacement = fetch();
+      newRefresh.complete(catalog(r'$updated'));
+      await replacement;
+      oldRefresh.complete(catalog(r'$outdated'));
+      await outdated;
+      expect(cached()!.single.name, r'$updated');
+
+      await expectLater(fetch(), throwsException);
+      expect(cached()!.single.name, r'$updated');
+      expect(requests, 4);
+    });
+
     test('listFileCompletions sends prefix and session id', () async {
       final client = BridgeClient(
         httpClient: _FakeHttpClient((request) async {
@@ -1366,54 +1518,77 @@ void main() {
   group('BridgeClient listSessions', () {
     test('sidebar order remains stable until a streamed turn ends', () {
       final client = BridgeClient();
-      final a = _session(id: 'a', projectId: 'project-1', updatedAt: DateTime(2026, 5, 5, 10));
-      final b = _session(id: 'b', projectId: 'project-2', updatedAt: DateTime(2026, 5, 5, 11));
+      final a = _session(
+          id: 'a', projectId: 'project-1', updatedAt: DateTime(2026, 5, 5, 10));
+      final b = _session(
+          id: 'b', projectId: 'project-2', updatedAt: DateTime(2026, 5, 5, 11));
       client.debugSeedSessions([a, b]);
-      List<String> order() => client.peekRecentSessions()!.map((session) => session.id).toList();
+      List<String> order() =>
+          client.peekRecentSessions()!.map((session) => session.id).toList();
       expect(order(), ['b', 'a']);
-      for (final status in [SessionStatus.running, SessionStatus.waiting, SessionStatus.awaitingApproval]) {
-        client.syncSessionSummary(a.copyWith(status: status,
-          updatedAt: DateTime(2026, 5, 5, 12), lastMessagePreview: 'streamed text'));
+      for (final status in [
+        SessionStatus.running,
+        SessionStatus.waiting,
+        SessionStatus.awaitingApproval
+      ]) {
+        client.syncSessionSummary(a.copyWith(
+            status: status,
+            updatedAt: DateTime(2026, 5, 5, 12),
+            lastMessagePreview: 'streamed text'));
         expect(order(), ['b', 'a']);
-        expect(client.peekSessionById('a')!.lastMessagePreview, 'streamed text');
+        expect(
+            client.peekSessionById('a')!.lastMessagePreview, 'streamed text');
       }
       // A list refresh must preserve the same ordering while the turn is busy.
-      client.debugSeedSessions([a.copyWith(status: SessionStatus.running,
-        updatedAt: DateTime(2026, 5, 5, 13)), b]);
+      client.debugSeedSessions([
+        a.copyWith(
+            status: SessionStatus.running, updatedAt: DateTime(2026, 5, 5, 13)),
+        b
+      ]);
       expect(order(), ['b', 'a']);
-      client.syncSessionSummary(a.copyWith(status: SessionStatus.idle,
-        updatedAt: DateTime(2026, 5, 5, 14)));
+      client.syncSessionSummary(a.copyWith(
+          status: SessionStatus.idle, updatedAt: DateTime(2026, 5, 5, 14)));
       expect(order(), ['a', 'b']);
-      client.syncSessionSummary(b.copyWith(status: SessionStatus.running,
-        updatedAt: DateTime(2026, 5, 5, 15)));
+      client.syncSessionSummary(b.copyWith(
+          status: SessionStatus.running, updatedAt: DateTime(2026, 5, 5, 15)));
       expect(order(), ['a', 'b']);
-      client.syncSessionSummary(b.copyWith(status: SessionStatus.failed,
-        updatedAt: DateTime(2026, 5, 5, 16)));
+      client.syncSessionSummary(b.copyWith(
+          status: SessionStatus.failed, updatedAt: DateTime(2026, 5, 5, 16)));
       expect(order(), ['b', 'a']);
     });
 
     for (final domain in [false, true]) {
-      test('list refresh retains newer shared titles (domain=$domain)', () async {
+      test('list refresh retains newer shared titles (domain=$domain)',
+          () async {
         final client = BridgeClient(
           httpClient: _FakeHttpClient((_) async => http.Response(
-            jsonEncode({'data': [{
-              'id': 'session-1',
-              'project_id': 'project-1',
-              'title': 'Old title',
-              'agent': 'codex',
-              'status': 'idle',
-              'updated_at': '2026-05-05T09:00:00.000',
-              'unread_count': 0,
-            }]}),
-            200,
-            headers: {'content-type': 'application/json'},
-          )),
+                jsonEncode({
+                  'data': [
+                    {
+                      'id': 'session-1',
+                      'project_id': 'project-1',
+                      'title': 'Old title',
+                      'agent': 'codex',
+                      'status': 'idle',
+                      'updated_at': '2026-05-05T09:00:00.000',
+                      'unread_count': 0,
+                    }
+                  ]
+                }),
+                200,
+                headers: {'content-type': 'application/json'},
+              )),
         );
         client.debugSeedSessions([
-          _session(id: 'session-1', projectId: 'project-1',
-            title: 'Current title', updatedAt: DateTime(2026, 5, 5, 10)),
-          _session(id: 'removed', projectId: 'project-1',
-            updatedAt: DateTime(2026, 5, 5, 10)),
+          _session(
+              id: 'session-1',
+              projectId: 'project-1',
+              title: 'Current title',
+              updatedAt: DateTime(2026, 5, 5, 10)),
+          _session(
+              id: 'removed',
+              projectId: 'project-1',
+              updatedAt: DateTime(2026, 5, 5, 10)),
         ]);
         final sessions = domain
             ? await client.listDomainSessions(forceRefresh: true)
@@ -1421,8 +1596,11 @@ void main() {
         expect(sessions.single.title, 'Current title');
         expect(client.peekSessionById('session-1')!.title, 'Current title');
         expect(client.peekSessionById('removed'), isNull);
-        expect(client.peekProjectSessions('project-1')!
-            .firstWhere((session) => session.id == 'session-1').title,
+        expect(
+            client
+                .peekProjectSessions('project-1')!
+                .firstWhere((session) => session.id == 'session-1')
+                .title,
             'Current title');
       });
     }
@@ -2043,6 +2221,71 @@ void main() {
   });
 
   group('BridgeClient session domain', () {
+    test('AG-UI parses byte-split UTF-8 and drops the unfinished frame', () async {
+      const epoch = '60a2df3461bc4078a7e9d45cd621fc00';
+      var connected = false;
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          expect(request.url.queryParameters, {'format': 'ag-ui-v1', 'after': '$epoch.4'});
+          return http.Response(
+            'id: $epoch.5\ndata: {"type":"TEXT_MESSAGE_CONTENT","messageId":"r","delta":"续上"}\n\n'
+            'id: $epoch.6\ndata: {"type":"TEXT_MESSAGE_CONTENT","messageId":"r","delta":"丢弃"}\n',
+            200,
+            headers: {'content-type': 'text/event-stream; charset=utf-8'},
+          );
+        }, splitResponseBytes: true),
+      );
+      addTearDown(client.dispose);
+      final frames = await client.subscribeToAgUiSessionEvents(
+        's', after: '$epoch.4', onConnected: () => connected = true,
+      ).toList();
+      expect(connected, isTrue);
+      expect(frames.single['id'], '$epoch.5');
+      expect(frames.single['type'], 'TEXT_MESSAGE_CONTENT');
+      expect(frames.single['delta'], '续上');
+    });
+
+    test('domain SSE emits complete frames and discards an unfinished tail', () async {
+      final client = BridgeClient(httpClient: _FakeHttpClient((_) async {
+        return http.Response(
+          'id: 4\ndata: {"text":"已收到"}\n\nid: 5\ndata: {"text":"未完成"}',
+          200,
+          headers: {'content-type': 'text/event-stream; charset=utf-8'},
+        );
+      }));
+      addTearDown(client.dispose);
+      final events = await client.subscribeToDomainSessionEvents('s', after: 3).toList();
+      expect(events.map((event) => event['event_id']), [4]);
+      expect(events.single['text'], '已收到');
+    });
+
+    test('submits explicit body parts for both start and steer', () async {
+      final bodies = <Map<String, dynamic>>[];
+      final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+        bodies.add(jsonDecode(request.body) as Map<String, dynamic>);
+        return http.Response('{"data":{}}', 202);
+      }));
+      addTearDown(client.dispose);
+      const attachments = [
+        DomainAttachment(id: 'uploaded', attachmentId: 'local', label: 'Image1',
+            kind: 'image', fileName: 'image.png', contentType: 'image/png',
+            sizeBytes: 20, url: '/uploads/image.png'),
+      ];
+      const parts = [MessageTextPart('compare '), MessageAttachmentPart('local')];
+      await client.createDomainTurn('s', 'compare [Image1]', commandId: 'c',
+          turnId: 't', userMessageId: 'm', attachments: attachments, bodyParts: parts);
+      await client.steerDomainTurn('s', 't', 'compare [Image1]', commandId: 'c2',
+          userMessageId: 'm2', attachments: attachments, bodyParts: parts);
+      expect(bodies, hasLength(2));
+      for (final body in bodies) {
+        expect(body['body_parts'], [
+          {'type': 'text', 'text': 'compare '},
+          {'type': 'attachment', 'attachment_id': 'local'},
+        ]);
+        expect((body['attachments'] as List).single, containsPair('label', 'Image1'));
+      }
+    });
+
     test('loads the atomic v2 session snapshot', () async {
       final client = BridgeClient(
         httpClient: _FakeHttpClient((request) async {
@@ -2065,6 +2308,8 @@ void main() {
                 },
                 'turns': <dynamic>[],
                 'cursor': 9,
+                'ag_ui_cursor': '00000000000000000000000000000000.20',
+                'capabilities': {'durable_commands': true, 'ag_ui_events_v1': true},
               },
             }),
             200,
@@ -2075,6 +2320,8 @@ void main() {
       final state = await client.getDomainSessionState('session-1');
 
       expect(state.cursor, 9);
+      expect(state.agUiCursor, '00000000000000000000000000000000.20');
+      expect(state.hasDurableSessionEvents, isTrue);
       expect(state.session.status, DomainSessionStatus.awaitingApproval);
       expect(state.session.pendingApprovalId, 'approval-1');
     });
@@ -2153,13 +2400,15 @@ SessionSummary _session({
 }
 
 class _FakeHttpClient extends http.BaseClient {
-  _FakeHttpClient(this._handler);
+  _FakeHttpClient(this._handler, {this.splitResponseBytes = false});
 
   final Future<http.Response> Function(http.Request request) _handler;
+  final bool splitResponseBytes;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final nextRequest = http.Request(request.method, request.url)
+      ..followRedirects = request.followRedirects
       ..headers.addAll(request.headers);
     if (request is http.Request) {
       nextRequest.body = request.body;
@@ -2172,7 +2421,9 @@ class _FakeHttpClient extends http.BaseClient {
     }
     final response = await _handler(nextRequest);
     return http.StreamedResponse(
-      Stream.value(response.bodyBytes),
+      splitResponseBytes
+          ? Stream.fromIterable(response.bodyBytes.map((byte) => [byte]))
+          : Stream.value(response.bodyBytes),
       response.statusCode,
       headers: response.headers,
       reasonPhrase: response.reasonPhrase,

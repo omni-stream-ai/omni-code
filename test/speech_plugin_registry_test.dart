@@ -15,7 +15,8 @@ void main() {
     appSettingsController.debugReplaceSettings(AppSettings.defaults());
   });
 
-  test('fetches repository index', () async {
+  test('fetches repository index including the separate Doubao plugins',
+      () async {
     final registry = SpeechPluginRegistry(
       httpClient: _FakeHttpClient((request) async {
         expect(
@@ -24,6 +25,12 @@ void main() {
         );
         return http.Response(
           jsonEncode([
+            for (final id in legacyDoubaoSpeechPluginIds)
+              {
+                'id': id,
+                'name': id,
+                'manifest_path': 'plugins/$id/manifest.json',
+              },
             {
               'id': 'tts-1',
               'name': 'TTS 1',
@@ -49,9 +56,128 @@ void main() {
       ),
     );
 
-    expect(index.plugins, hasLength(1));
-    expect(index.plugins.single.id, 'tts-1');
-    expect(index.plugins.single.registrationUrl, 'https://example.com/signup');
+    expect(index.plugins.map((plugin) => plugin.id), [
+      ...legacyDoubaoSpeechPluginIds,
+      'tts-1',
+    ]);
+    expect(index.plugins.last.registrationUrl, 'https://example.com/signup');
+  });
+
+  test('migrates legacy Doubao settings, secrets, and provider selections',
+      () async {
+    final store = _MemoryAppSettingsStore()
+      ..value = jsonEncode(AppSettings.defaults().copyWith(
+        installedPlugins: [
+          for (final id in legacyDoubaoSpeechPluginIds)
+            {
+              'manifest': {'id': id}
+            },
+        ],
+        selectedPluginByCapability: {
+          SpeechPluginCapability.realtimeAsr.id: 'doubao-realtime-asr',
+          SpeechPluginCapability.batchAsr.id: 'doubao-batch-asr',
+          SpeechPluginCapability.tts.id: 'doubao-tts',
+        },
+        speechPluginApiKeysByPluginId: const {
+          'doubao-realtime-asr': 'speech-key',
+          'doubao-tts': 'speech-key',
+          'doubao-batch-asr': 'legacy-token',
+        },
+        speechPluginSettingsByPluginId: const {
+          'doubao-realtime-asr': {
+            'resource_id': 'volc.seedasr.sauc.concurrent'
+          },
+          'doubao-tts': {
+            'model': 'seed-icl-2.0',
+            'resource_id': 'cloned-voice'
+          },
+          'doubao-batch-asr': {
+            'model': 'legacy-app-id',
+            'resource_id': 'zh-CN'
+          },
+        },
+      ).toJson());
+    appSettingsController.debugReplaceStore(store);
+    await appSettingsController.load();
+
+    final id = doubaoSpeechManifest.id;
+    final registry = SpeechPluginRegistry();
+    for (final capability in SpeechPluginCapability.values) {
+      expect(registry.selectedPluginForCapability(capability)?.manifest.id, id);
+    }
+    expect(appSettingsController.settings.installedPlugins, isEmpty);
+    expect(appSettingsController.settings.speechPluginApiKeysByPluginId,
+        {id: 'speech-key'});
+    expect(registry.configuredSettingsForPluginId(id), {
+      'resource_id': 'volc.seedasr.sauc.concurrent',
+      'tts_model': 'seed-icl-2.0',
+      'voice': 'cloned-voice',
+    });
+    final migratedSettings = store.value;
+    expect(migratedSettings, isNot(contains('legacy-token')));
+    expect(migratedSettings, isNot(contains('legacy-app-id')));
+    for (final legacyId in legacyDoubaoSpeechPluginIds) {
+      expect(migratedSettings, isNot(contains(legacyId)));
+    }
+    await appSettingsController.load();
+    expect(store.value, migratedSettings);
+
+    final repositoryRegistry = SpeechPluginRegistry(
+      httpClient: _FakeHttpClient((_) async => http.Response(
+            jsonEncode({
+              'id': 'doubao-tts',
+              'name': 'Separate Doubao TTS',
+              'capabilities': ['speech.tts'],
+              'transport': 'openai_compatible',
+            }),
+            200,
+          )),
+    );
+    await repositoryRegistry.installFromRepositoryEntry(
+      const SpeechPluginRepositoryEntry(
+        id: 'doubao-tts',
+        name: 'Separate Doubao TTS',
+        author: 'Vendor',
+        repo: '',
+        sourceId: 'official',
+        manifestUrl: 'https://example.com/doubao-tts.json',
+      ),
+    );
+    await repositoryRegistry.selectPluginForCapability(
+        SpeechPluginCapability.tts, 'doubao-tts');
+    await appSettingsController.save(appSettingsController.settings.copyWith(
+      speechPluginApiKeysByPluginId: const {
+        'doubao-tts': 'separate-tts-key',
+        'doubao-speech': 'speech-key',
+      },
+    ));
+    await appSettingsController.load();
+
+    expect(registry.findInstalledById('doubao-tts')?.manifest.name,
+        'Separate Doubao TTS');
+    final selected =
+        registry.selectedPluginForCapability(SpeechPluginCapability.tts);
+    expect(selected?.manifest.id, 'doubao-tts');
+    expect(registry.configuredApiKeyForPluginId('doubao-tts'),
+        'separate-tts-key');
+  });
+
+  test('requires a shared key when two different Doubao keys were configured',
+      () async {
+    final store = _MemoryAppSettingsStore()
+      ..value = jsonEncode(AppSettings.defaults().copyWith(
+        speechPluginApiKeysByPluginId: const {
+          'doubao-realtime-asr': 'asr-key',
+          'doubao-tts': 'tts-key',
+          'doubao-batch-asr': 'legacy-token',
+          'another-plugin': 'another-key',
+        },
+      ).toJson());
+    appSettingsController.debugReplaceStore(store);
+    await appSettingsController.load();
+
+    expect(appSettingsController.settings.speechPluginApiKeysByPluginId,
+        {'another-plugin': 'another-key'});
   });
 
   test('installs plugin and selects by capability', () async {
@@ -254,12 +380,15 @@ void main() {
           'key': 'model',
           'label': 'Model',
           'help': 'Choose a model.',
+          'help_url': 'https://example.com/models',
+          'help_link_label': 'Browse models',
           'placeholder': 'seed-tts-2.0',
           'required': true,
           'localized': {
             'zh': {
               'label': '模型',
               'help': '选择模型。',
+              'help_link_label': '查看模型列表',
               'placeholder': 'seed-tts-2.0',
             },
           },
@@ -287,6 +416,12 @@ void main() {
     expect(field.localizedLabel('zh-CN'), '模型');
     expect(field.localizedHelp('zh-CN'), '选择模型。');
     expect(field.localizedLabel('en'), 'Model');
+    expect(field.helpUrl, 'https://example.com/models');
+    expect(field.localizedHelpLinkLabel('zh-CN'), '查看模型列表');
+    expect(field.localizedHelpLinkLabel('en'), 'Browse models');
+    final savedField = SpeechPluginSettingField.fromJson(field.toJson());
+    expect(savedField.helpUrl, field.helpUrl);
+    expect(savedField.localizedHelpLinkLabel('zh-CN'), '查看模型列表');
     final option = field.options.single;
     expect(option.localizedLabel('zh-CN'), '语音合成 2.0');
     expect(option.localizedHelp('zh-CN'), '资源 ID：seed-tts-2.0');

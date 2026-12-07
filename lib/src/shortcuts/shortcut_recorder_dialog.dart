@@ -12,10 +12,12 @@ class ShortcutRecorderDialog extends StatefulWidget {
     super.key,
     required this.action,
     required this.bindings,
+    this.onSave,
   });
 
   final DesktopShortcutAction action;
   final Map<DesktopShortcutAction, DesktopKeyBinding?> bindings;
+  final Future<String?> Function(DesktopKeyBinding)? onSave;
 
   @override
   State<ShortcutRecorderDialog> createState() => _ShortcutRecorderDialogState();
@@ -24,8 +26,38 @@ class ShortcutRecorderDialog extends StatefulWidget {
 class _ShortcutRecorderDialogState extends State<ShortcutRecorderDialog> {
   DesktopKeyBinding? _binding;
   String? _error;
+  String? _saveError;
+  bool _saving = false;
+
+  Future<void> _save() async {
+    final binding = _binding;
+    if (_saving || binding == null || _error != null) return;
+    if (widget.onSave case final save?) {
+      final fallback = context.l10n.settingsDiagnosticSaveError;
+      setState(() {
+        _saving = true;
+        _saveError = null;
+      });
+      String? problem;
+      try {
+        problem = await save(binding);
+      } catch (_) {
+        problem = fallback;
+      }
+      if (!mounted) return;
+      if (problem != null) {
+        setState(() {
+          _saving = false;
+          _saveError = problem;
+        });
+        return;
+      }
+    }
+    if (mounted) Navigator.of(context).pop(binding);
+  }
 
   KeyEventResult _record(FocusNode node, KeyEvent event) {
+    if (_saving) return KeyEventResult.handled;
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     if (event.logicalKey == LogicalKeyboardKey.escape) {
       Navigator.of(context).pop();
@@ -46,9 +78,7 @@ class _ShortcutRecorderDialogState extends State<ShortcutRecorderDialog> {
         !binding.alt &&
         !binding.meta &&
         !binding.shift) {
-      if (_binding != null && _error == null) {
-        Navigator.of(context).pop(_binding);
-      }
+      _save();
       return KeyEventResult.handled;
     }
     String? error;
@@ -66,12 +96,15 @@ class _ShortcutRecorderDialogState extends State<ShortcutRecorderDialog> {
     setState(() {
       _binding = binding;
       _error = error;
+      _saveError = null;
     });
     return KeyEventResult.handled;
   }
 
   @override
-  Widget build(BuildContext context) => Focus(
+  Widget build(BuildContext context) => PopScope(
+      canPop: !_saving,
+      child: Focus(
         autofocus: true,
         onKeyEvent: _record,
         child: AlertDialog(
@@ -110,9 +143,9 @@ class _ShortcutRecorderDialogState extends State<ShortcutRecorderDialog> {
                               child: ShortcutKeycaps(
                                   labels: _binding!.keyLabels))),
                 ),
-                if (_error != null) ...[
+                if ((_error ?? _saveError) case final message?) ...[
                   const SizedBox(height: 12),
-                  Text(_error!,
+                  Text(message,
                       style: TextStyle(
                           color: Theme.of(context).colorScheme.error)),
                 ],
@@ -121,15 +154,14 @@ class _ShortcutRecorderDialogState extends State<ShortcutRecorderDialog> {
           ),
           actions: [
             TextButton(
-                onPressed: () => Navigator.pop(context),
+                onPressed: _saving ? null : () => Navigator.pop(context),
                 child: Text(context.l10n.cancel)),
             FilledButton(
-              onPressed: _binding != null && _error == null
-                  ? () => Navigator.pop(context, _binding)
-                  : null,
-              child: Text(context.l10n.save),
+              onPressed:
+                  !_saving && _binding != null && _error == null ? _save : null,
+              child: Text(_saving ? context.l10n.saving : context.l10n.save),
             ),
           ],
         ),
-      );
+      ));
 }

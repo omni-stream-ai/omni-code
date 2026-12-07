@@ -1,15 +1,61 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/bridge_client.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/services/notification_service.dart';
 import 'package:omni_code/src/services/session_event_service.dart';
+import 'package:omni_code/src/settings/app_settings.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('only pending input requests can notify and input can be disabled',
+      () async {
+    final settings = appSettingsController.settings;
+    final client = _SessionClient([
+      _waitingSession('approval-1').copyWith(
+        status: SessionStatus.running,
+        clearPendingApproval: true,
+      ),
+    ]);
+    final notifications = _RecordingNotifications();
+    final service =
+        SessionEventService(client: client, notifications: notifications);
+    addTearDown(() async {
+      service.dispose();
+      await client.close();
+      appSettingsController.debugReplaceSettings(settings);
+    });
+    await service.synchronizeForTest();
+
+    client.pendingInput = [
+      const PiExtensionUiRequest(
+          requestId: 'live', method: 'input', payload: {}),
+    ];
+    Future<void> emit(String id) async {
+      client._events.add({
+        'event_type': 'session.input_requested',
+        'session_id': 'session-1',
+        'request_id': id,
+      });
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    await emit('resolved');
+    await emit('live');
+    expect(notifications.inputRequestIds, ['live']);
+    appSettingsController.debugReplaceSettings(settings.copyWith(
+      disabledNotifications: {SettingsNotification.input},
+    ));
+    await emit('live');
+    expect(notifications.inputRequestIds, ['live']);
+  });
 
   test('remote approval resolution clears only the completed request',
       () async {
@@ -139,6 +185,114 @@ void main() {
     expect(client.sessionCacheRevision.value, initialRevision + 1);
   });
 
+  test('events publish a new session only after its first turn is accepted',
+      () async {
+    const id = 'first-work-new-session';
+    const timestamp = '2026-05-09T10:00:00Z';
+    final summary = {
+      'id': id,
+      'project_id': 'alpha',
+      'title': 'New session',
+      'agent': 'codex',
+      'unread_count': 0,
+      'created_at': timestamp,
+      'updated_at': timestamp,
+    };
+    var accepted = false;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      final session = {...summary, 'status': accepted ? 'running' : 'idle'};
+      final data = request.url.path.endsWith('/state')
+          ? {
+              'session': session,
+              'cursor': accepted ? 2 : 1,
+              'turns': [
+                if (accepted)
+                  {
+                    'id': 'turn',
+                    'user_message': {
+                      'id': 'message',
+                      'turn_id': 'turn',
+                      'purpose': 'user',
+                      'created_at': timestamp,
+                      'updated_at': timestamp,
+                    },
+                  },
+              ],
+            }
+          : {'session': session};
+      return http.Response(jsonEncode({'data': data}), 200);
+    }));
+    final service = SessionEventService(
+        client: client, notifications: _RecordingNotifications());
+    addTearDown(() {
+      service.dispose();
+      client.dispose();
+    });
+
+    service.refreshSessionForTest(id);
+    await Future<void>.delayed(Duration.zero);
+    expect(client.peekSessionById(id), isNull);
+
+    accepted = true;
+    service.refreshSessionForTest(id);
+    await Future<void>.delayed(Duration.zero);
+    expect(client.peekSessionById(id)?.status, SessionStatus.running);
+  });
+
+  test('the existing event stream reports a successful Pi edit to previews',
+      () async {
+    final client = _SessionClient([_waitingSession('approval-1')]);
+    final service = SessionEventService(
+        client: client, notifications: _RecordingNotifications());
+    addTearDown(() async {
+      service.dispose();
+      await client.close();
+      client.dispose();
+    });
+    await service.synchronizeForTest();
+    final nextUpdate = client.agentFileUpdates.first;
+    client._events.add({
+      'event_type': 'activity.updated',
+      'entity_id': 'edit-result',
+      'session_id': 'session-1',
+      'payload': {
+        'session': {'project_id': 'project-1'},
+        'turn': {
+          'segments': [
+            {
+              'activities': [
+                {
+                  'id': 'edit-call',
+                  'kind': 'tool_call',
+                  'payload': {
+                    'source': 'pi',
+                    'tool_call_id': 'edit-1',
+                    'args': {'path': 'docs/guide.md'},
+                  },
+                },
+                {
+                  'id': 'edit-result',
+                  'kind': 'tool_result',
+                  'state': 'completed',
+                  'payload': {
+                    'source': 'pi',
+                    'tool_name': 'edit',
+                    'tool_call_id': 'edit-1',
+                    'is_error': false,
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    final update = await nextUpdate.timeout(const Duration(seconds: 1));
+    expect(update.sessionId, 'session-1');
+    expect(update.projectId, 'project-1');
+    expect(update.paths, {'docs/guide.md'});
+  });
+
   test('the initial reset synchronizes without reopening the event stream',
       () async {
     final client = _ResetOnSubscribeClient();
@@ -171,8 +325,10 @@ void main() {
       client.dispose();
     });
     await service.synchronizeForTest();
-    Map<String, dynamic> event(SessionSummary session, String status) => {
-          'event_type': 'message.updated',
+    Map<String, dynamic> event(SessionSummary session, String status,
+            {String? eventType}) =>
+        {
+          'event_type': eventType ?? 'message.updated',
           'session_id': session.id,
           'payload': {
             'session': {
@@ -195,7 +351,8 @@ void main() {
     final completed = running.copyWith(
         status: SessionStatus.idle, unreadCount: 1, lastMessagePreview: 'Done');
     client.sessions = [completed];
-    client._events.add(event(completed, 'idle'));
+    client._events
+        .add(event(completed, 'idle', eventType: 'turn.status_changed'));
     await Future<void>.delayed(const Duration(milliseconds: 150));
     expect(client.sessionDetailIds, ['session-1']);
     expect(client.sessionListLoads, 1);
@@ -361,6 +518,12 @@ SessionSummary _waitingSession(String requestId) => SessionSummary(
     );
 
 class _SessionClient extends BridgeClient {
+  List<PiExtensionUiRequest> pendingInput = [];
+
+  @override
+  Future<List<PiExtensionUiRequest>> listPendingPiExtensionUi(
+          String sessionId) async =>
+      pendingInput;
   _SessionClient(this.sessions, {this.projectCached = true});
 
   List<SessionSummary> sessions;
@@ -511,6 +674,14 @@ class _ResetOnSubscribeClient extends _SessionClient {
 }
 
 class _RecordingNotifications extends NotificationService {
+  final List<String> inputRequestIds = [];
+
+  @override
+  Future<void> showSessionInputNotification(SessionSummary session,
+      {required String title, String? requestId}) async {
+    if (requestId != null) inputRequestIds.add(requestId);
+  }
+
   final List<String> approvalRequestIds = [];
   final List<String> replies = [];
   final List<(String, String?)> cancelledApprovals = [];

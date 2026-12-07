@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,13 +11,17 @@ import 'bridge_client.dart';
 import 'l10n/app_locale.dart';
 import 'models.dart';
 import 'providers/api_providers.dart';
+import 'responsive/app_responsive_layout.dart';
 import 'screens/project_detail_screen.dart';
 import 'screens/session_detail_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/model_provider_screen.dart';
 import 'screens/pi_plugins_screen.dart';
+import 'screens/plugin_center_screen.dart';
 import 'screens/acceptance_screen.dart';
 import 'screens/settings_screen.dart';
+import 'screens/scheduled_tasks_screen.dart';
+import 'screens/statistics_screen.dart';
 import 'screens/keyboard_shortcuts_screen.dart';
 import 'shortcuts/app_desktop_shortcuts.dart';
 import 'screens/speech_settings_screen.dart';
@@ -28,6 +34,8 @@ import 'settings/app_settings.dart';
 import 'widgets/app_skeleton.dart';
 import 'widgets/desktop_window_appearance.dart';
 import 'widgets/session_cache_scope.dart';
+import 'widgets/device_request_reminders.dart';
+import 'services/local_bridge_setup.dart';
 
 class OmniCodeApp extends StatefulWidget {
   const OmniCodeApp({super.key});
@@ -40,14 +48,55 @@ class _OmniCodeAppState extends State<OmniCodeApp> {
   final _desktopShortcutObserver = DesktopShortcutNavigatorObserver();
   final SentryNavigatorObserver _sentryNavigatorObserver =
       SentryNavigatorObserver();
+  int? _compatibilityRevision;
+  Timer? _automaticAnalysisRetry;
 
   @override
   void initState() {
     super.initState();
+    appSettingsController.addListener(_refreshBridgeCompatibility);
+    _refreshBridgeCompatibility();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       notificationService.flushPendingNavigation();
       sessionEventService.start();
     });
+  }
+
+  void _refreshBridgeCompatibility() {
+    final revision = bridgeClient.connectionRevision;
+    if (revision == _compatibilityRevision) return;
+    _compatibilityRevision = revision;
+    unawaited(bridgeClient.refreshCompatibility());
+    _automaticAnalysisRetry?.cancel();
+    unawaited(_syncAutomaticAnalysis(revision));
+  }
+
+  Future<void> _syncAutomaticAnalysis(int revision) async {
+    if (!mounted ||
+        revision != bridgeClient.connectionRevision ||
+        appSettingsController.loadFailed) {
+      return;
+    }
+    try {
+      await bridgeClient.setAutomaticTaskAnalysis(
+        appSettingsController.settings.autoTaskAnalysisEnabled,
+        initializeOnly: true,
+      );
+    } catch (error) {
+      if (mounted &&
+          revision == bridgeClient.connectionRevision &&
+          BridgeClient.isWorkspaceAgentConnectionError(error)) {
+        _automaticAnalysisRetry = Timer(const Duration(seconds: 15),
+            () => unawaited(_syncAutomaticAnalysis(revision)));
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    appSettingsController.removeListener(_refreshBridgeCompatibility);
+    _automaticAnalysisRetry?.cancel();
+    super.dispose();
   }
 
   @override
@@ -83,16 +132,29 @@ class _OmniCodeAppState extends State<OmniCodeApp> {
           theme: AppTheme.lightTheme,
           darkTheme: AppTheme.darkTheme,
           themeMode: themeMode,
-          builder: (context, child) => SessionCacheScope(
-            notifier: bridgeClient.sessionCacheRevision,
-            child: AppDesktopShortcuts(
-              navigatorKey: notificationService.navigatorKey,
-              observer: _desktopShortcutObserver,
-              child: DesktopWindowAppearance(
-                child: child ?? const SizedBox.shrink(),
+          builder: (context, child) {
+            final theme = Theme.of(context);
+            final useDesktop = AppResponsiveLayout.isDesktopWidth(
+              MediaQuery.sizeOf(context).width,
+            );
+            return Theme(
+              data: useDesktop ? AppTheme.desktopContent(theme) : theme,
+              child: SessionCacheScope(
+                notifier: bridgeClient.sessionCacheRevision,
+                child: AppDesktopShortcuts(
+                  navigatorKey: notificationService.navigatorKey,
+                  observer: _desktopShortcutObserver,
+                  child: DesktopWindowAppearance(
+                    child: DeviceRequestReminders(
+                      navigatorKey: notificationService.navigatorKey,
+                      access: localDeviceAccess(),
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
               ),
-            ),
-          ),
+            );
+          },
           onGenerateInitialRoutes: _generateInitialRoutes,
           onGenerateRoute: _buildRoute,
           onUnknownRoute: _buildUnknownRoute,
@@ -103,6 +165,8 @@ class _OmniCodeAppState extends State<OmniCodeApp> {
 
   List<Route<dynamic>> _generateInitialRoutes(String initialRouteName) {
     return <Route<dynamic>>[
+      if (AppRoutes.parse(initialRouteName).kind != AppRouteKind.home)
+        _resolveRoute(const RouteSettings(name: AppRoutes.home)),
       _resolveRoute(RouteSettings(name: initialRouteName)),
     ];
   }
@@ -114,10 +178,12 @@ class _OmniCodeAppState extends State<OmniCodeApp> {
   Route<dynamic> _buildUnknownRoute(RouteSettings settings) {
     return _pageRoute(
       settings,
-      _RouteStateScreen(
-        title: context.l10n.appTitle,
-        message: context.l10n.unknownRoute(settings.name ?? AppRoutes.home),
-      ),
+      Builder(
+          builder: (context) => _RouteStateScreen(
+                title: context.l10n.appTitle,
+                message:
+                    context.l10n.unknownRoute(settings.name ?? AppRoutes.home),
+              )),
     );
   }
 
@@ -158,7 +224,18 @@ class _OmniCodeAppState extends State<OmniCodeApp> {
       case AppRouteKind.home:
         return _pageRoute(settings, const HomeScreen());
       case AppRouteKind.settings:
-        return _pageRoute(settings, const SettingsScreen());
+        return _pageRoute(
+          settings,
+          SettingsScreen(
+            openDirectAddress: settings.arguments == SettingsEntry.directAddress,
+          ),
+        );
+      case AppRouteKind.scheduledTasks:
+        return _pageRoute(settings, ScheduledTasksScreen(client: bridgeClient));
+      case AppRouteKind.statistics:
+        return _pageRoute(settings, StatisticsScreen(client: bridgeClient));
+      case AppRouteKind.plugins:
+        return _pageRoute(settings, PluginCenterScreen(client: bridgeClient));
       case AppRouteKind.projects:
         return _pageRoute(settings, const ProjectsScreen());
       case AppRouteKind.project:
@@ -316,9 +393,12 @@ class _RouteLoadingSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
+    final useDesktop = AppResponsiveLayout.isDesktopWidth(
+      MediaQuery.sizeOf(context).width,
+    );
     return DecoratedBox(
       decoration: BoxDecoration(
-        gradient: AppColors.boardGradientFor(brightness),
+        gradient: useDesktop ? null : AppColors.boardGradientFor(brightness),
       ),
       child: ListView(
         padding: AppSpacing.screenPadding,

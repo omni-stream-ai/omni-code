@@ -45,3 +45,27 @@ class ProjectRuntimeOverview {
   final List<AcceptanceBuildTarget> targets;
   final List<ProjectRuntime> runtimes;
 }
+
+class ProjectRuntimeStatusGroup {
+  ProjectRuntimeStatusGroup.fromJson(Map<String, dynamic> json)
+      : projectId = json['project_id'] as String,
+        projectName = json['project_name'] as String,
+        runtimes = (json['runtimes'] as List)
+            .map((item) =>
+                ProjectRuntimeStatus.fromJson(item as Map<String, dynamic>))
+            .toList(growable: false);
+
+  final String projectId;
+  final String projectName;
+  final List<ProjectRuntimeStatus> runtimes;
+}
+
+class ProjectRuntimeStatus {
+  ProjectRuntimeStatus.fromJson(Map<String, dynamic> json)
+      : directory = json['directory'] as String,
+        name = json['name'] as String,
+        phase = json['phase'] as String,
+        location = json['location'] as String;
+
+  final String directory, name, phase, location;
+}

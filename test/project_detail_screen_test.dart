@@ -72,7 +72,9 @@ void main() {
                     projectId: 'project-1',
                     title: 'Session $i',
                     updatedAt: '2026-05-05T${10 + i}:00:00.000',
-                    preview: 'Preview $i',
+                    preview: i == 8
+                        ? ':codex-file-citation{path="/tmp/drawing.pdf" purpose="output"}'
+                        : 'Preview $i',
                   ),
               ],
             }),
@@ -98,6 +100,15 @@ void main() {
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.url.path == '/v2/project-runtimes') {
+          expect(request.url.queryParameters['project_id'], 'project-1');
+          return http.Response(
+            '{"data":[{"project_id":"project-1","project_name":"Project One",'
+            '"runtimes":[{"directory":"web","name":"Web server","phase":"starting","location":"host"}]}]}',
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
         return http.Response('not found', 404);
       }),
     );
@@ -116,12 +127,16 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
+    final runtimeStrip = find.byKey(const Key('project-runtime-status-strip'));
+    expect(find.descendant(of: runtimeStrip, matching: find.text('Web server')), findsOneWidget);
+    expect(find.descendant(of: runtimeStrip, matching: find.text('Starting')), findsOneWidget);
 
     final l10n = AppLocalizations.of(
       tester.element(find.byType(ProjectDetailScreen)),
     )!;
     final loadMore = find.text(l10n.loadMoreSessionsLabel);
 
+    expect(find.text('drawing.pdf'), findsOneWidget);
     final firstFocus = FocusManager.instance.primaryFocus;
     expect(firstFocus?.hasPrimaryFocus, isTrue);
     expect(

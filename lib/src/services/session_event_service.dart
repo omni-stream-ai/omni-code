@@ -183,11 +183,22 @@ class SessionEventService extends NavigatorObserver {
     }
     final sessionId = event['session_id'] as String?;
     if (sessionId == null) return;
+    if (event['event_type'] == 'session.input_requested') {
+      final requestId = event['request_id'];
+      if (requestId is String &&
+          sessionId != _activeSessionId &&
+          !pushService.remoteNotificationsRegistered) {
+        unawaited(_notifySessionInput(sessionId, requestId));
+      }
+      return;
+    }
+    _client.reportAgentFileUpdate(event);
     final eventType = event['event_type'];
     if (eventType == 'message.updated' ||
         eventType == 'activity.updated' ||
         eventType == 'artifact.updated' ||
-        eventType == 'turn.execution_changed') {
+        eventType == 'turn.execution_changed' ||
+        eventType == 'turn.status_changed') {
       final payload = event['payload'];
       final session = payload is Map ? payload['session'] : null;
       final previous = _observedSessions[sessionId];
@@ -211,6 +222,39 @@ class SessionEventService extends NavigatorObserver {
       _refreshTimers.remove(sessionId);
       _enqueueSessionRefresh(sessionId);
     });
+  }
+
+  Future<void> _notifySessionInput(String sessionId, String requestId) async {
+    final generation = _generation;
+    if (!appSettingsController.settings
+        .allowsNotification(SettingsNotification.input)) {
+      return;
+    }
+    try {
+      final session = _observedSessions[sessionId] ??
+          (await _client.getSession(sessionId)).session;
+      final pending = await _client.listPendingPiExtensionUi(sessionId);
+      if (_disposed ||
+          generation != _generation ||
+          sessionId == _activeSessionId ||
+          !pending.any((request) => request.requestId == requestId)) {
+        return;
+      }
+      final language = appSettingsController.settings.appLanguage;
+      final locale = language == 'system'
+          ? WidgetsBinding.instance.platformDispatcher.locale
+          : Locale(language);
+      final l10n = lookupAppLocalizations(
+        AppLocalizations.supportedLocales.firstWhere(
+          (supported) => supported.languageCode == locale.languageCode,
+          orElse: () => AppLocalizations.supportedLocales.first,
+        ),
+      );
+      await _notifications.showSessionInputNotification(session,
+          title: l10n.settingsNotificationInput, requestId: requestId);
+    } catch (_) {
+      // The session still displays and resolves the request directly.
+    }
   }
 
   void _enqueueSessionRefresh(String sessionId) {
@@ -246,9 +290,17 @@ class SessionEventService extends NavigatorObserver {
         ?.where((session) => session.id == sessionId)
         .firstOrNull;
     try {
+      final firstWork =
+          previous == null && BridgeClient.isFirstWorkSessionId(sessionId);
+      if (firstWork) {
+        final state = await _client.getDomainSessionState(sessionId);
+        if (_disposed || generation != _generation || state.turns.isEmpty)
+          return;
+      }
       final current = (await _client.getSession(sessionId)).session;
       if (_disposed || generation != _generation) return;
-      _client.syncSessionSummary(current, authoritative: true);
+      _client.syncSessionSummary(current,
+          authoritative: true, publishFirstWork: firstWork);
       await _handleSessionTransition(previous, current);
     } catch (_) {
       // The next global event or reconnect performs another authoritative sync.
@@ -304,6 +356,7 @@ class SessionEventService extends NavigatorObserver {
       }
       final lastRequestId = _notifiedApprovalRequestIds[current.id];
       if (lastRequestId != request.requestId &&
+          current.id != _activeSessionId &&
           !pushService.remoteNotificationsRegistered) {
         _notifiedApprovalRequestIds[current.id] = request.requestId;
         try {
@@ -333,8 +386,8 @@ class SessionEventService extends NavigatorObserver {
     _removeQueuedApprovalDialogs(current.id);
 
     if (previous == null || current.id == _activeSessionId) return;
-    if (pushService.remoteNotificationsRegistered) return;
-    if (previous.status != SessionStatus.failed &&
+    if (!pushService.remoteNotificationsRegistered &&
+        previous.status != SessionStatus.failed &&
         current.status == SessionStatus.failed) {
       await _notifications.showSessionErrorNotification(
         current,
@@ -343,7 +396,9 @@ class SessionEventService extends NavigatorObserver {
             l10n.sessionFailedGeneric,
         title: l10n.sessionFailedGeneric,
       );
-    } else if (previous.unreadCount == 0 && current.unreadCount > 0) {
+    } else if (!pushService.remoteNotificationsRegistered &&
+        previous.unreadCount == 0 &&
+        current.unreadCount > 0) {
       final body = current.lastMessagePreview?.trim();
       if (body?.isNotEmpty == true) {
         await _notifications.showAssistantReplyNotification(current, body!);
@@ -602,6 +657,7 @@ class SessionEventService extends NavigatorObserver {
 
   void _trackRoute(Route<dynamic>? route) {
     _activeSessionId = AppRoutes.parse(route?.settings.name).sessionId;
+    _notifications.visibleSessionId = _activeSessionId;
     final activeSessionId = _activeSessionId;
     if (activeSessionId != null) {
       _removeQueuedApprovalDialogs(activeSessionId);

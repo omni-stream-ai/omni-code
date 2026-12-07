@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'package:file_selector/file_selector.dart';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +10,7 @@ import '../app_routes.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
 import '../models.dart';
+import '../screens/keyboard_shortcuts_screen.dart';
 import '../workspace_agent_models.dart';
 import '../utils/task_search.dart';
 import '../responsive/app_responsive_layout.dart';
@@ -70,6 +73,72 @@ class AppDesktopShortcuts extends StatefulWidget {
 
 class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
   bool _openingSearch = false;
+  bool _choosingProject = false;
+  bool _zenMode = false;
+
+  bool get _supportsZenMode => !kIsWeb && supportsDesktopShortcuts;
+
+  Future<void> _chooseProject({required bool folder}) async {
+    final navigator = widget.navigatorKey.currentState;
+    final context = navigator?.overlay?.context;
+    if (_choosingProject || navigator == null || context == null) return;
+    _choosingProject = true;
+    final client = widget.client ?? bridgeClient;
+    try {
+      ProjectSummary? project;
+      if (folder) {
+        final path = await getDirectoryPath();
+        if (path == null || !context.mounted) return;
+        final projects = await client.listProjects(forceRefresh: true);
+        project = projects.where((item) => item.rootPath == path).firstOrNull;
+        project ??= await client.createProject(
+            name: path
+                    .split(RegExp(r'[/\\]'))
+                    .where((part) => part.isNotEmpty)
+                    .lastOrNull ??
+                path,
+            rootPath: path);
+      } else {
+        final projects = [...await client.listProjects(forceRefresh: true)]
+          ..sort((left, right) => right.updatedAt.compareTo(left.updatedAt));
+        if (!context.mounted) return;
+        project = await showDialog<ProjectSummary>(
+            context: context,
+            builder: (context) => SimpleDialog(
+                  title: Text(context.l10n.recentProjectsTitle),
+                  children: [
+                    if (projects.isEmpty)
+                      Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(
+                              Localizations.localeOf(context).languageCode ==
+                                      'zh'
+                                  ? '暂无最近项目'
+                                  : 'No recent projects')),
+                    for (final item in projects.take(10))
+                      ListTile(
+                          title: Text(item.name),
+                          subtitle: Text(item.rootPath),
+                          onTap: () => Navigator.pop(context, item))
+                  ],
+                ));
+      }
+      if (project != null &&
+          navigator.mounted &&
+          widget.observer.topRoute?.settings.name !=
+              AppRoutes.project(project.id)) {
+        unawaited(navigator.pushNamed(AppRoutes.project(project.id),
+            arguments: project));
+      }
+    } catch (error) {
+      if (context.mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(AppSnackBar(isError: true, content: Text('$error')));
+    } finally {
+      _choosingProject = false;
+    }
+  }
+
   final _sessionOrigins = <Route<dynamic>?>{};
   final _routeShortcuts = DesktopRouteShortcutRegistry();
 
@@ -102,9 +171,14 @@ class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
       if (resolveDesktopShortcut(bindings, action)?.matches(event) != true) {
         continue;
       }
-      if ((action == DesktopShortcutAction.previousSession ||
-              action == DesktopShortcutAction.nextSession) &&
-          !_routeShortcuts.canInvoke(widget.observer.topRoute, action)) {
+      if (action == DesktopShortcutAction.goBack &&
+          !bindings.containsKey(action) &&
+          _isTextEditingContext(focusContext)) {
+        // Alt+Left and Cmd+Left belong to the text editor while a field has
+        // focus, otherwise moving the caret unexpectedly navigates away.
+        return KeyEventResult.ignored;
+      }
+      if (!_canInvoke(action) && action != DesktopShortcutAction.goBack) {
         return KeyEventResult.ignored;
       }
       // Holding a shortcut should never create many windows or stack dialogs.
@@ -113,6 +187,7 @@ class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
       if (navigator == null) return KeyEventResult.ignored;
       if (widget.observer.topRoute is PopupRoute &&
           action != DesktopShortcutAction.newWindow &&
+          action != DesktopShortcutAction.exitZenMode &&
           action != DesktopShortcutAction.goBack) {
         return KeyEventResult.handled;
       }
@@ -171,10 +246,7 @@ class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
             await startNewSessionFlow(
               routeContext,
               client: widget.client,
-              initialProject: match.projectId == null
-                  ? null
-                  : (widget.client ?? bridgeClient)
-                      .peekProject(match.projectId!),
+              projectId: match.projectId,
             );
           } finally {
             _sessionOrigins.remove(origin);
@@ -187,6 +259,10 @@ class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
           _navigate(navigator, AppRoutes.projects);
         case DesktopShortcutAction.toggleNavigation:
           await toggleDesktopNavigationCollapsed();
+        case DesktopShortcutAction.enterZenMode:
+          if (_supportsZenMode && !_zenMode) setState(() => _zenMode = true);
+        case DesktopShortcutAction.exitZenMode:
+          if (_zenMode) setState(() => _zenMode = false);
         case DesktopShortcutAction.goBack:
           await navigator.maybePop();
       }
@@ -202,15 +278,46 @@ class _AppDesktopShortcutsState extends State<AppDesktopShortcuts> {
     }
   }
 
+  bool _isTextEditingContext(BuildContext? context) {
+    if (context == null) return false;
+    return context.widget is EditableText ||
+        context.findAncestorWidgetOfExactType<EditableText>() != null;
+  }
+
   void _navigate(NavigatorState navigator, String name) {
     if (widget.observer.topRoute?.settings.name == name) return;
     unawaited(
         navigator.pushNamedAndRemoveUntil(name, (route) => route.isFirst));
   }
 
+  bool _canInvoke(DesktopShortcutAction action) => switch (action) {
+        DesktopShortcutAction.previousSession ||
+        DesktopShortcutAction.nextSession =>
+          _routeShortcuts.canInvoke(widget.observer.topRoute, action),
+        DesktopShortcutAction.goBack =>
+          widget.navigatorKey.currentState?.canPop() ?? false,
+        DesktopShortcutAction.toggleNavigation => !_zenMode,
+        DesktopShortcutAction.enterZenMode => _supportsZenMode && !_zenMode,
+        DesktopShortcutAction.exitZenMode => _zenMode,
+        _ => true,
+      };
+
   @override
   Widget build(BuildContext context) => DesktopShortcutScope(
         routeShortcuts: _routeShortcuts,
+        zenMode: _zenMode,
+        canInvoke: _canInvoke,
+        onOpenFolder: () => _chooseProject(folder: true),
+        onRecentProjects: () => _chooseProject(folder: false),
+        onOpenShortcutGuide: () {
+          final navigator = widget.navigatorKey.currentState;
+          if (navigator == null ||
+              widget.observer.topRoute?.settings.name ==
+                  KeyboardShortcutsScreen.routeName) {
+            return;
+          }
+          unawaited(navigator.pushNamed(KeyboardShortcutsScreen.routeName));
+        },
         onInvoke: (action) {
           final navigator = widget.navigatorKey.currentState;
           if (navigator != null) unawaited(_invoke(action, navigator));

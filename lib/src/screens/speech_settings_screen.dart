@@ -1,3 +1,4 @@
+import '../widgets/app_page_header.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -13,10 +14,10 @@ import '../app_routes.dart';
 import '../bridge_client.dart';
 import '../bridge_speech_models.dart';
 import '../l10n/app_locale.dart';
-import '../models.dart';
 import '../responsive/app_responsive_layout.dart';
 import '../plugins/speech_plugin_models.dart';
 import '../plugins/speech_plugin_registry.dart';
+import '../services/realtime_voice_service.dart';
 import '../services/audio_recording_service.dart';
 import '../services/bridge_realtime_asr_service.dart';
 import '../services/cloud_speech_service.dart';
@@ -26,12 +27,10 @@ import '../settings/app_settings.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/app_navigation_scaffold.dart';
-import '../widgets/app_back_header.dart';
-import '../widgets/app_card.dart';
 import '../widgets/new_session_flow.dart';
+import '../widgets/workspace_page_navigation.dart';
 import '../../l10n/generated/app_localizations.dart';
 
-SpeechStatus? _cachedSpeechStatus;
 const String _speechPluginStartCommandKey = 'start_command';
 const String _speechPluginStopCommandKey = 'stop_command';
 
@@ -75,14 +74,20 @@ class SpeechSettingsScreen extends StatefulWidget {
     this.speechPluginRegistry,
     this.debugPlatformOverride,
     this.debugIsWebOverride,
+    this.debugAudioRecordingServiceFactory,
+    this.pluginId,
+    this.pluginEntry,
   });
 
   static const routeName = '/settings/speech';
 
   final BridgeClient? client;
   final SpeechPluginRegistry? speechPluginRegistry;
+  final AudioRecordingService Function()? debugAudioRecordingServiceFactory;
   final TargetPlatform? debugPlatformOverride;
   final bool? debugIsWebOverride;
+  final String? pluginId;
+  final SpeechPluginRepositoryEntry? pluginEntry;
 
   @override
   State<SpeechSettingsScreen> createState() => _SpeechSettingsScreenState();
@@ -103,6 +108,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   final Set<String> _updatingVoiceModelIds = <String>{};
   final Set<String> _deletingModelIds = <String>{};
   final Set<String> _savingPluginConfigurationIds = <String>{};
+  final Set<String> _installingPluginIds = <String>{};
   final Set<String> _expandedPluginCredentialIds = <String>{};
   final Set<String> _highlightedPluginFieldKeys = <String>{};
   final Map<String, String> _pluginConfigurationErrorsById = <String, String>{};
@@ -116,14 +122,25 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       <String, GlobalKey>{};
   final Map<String, FocusNode> _pluginConfigurationFieldFocusNodes =
       <String, FocusNode>{};
-  final Set<String> _hoveredPluginRegistrationUrls = <String>{};
+  final Set<String> _hoveredPluginUrls = <String>{};
 
   late TtsProvider _ttsProvider;
   late bool _bridgeLocalTtsStreaming;
   late AsrProvider _asrProvider;
   late bool _speechPlaybackPromptEnabled;
+  late bool _callModeResultsOnly;
+  late bool _directVoiceEnabled;
+  bool _testingDirectVoice = false;
+  bool? _directVoiceTestResult;
+  int _directVoiceEdit = 0;
+  RealtimeVoiceService? _directVoiceTest;
+  final _directVoiceEndpoint = TextEditingController();
+  final _directVoiceModel = TextEditingController();
+  final _directVoiceVoice = TextEditingController();
+  final _directVoiceApiKey = TextEditingController();
   late bool _callModeAllowInterruptions;
   late int _callModeSpeechPauseMillis;
+  late bool _trimAsrSilence;
   final TextEditingController _callModeSpeechPauseController =
       TextEditingController();
   String? _callModeSpeechPauseError;
@@ -137,6 +154,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   bool _speakerEnrollmentSaving = false;
   String? _deletingSpeakerId;
   SpeechStatus? _speechStatus;
+  late int _speechConnectionRevision;
+  int _speechStatusRequest = 0;
+  bool _speechRefreshInFlight = false;
   SpeechPluginRepositoryIndex? _speechPluginIndex;
   List<InstalledSpeechPlugin> _installedSpeechPlugins = const [];
   List<SpeakerRecord> _speakers = const <SpeakerRecord>[];
@@ -144,6 +164,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       const SpeakerFilterSettings(enabled: false);
   String? _speechStatusError;
   Timer? _speechPollingTimer;
+  SpeechPluginCapability? _pluginActivationCapability;
 
   BridgeClient get _client => widget.client ?? bridgeClient;
   SpeechPluginRegistry get _speechPluginRegistry =>
@@ -203,7 +224,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     };
   }
 
-  bool get _showLocalBridgeModelSettings => false;
+  bool get _showLocalBridgeModelSettings =>
+      _speechConnectionRevision == _client.connectionRevision &&
+      (_speechStatus?.rootDir.isNotEmpty == true ||
+          _speechStatus?.models.isNotEmpty == true);
 
   List<_CapabilityPluginOption> _pluginOptionsForCapability(
     SpeechPluginCapability capability,
@@ -262,16 +286,14 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   void initState() {
     super.initState();
     _syncFromSettings(appSettingsController.settings);
-    appSettingsController.addListener(_onSettingsChanged);
-    final cachedStatus = _cachedSpeechStatus;
-    if (cachedStatus != null) {
-      _speechStatus = cachedStatus;
-      _syncSpeechPolling(cachedStatus);
-      unawaited(_refreshSpeechStatus(silent: true));
-    } else {
-      unawaited(_refreshSpeechStatus());
+    final pluginId = widget.pluginId;
+    if (pluginId != null) {
+      _expandedPluginCredentialIds.add(pluginId);
     }
-    unawaited(_refreshSpeechPlugins());
+    appSettingsController.addListener(_onSettingsChanged);
+    _speechConnectionRevision = _client.connectionRevision;
+    unawaited(_refreshSpeechStatus());
+    if (widget.pluginId == null) unawaited(_refreshSpeechPlugins());
   }
 
   @override
@@ -291,6 +313,11 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     for (final focusNode in _pluginConfigurationFieldFocusNodes.values) {
       focusNode.dispose();
     }
+    unawaited(_directVoiceTest?.close().catchError((Object _) {}));
+    _directVoiceEndpoint.dispose();
+    _directVoiceModel.dispose();
+    _directVoiceVoice.dispose();
+    _directVoiceApiKey.dispose();
     _callModeSpeechPauseController.dispose();
     _speakerNameController.dispose();
     super.dispose();
@@ -331,8 +358,15 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       AsrProvider.bridgeLocal || AsrProvider.whisper => AsrProvider.system,
     };
     _speechPlaybackPromptEnabled = settings.speechPlaybackPromptEnabled;
+    _callModeResultsOnly = settings.callModeResultsOnly;
+    _directVoiceEnabled = settings.realtimeVoice.enabled;
+    _directVoiceEndpoint.text = settings.realtimeVoice.endpoint;
+    _directVoiceModel.text = settings.realtimeVoice.model;
+    _directVoiceVoice.text = settings.realtimeVoice.voice;
+    _directVoiceApiKey.text = settings.realtimeVoice.apiKey;
     _callModeAllowInterruptions = settings.callModeAllowInterruptions;
     _callModeSpeechPauseMillis = settings.callModeSpeechPauseMillis;
+    _trimAsrSilence = settings.trimAsrSilence;
     final speechPauseText = settings.callModeSpeechPauseMillis.toString();
     if (_callModeSpeechPauseController.text != speechPauseText) {
       _callModeSpeechPauseController.text = speechPauseText;
@@ -358,6 +392,21 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
           .whereType<InstalledSpeechPlugin>()
           .toList(growable: false),
     );
+    for (final plugin in _installedSpeechPlugins) {
+      if (plugin.manifest.id != qwenSpeechManifest.id) {
+        continue;
+      }
+      final values = _speechPluginSettingsByPluginId.putIfAbsent(
+        plugin.manifest.id,
+        () => <String, String>{},
+      );
+      if ((values[SpeechPluginSettingFieldKey.billingMode.id] ?? '')
+          .trim()
+          .isEmpty) {
+        values[SpeechPluginSettingFieldKey.billingMode.id] =
+            speechBillingModeWorkspace;
+      }
+    }
   }
 
   List<InstalledSpeechPlugin> _withBuiltInSpeechPlugins(
@@ -368,11 +417,21 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     };
     for (final entry in builtInSpeechPluginRepositoryEntries) {
       final manifest = entry.builtInManifest;
-      if (manifest == null || byId.containsKey(manifest.id)) {
+      if (manifest == null) {
+        continue;
+      }
+      final existing = byId[manifest.id];
+      if (existing != null &&
+          compareSpeechPluginVersions(
+                manifest.version,
+                existing.manifest.version,
+              ) <=
+              0) {
         continue;
       }
       byId[manifest.id] = InstalledSpeechPlugin(
-        installedAt: DateTime.fromMillisecondsSinceEpoch(0),
+        installedAt:
+            existing?.installedAt ?? DateTime.fromMillisecondsSinceEpoch(0),
         manifest: manifest,
       );
     }
@@ -383,11 +442,27 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     if (!mounted) {
       return;
     }
+    final revision = _client.connectionRevision;
+    final targetChanged = revision != _speechConnectionRevision;
     setState(() {
+      if (targetChanged) {
+        _speechConnectionRevision = revision;
+        _speechStatus = null;
+        _speechStatusError = null;
+        _speakers = const [];
+        _speakerFilter = const SpeakerFilterSettings(enabled: false);
+        _downloadErrorsByModelId.clear();
+        _downloadingModelIds.clear();
+        _deletingModelIds.clear();
+      }
       _syncFromSettings(appSettingsController.settings);
       _pruneSpeechPluginApiKeyControllers();
       _pruneSpeechPluginSettingControllers();
     });
+    if (targetChanged) {
+      _syncSpeechPolling(null);
+      unawaited(_refreshSpeechStatus());
+    }
   }
 
   Future<void> _startNewSession() async {
@@ -410,21 +485,16 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.pluginId case final id?) return _buildPluginPage(context, id);
     final l10n = context.l10n;
     final ttsHelpText = _ttsPlatformHelp(l10n);
     final asrHelpText = _asrPlatformHelp(l10n);
     final formValueTextStyle = _formValueTextStyle(context);
-    final useWideDesktop = AppResponsiveLayout.isWideDesktopWidth(
-        MediaQuery.sizeOf(context).width);
-    final recentProjects = _client.peekProjects() ?? const <ProjectSummary>[];
-    final recentSessions =
-        _client.peekRecentSessions() ?? const <SessionSummary>[];
     final desktopSidebarCollapsed =
         appSettingsController.settings.desktopNavigationCollapsed;
     return AppNavigationScaffold(
+      client: _client,
       activeRoute: AppRouteKind.settings,
-      recentProjects: recentProjects,
-      recentSessions: recentSessions,
       desktopBreakpoint: AppResponsiveLayout.desktopBreakpoint,
       desktopSidebarWidth: AppResponsiveLayout.desktopSidebarWidth,
       desktopSidebarCollapsedWidth:
@@ -453,126 +523,183 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       onNewSessionForProject: (project) => startNewSessionFlow(
         context,
         client: _client,
-        initialProject: project,
+        projectId: project.id,
       ),
       onNewSessionForSession: (session) => startNewSessionFlow(
         context,
         client: _client,
-        initialProjects: recentProjects,
-        initialProject: _client.peekProject(session.projectId),
+        projectId: session.projectId,
       ),
       agentLabelFor: _client.agentLabelFor,
-      bodyBuilder: (context, useDesktop, constraints) {
-        final viewportHeight = MediaQuery.of(context).size.height;
-        return SingleChildScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.screenX,
-            AppSpacing.card,
-            AppSpacing.screenX,
-            AppSpacing.block,
-          ),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: viewportHeight),
-            child: Align(
-              alignment: Alignment.topCenter,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: useDesktop ? 1240 : AppSpacing.contentMaxWidth,
+      bodyBuilder: (context, useDesktop, _) {
+        final theme = Theme.of(context);
+        final header = appPageHeader(
+          context,
+          title: Text(l10n.speechSection),
+          primary: false,
+          desktopContentWidth: AppSpacing.settingsDetailMaxWidth,
+          actions: [
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: AppColors.assistantActionFor(theme.brightness),
+                foregroundColor:
+                    AppColors.assistantActionOnFor(theme.brightness),
+              ),
+              onPressed: _saving ? null : _save,
+              child: Text(_saving ? l10n.saving : l10n.save),
+            ),
+            if (!useDesktop)
+              OpenNavigationButton(onPressed: Scaffold.of(context).openDrawer),
+          ],
+        );
+        return Column(
+          children: [
+            SizedBox(height: header.preferredSize.height, child: header),
+            Expanded(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: AppSpacing.settingsDetailMaxWidth +
+                        2 *
+                            (useDesktop
+                                ? AppSpacing.workspaceToolbarInset
+                                : 20),
+                  ),
+                  child: ListView(
+                    padding: EdgeInsets.symmetric(
+                      horizontal:
+                          useDesktop ? AppSpacing.workspaceToolbarInset : 20,
+                      vertical: 20,
+                    ),
+                    children: _buildSpeechSettingSections(
+                      context,
+                      l10n,
+                      formValueTextStyle,
+                      ttsHelpText,
+                      asrHelpText,
+                    ),
+                  ),
                 ),
-                child: useDesktop && useWideDesktop
-                    ? _buildDesktopLayout(
-                        context,
-                        l10n,
-                        formValueTextStyle,
-                        ttsHelpText,
-                        asrHelpText,
-                      )
-                    : _buildMobileLayout(
-                        context,
-                        l10n,
-                        formValueTextStyle,
-                        ttsHelpText,
-                        asrHelpText,
-                      ),
               ),
             ),
-          ),
+          ],
         );
       },
     );
   }
 
-  Widget _buildMobileLayout(
-    BuildContext context,
-    AppLocalizations l10n,
-    TextStyle formValueTextStyle,
-    String? ttsHelpText,
-    String? asrHelpText,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _buildHeader(context, l10n),
-        const SizedBox(height: AppSpacing.stackTight),
-        ..._buildSpeechSettingSections(
+  Widget _buildPluginPage(BuildContext context, String id) {
+    final l10n = context.l10n;
+    final option = _CapabilityPluginOption(
+      entry: widget.pluginEntry,
+      installedPlugin: _installedSpeechPlugins
+          .where((plugin) => plugin.manifest.id == id)
+          .firstOrNull,
+    );
+    final capabilities = option.capabilities;
+    final capability = capabilities.contains(_pluginActivationCapability)
+        ? _pluginActivationCapability
+        : capabilities.firstOrNull;
+    final installedPlugin = option.installedPlugin;
+    return WorkspacePageNavigation(
+      client: _client,
+      activeRoute: AppRouteKind.plugins,
+      child: Scaffold(
+        appBar: appPageHeader(
           context,
-          l10n,
-          formValueTextStyle,
-          ttsHelpText,
-          asrHelpText,
+          title: Text(l10n.speechPluginConfigurationTitle),
+          desktopContentWidth: AppSpacing.settingsDetailMaxWidth,
         ),
-      ],
+        body: SafeArea(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppSpacing.settingsDetailMaxWidth + 40,
+              ),
+              child: ListView(
+                padding: AppSpacing.screenPadding,
+                children: [
+                  if (capability == null)
+                    Text(l10n.pluginUnavailable)
+                  else ...[
+                    if (installedPlugin != null) ...[
+                      Wrap(
+                        spacing: AppSpacing.compact,
+                        runSpacing: AppSpacing.micro,
+                        children: [
+                          for (final testCapability in capabilities)
+                            OutlinedButton(
+                              onPressed: () => _testSpeechPlugin(
+                                context,
+                                installedPlugin,
+                                testCapability,
+                              ),
+                              child: Text(switch (testCapability) {
+                                SpeechPluginCapability.realtimeAsr =>
+                                  l10n.testRealtimeAsr,
+                                SpeechPluginCapability.batchAsr =>
+                                  l10n.testBatchAsr,
+                                SpeechPluginCapability.tts => l10n.testTts,
+                              }),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.stack),
+                    ],
+                    if (installedPlugin != null && capabilities.length > 1) ...[
+                      DropdownButtonFormField<SpeechPluginCapability>(
+                        initialValue: capability,
+                        decoration: InputDecoration(
+                          labelText: l10n.speechPluginUseFor,
+                        ),
+                        isExpanded: true,
+                        items: capabilities
+                            .map((item) => DropdownMenuItem(
+                                  value: item,
+                                  child:
+                                      Text(_speechPluginCapabilityLabel(item)),
+                                ))
+                            .toList(),
+                        onChanged: (item) =>
+                            setState(() => _pluginActivationCapability = item),
+                      ),
+                      const SizedBox(height: AppSpacing.stack),
+                    ],
+                    _buildCapabilityPluginOptionTile(
+                      context,
+                      capability: capability,
+                      option: option,
+                      selected:
+                          _selectedSpeechPluginByCapability[capability.id] ==
+                              id,
+                      onInstalledSelected: () =>
+                          unawaited(_usePlugin(capability, id)),
+                      onStateChanged: (change) {
+                        if (mounted) setState(change);
+                      },
+                      useGlobalKeys: true,
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
-  Widget _buildDesktopLayout(
-    BuildContext context,
-    AppLocalizations l10n,
-    TextStyle formValueTextStyle,
-    String? ttsHelpText,
-    String? asrHelpText,
-  ) {
-    return ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 1240),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _buildHeader(context, l10n),
-          const SizedBox(height: AppSpacing.card),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 7,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _buildSpeechBridgeSections(
-                    context,
-                    l10n,
-                    formValueTextStyle,
-                    ttsHelpText,
-                    asrHelpText,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.card),
-              Expanded(
-                flex: 5,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: _buildSpeechControlSections(
-                    context,
-                    l10n,
-                    formValueTextStyle,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
+  Future<void> _usePlugin(SpeechPluginCapability capability, String id) async {
+    try {
+      await _speechPluginRegistry.selectPluginForCapability(capability, id);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.settingsDiagnosticSaveError)),
+        );
+      }
+    }
   }
 
   List<Widget> _buildSpeechSettingSections(
@@ -605,7 +732,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     return [
       _buildSectionCard(
         context,
-        title: l10n.speechSection.toUpperCase(),
+        title: l10n.speechSection,
         children: [
           _buildSpeechRoutingContent(
             context,
@@ -616,18 +743,18 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         ],
       ),
       if (_showLocalBridgeModelSettings) ...[
-        const SizedBox(height: AppSpacing.stackTight),
+        const SizedBox(height: AppSpacing.section),
         _buildSectionCard(
           context,
-          title: l10n.localBridgeModelsSection.toUpperCase(),
+          title: l10n.localBridgeModelsSection,
           children: [_buildLocalBridgeContent(context)],
         ),
       ],
       if (_ttsProvider == TtsProvider.bridgeLocal) ...[
-        const SizedBox(height: AppSpacing.stackTight),
+        const SizedBox(height: AppSpacing.section),
         _buildSectionCard(
           context,
-          title: l10n.localBridgeTtsVoiceLabel.toUpperCase(),
+          title: l10n.localBridgeTtsVoiceLabel,
           children: [_buildLocalBridgeTtsVoiceContent(context)],
         ),
       ],
@@ -642,7 +769,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     return [
       _buildSectionCard(
         context,
-        title: l10n.callModeSection.toUpperCase(),
+        title: l10n.callModeSection,
         children: [
           _buildCallModeContent(context, formValueTextStyle),
         ],
@@ -650,99 +777,19 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     ];
   }
 
-  Widget _buildHeader(BuildContext context, AppLocalizations l10n) {
-    final theme = Theme.of(context);
-    final useDesktop =
-        AppResponsiveLayout.isDesktopWidth(MediaQuery.sizeOf(context).width);
-    final titleStyle = theme.textTheme.headlineMedium?.copyWith(
-      fontSize: 24,
-      fontWeight: FontWeight.w800,
-      height: 1.1,
-    );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (!useDesktop) ...[
-          Builder(
-            builder: (context) => Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.compact),
-              child: SizedBox(
-                width: 34,
-                height: 34,
-                child: IconButton(
-                  style: IconButton.styleFrom(
-                    backgroundColor: AppColors.panelDeepFor(theme.brightness),
-                    side: BorderSide.none,
-                    minimumSize: const Size.square(34),
-                    padding: EdgeInsets.zero,
-                    shape: const CircleBorder(),
-                  ),
-                  onPressed: () => Scaffold.of(context).openDrawer(),
-                  tooltip: l10n.openNavigation,
-                  icon: const Icon(Icons.menu_rounded, size: 18),
-                ),
-              ),
-            ),
-          ),
-        ],
-        Expanded(
-          child: AppBackHeader(
-            title: l10n.speechSection.toUpperCase(),
-            titleStyle: titleStyle,
-          ),
-        ),
-        SizedBox(
-          width: 72,
-          height: 32,
-          child: FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: theme.colorScheme.primary,
-              foregroundColor: theme.colorScheme.onPrimary,
-              minimumSize: const Size(72, 32),
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.tileX,
-              ),
-              shape: const StadiumBorder(),
-              textStyle: theme.textTheme.labelLarge?.copyWith(
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            onPressed: _saving ? null : _save,
-            child: Text(_saving ? l10n.saving : l10n.save),
-          ),
-        ),
-      ],
-    );
-  }
-
   Widget _buildSectionCard(
     BuildContext context, {
     required String title,
     required List<Widget> children,
-  }) {
-    final theme = Theme.of(context);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          title,
-          style: theme.textTheme.labelSmall?.copyWith(
-            letterSpacing: 0.3,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.stackTight),
-        AppCard(
-          padding: AppSpacing.cardPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _interleave(children),
-          ),
-        ),
-      ],
-    );
-  }
+  }) =>
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleLarge),
+          const SizedBox(height: AppSpacing.stack),
+          ..._interleave(children),
+        ],
+      );
 
   Future<void> _toggleDesktopSidebarCollapsed() {
     return toggleDesktopNavigationCollapsed().then((_) {
@@ -837,6 +884,14 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
               footer: l10n.ttsRouteFooter,
             ),
           ]),
+        ),
+        const SizedBox(height: AppSpacing.compact),
+        _buildSwitchRow(
+          context,
+          title: l10n.trimAsrSilence,
+          subtitle: l10n.trimAsrSilenceHelp,
+          value: _trimAsrSilence,
+          onChanged: (value) => setState(() => _trimAsrSilence = value),
         ),
         const SizedBox(height: AppSpacing.compact),
         _buildSwitchRow(
@@ -1035,7 +1090,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
             final selectedPluginId =
                 _selectedSpeechPluginByCapability[capability.id];
             return Scaffold(
-              appBar: AppBar(
+              appBar: appPageHeader(
+                routeContext,
                 title: Text(title),
                 actions: [
                   TextButton.icon(
@@ -1158,15 +1214,27 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       config,
       capability,
     );
+    final transport = resolvedConfig.resolvedTransport;
+    final overrides =
+        _speechPluginSettingsByPluginId[plugin.manifest.id] ?? const {};
+    if (speechSettingsUseHarnessMcp(overrides)) {
+      if (capability == SpeechPluginCapability.realtimeAsr) {
+        return context.l10n.voiceHarnessMcpStreamingUnsupported;
+      }
+      if (capability == SpeechPluginCapability.batchAsr) {
+        return context.l10n.voiceHarnessMcpAsrUnsupported;
+      }
+    }
+    final usesHttp = transport == SpeechPluginTransport.openAiCompatible ||
+        transport == SpeechPluginTransport.bridgeOpenAiCompatible;
+    final usesWebSocket = transport == SpeechPluginTransport.realtimeWebsocket;
+    final usesMcp = transport == SpeechPluginTransport.mcpStreamableHttp;
     final supported = switch (capability) {
-      SpeechPluginCapability.tts ||
-      SpeechPluginCapability.batchAsr =>
-        resolvedConfig.resolvedTransport ==
-                SpeechPluginTransport.openAiCompatible ||
-            resolvedConfig.resolvedTransport ==
-                SpeechPluginTransport.bridgeOpenAiCompatible,
-      SpeechPluginCapability.realtimeAsr => resolvedConfig.resolvedTransport ==
-          SpeechPluginTransport.realtimeWebsocket,
+      SpeechPluginCapability.tts => usesHttp || usesMcp,
+      SpeechPluginCapability.batchAsr => usesHttp ||
+          usesMcp ||
+          (usesWebSocket && resolvedConfig.usesVolcengineSauc),
+      SpeechPluginCapability.realtimeAsr => usesWebSocket,
     };
     if (!supported) {
       final expected = switch (capability) {
@@ -1213,21 +1281,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     SpeechPluginCapability capability,
   ) {
     final overrides = _speechPluginSettingsByPluginId[manifest.id] ?? const {};
-    final modelKey = modelSettingFieldKeyForCapability(capability);
-    return base.copyWith(
-      model: overrides[modelKey.id] ??
-          overrides[SpeechPluginSettingFieldKey.model.id] ??
-          base.model,
-      baseUrl:
-          overrides[SpeechPluginSettingFieldKey.baseUrl.id] ?? base.baseUrl,
-      path: overrides[SpeechPluginSettingFieldKey.path.id] ?? base.path,
-      websocketUrl: overrides[SpeechPluginSettingFieldKey.websocketUrl.id] ??
-          base.websocketUrl,
-      authHeader: overrides[SpeechPluginSettingFieldKey.authHeader.id] ??
-          base.authHeader,
-      authScheme: overrides[SpeechPluginSettingFieldKey.authScheme.id] ??
-          base.authScheme,
-    );
+    return base.withSettingOverrides(capability, overrides);
   }
 
   SpeechPluginSettingField? _missingRequiredPluginSetting(
@@ -1235,27 +1289,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     SpeechPluginCapability capability,
     SpeechPluginCapabilityConfig config,
   ) {
+    final overrides = _speechPluginSettingsByPluginId[manifest.id] ?? const {};
     for (final field in manifest.settingFieldsForCapability(capability)) {
-      final value = switch (field.key) {
-        SpeechPluginSettingFieldKey.model ||
-        SpeechPluginSettingFieldKey.batchAsrModel ||
-        SpeechPluginSettingFieldKey.ttsModel =>
-          config.model.trim(),
-        SpeechPluginSettingFieldKey.baseUrl => config.baseUrl.trim(),
-        SpeechPluginSettingFieldKey.path => config.path?.trim() ?? '',
-        SpeechPluginSettingFieldKey.websocketUrl =>
-          config.websocketUrl?.trim() ?? '',
-        SpeechPluginSettingFieldKey.resourceId =>
-          (_speechPluginSettingsByPluginId[manifest.id]?[field.key.id] ??
-                  config.eventMap[field.key.id] ??
-                  '')
-              .trim(),
-        SpeechPluginSettingFieldKey.authHeader =>
-          config.authHeader?.trim() ?? '',
-        SpeechPluginSettingFieldKey.authScheme =>
-          config.authScheme?.trim() ?? '',
-      };
-      if (field.required && value.isEmpty) {
+      if (speechSettingFieldIsRequired(field, overrides) &&
+          config.settingValue(field.key, overrides).isEmpty) {
         return field;
       }
     }
@@ -1346,6 +1383,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     return appSettingsController.settings.copyWith(
       ttsProvider: TtsProvider.system,
       asrProvider: AsrProvider.system,
+      trimAsrSilence: _trimAsrSilence,
       installedSpeechPlugins: _installedSpeechPlugins
           .map((item) => item.toJson())
           .toList(growable: false),
@@ -1374,11 +1412,14 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     }
   }
 
-  Future<void> _savePluginConfiguration(String pluginId) async {
+  Future<bool> _savePluginConfiguration(String pluginId) async {
     final l10n = context.l10n;
-    if (!_applyCallModeSpeechPauseInput(l10n)) {
-      return;
+    if (_saving || _savingPluginConfigurationIds.contains(pluginId)) {
+      return false;
     }
+    final apiKey = _speechPluginApiKeysByPluginId[pluginId];
+    final pluginSettings =
+        Map<String, String>.of(_speechPluginSettingsByPluginId[pluginId] ?? {});
     setState(() {
       _savingPluginConfigurationIds.add(pluginId);
       _pluginSaveFeedbackById[pluginId] = _CapabilityTestFeedback(
@@ -1387,22 +1428,29 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       );
     });
     try {
-      final next = appSettingsController.settings.copyWith(
-        ttsProvider: TtsProvider.system,
-        bridgeLocalTtsStreaming: false,
-        asrProvider: AsrProvider.system,
-        speechPlaybackPromptEnabled: _speechPlaybackPromptEnabled,
-        callModeAllowInterruptions: _callModeAllowInterruptions,
-        callModeSpeechPauseMillis: _callModeSpeechPauseMillis,
-        callModeWakeWordEnabled: false,
-        callModeWakeWords: defaultCallModeWakeWords,
-        selectedSpeechPluginByCapability: _selectedSpeechPluginByCapability,
-        speechPluginApiKeysByPluginId: _speechPluginApiKeysByPluginId,
-        speechPluginSettingsByPluginId: _speechPluginSettingsByPluginId,
-      );
-      await appSettingsController.save(next);
+      await appSettingsController.updateIf((_) => true, (current) {
+        final secrets = {...current.pluginSecretsByPluginId};
+        final pluginSecrets = {...?secrets[pluginId]};
+        if (apiKey == null || apiKey.isEmpty) {
+          pluginSecrets.remove('api_key');
+        } else {
+          pluginSecrets['api_key'] = apiKey;
+        }
+        if (pluginSecrets.isEmpty) {
+          secrets.remove(pluginId);
+        } else {
+          secrets[pluginId] = pluginSecrets;
+        }
+        return current.copyWith(
+          pluginSecretsByPluginId: secrets,
+          speechPluginSettingsByPluginId: {
+            ...current.speechPluginSettingsByPluginId,
+            pluginId: pluginSettings,
+          },
+        );
+      });
       if (!mounted) {
-        return;
+        return false;
       }
       setState(() {
         _pluginSaveFeedbackById[pluginId] = _CapabilityTestFeedback(
@@ -1410,16 +1458,18 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
           message: l10n.savedToSettings,
         );
       });
-    } catch (err) {
+      return true;
+    } catch (_) {
       if (!mounted) {
-        return;
+        return false;
       }
       setState(() {
         _pluginSaveFeedbackById[pluginId] = _CapabilityTestFeedback(
           kind: _CapabilityTestFeedbackKind.error,
-          message: l10n.pluginSettingsSaveFailed(err),
+          message: l10n.settingsDiagnosticSaveError,
         );
       });
+      return false;
     } finally {
       if (mounted) {
         setState(() {
@@ -1435,8 +1485,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     VoidCallback onInstalledSelected,
     StateSetter? onStateChanged,
   ) async {
-    await _savePluginConfiguration(plugin.manifest.id);
-    if (!mounted) {
+    final saved = await _savePluginConfiguration(plugin.manifest.id);
+    if (!mounted) return false;
+    if (!saved) {
+      onStateChanged?.call(() {});
       return false;
     }
     final missing = _missingPluginFields(plugin.manifest, capability);
@@ -1475,55 +1527,56 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     };
   }
 
+  Future<void> _testSpeechPlugin(
+    BuildContext context,
+    InstalledSpeechPlugin plugin,
+    SpeechPluginCapability capability, {
+    StateSetter? onStateChanged,
+  }) async {
+    final id = plugin.manifest.id;
+    final missing = _missingPluginFields(plugin.manifest, capability);
+    if (missing.isNotEmpty) {
+      setState(() {
+        _pluginConfigurationErrorsById[id] =
+            context.l10n.fillRequiredPluginSettingsBeforeTesting;
+      });
+      onStateChanged?.call(() {});
+      await _expandAndHighlightPluginFields(id, missing);
+      return;
+    }
+
+    setState(() => _pluginConfigurationErrorsById.remove(id));
+    onStateChanged?.call(() {});
+    await _showCapabilityTestSheet(context, capability, pluginId: id);
+    if (context.mounted) onStateChanged?.call(() {});
+  }
+
   Future<void> _showTtsTestSheet(
     BuildContext context, {
     String? pluginId,
   }) async {
     final l10n = context.l10n;
-    final controller = TextEditingController(
-      text: l10n.defaultTtsTestText,
-    );
+    var testText = l10n.defaultTtsTestText;
     final usesSystemDefault = pluginId == null &&
         _selectedSpeechPluginByCapability[SpeechPluginCapability.tts.id] ==
             null;
     final systemUnavailable =
         usesSystemDefault && !_systemTtsSupportedOnPlatform;
     var speaking = false;
-    _CapabilityTestFeedback? feedback;
-    if (!systemUnavailable) {
-      await _ttsService.initialize(
-        onStart: () {
-          speaking = true;
-        },
-        onComplete: () {
-          speaking = false;
-        },
-        onCancel: () {
-          speaking = false;
-        },
-        onError: (message) {
-          feedback = _CapabilityTestFeedback(
+    _CapabilityTestFeedback? feedback = systemUnavailable
+        ? _CapabilityTestFeedback(
             kind: _CapabilityTestFeedbackKind.error,
-            message: message,
-          );
-        },
-      );
-    } else {
-      feedback = _CapabilityTestFeedback(
-        kind: _CapabilityTestFeedbackKind.error,
-        message: l10n.systemTtsTestUnavailable,
-      );
-    }
-    if (!context.mounted) {
-      controller.dispose();
-      return;
-    }
+            message: l10n.systemTtsTestUnavailable,
+          )
+        : null;
     await showDialog<void>(
       context: context,
       builder: (sheetContext) {
         return StatefulBuilder(
           builder: (sheetContext, setSheetState) {
             Future<void> play() async {
+              final text = testText.trim();
+              if (text.isEmpty) return;
               if (systemUnavailable) {
                 setSheetState(() {
                   feedback = _CapabilityTestFeedback(
@@ -1581,7 +1634,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                         }
                       },
                     );
-                    await _ttsService.speak(controller.text);
+                    await _ttsService.speak(text);
                   },
                   pluginId: pluginId,
                 );
@@ -1632,8 +1685,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                         style: Theme.of(sheetContext).textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.compact),
-                      TextField(
-                        controller: controller,
+                      TextFormField(
+                        initialValue: testText,
+                        onChanged: (value) =>
+                            setSheetState(() => testText = value),
                         minLines: 2,
                         maxLines: 4,
                         decoration: InputDecoration(
@@ -1671,7 +1726,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                   child: Text(l10n.stop),
                 ),
                 FilledButton(
-                  onPressed: speaking || systemUnavailable ? null : play,
+                  onPressed:
+                      speaking || systemUnavailable || testText.trim().isEmpty
+                          ? null
+                          : play,
                   child: Text(speaking ? l10n.playing : l10n.play),
                 ),
               ],
@@ -1680,7 +1738,6 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         );
       },
     );
-    controller.dispose();
   }
 
   Future<void> _showBatchAsrTestSheet(
@@ -1688,7 +1745,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     String? pluginId,
   }) async {
     final l10n = context.l10n;
-    final recorder = AudioRecordingService();
+    final recorder = widget.debugAudioRecordingServiceFactory?.call() ??
+        AudioRecordingService();
     String? recordingPath;
     var recording = false;
     var transcribing = false;
@@ -1726,6 +1784,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
               }
               try {
                 final path = await recorder.start();
+                if (!sheetContext.mounted) return;
                 setSheetState(() {
                   feedback = _CapabilityTestFeedback(
                     kind: _CapabilityTestFeedbackKind.info,
@@ -1736,6 +1795,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                   recording = true;
                 });
               } catch (err) {
+                if (!sheetContext.mounted) return;
                 setSheetState(() {
                   feedback = _CapabilityTestFeedback(
                     kind: _CapabilityTestFeedbackKind.error,
@@ -1821,7 +1881,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                         style: Theme.of(sheetContext).textTheme.bodySmall,
                       ),
                       const SizedBox(height: AppSpacing.compact),
-                      Row(
+                      Wrap(
+                        spacing: AppSpacing.compact,
+                        runSpacing: AppSpacing.micro,
                         children: [
                           FilledButton(
                             onPressed: recording || transcribing
@@ -1829,7 +1891,6 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                                 : startRecording,
                             child: Text(l10n.record),
                           ),
-                          const SizedBox(width: AppSpacing.compact),
                           TextButton(
                             onPressed: recording ? stopAndTranscribe : null,
                             child: Text(
@@ -1880,9 +1941,11 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     String? pluginId,
   }) async {
     final l10n = context.l10n;
-    final recorder = AudioRecordingService();
+    final recorder = widget.debugAudioRecordingServiceFactory?.call() ??
+        AudioRecordingService();
     var listening = false;
     var starting = false;
+    var stopping = false;
     String transcript = '';
     String? partial;
     _CapabilityTestFeedback? feedback;
@@ -2106,20 +2169,39 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
             }
 
             Future<void> stopRealtimeTest() async {
-              if (useSystem) {
-                await _speechInputService.stopListening();
-                await _speechInputService.cancel();
-              } else {
-                await _bridgeRealtimeAsrService.cancel();
-                await recorder.cancel();
+              setSheetState(() => stopping = true);
+              try {
+                if (useSystem) {
+                  await _speechInputService.stopListening();
+                  await _speechInputService.cancel();
+                } else if (_trimAsrSilence) {
+                  await recorder.stop();
+                  await _bridgeRealtimeAsrService
+                      .finish()
+                      .timeout(const Duration(seconds: 24));
+                }
+              } catch (error) {
+                if (sheetContext.mounted) {
+                  setSheetState(() {
+                    feedback = _CapabilityTestFeedback(
+                      kind: _CapabilityTestFeedbackKind.error,
+                      message: normalizeRealtimeTestError(error),
+                    );
+                  });
+                }
+              } finally {
+                if (!useSystem) {
+                  await _bridgeRealtimeAsrService.cancel();
+                  await recorder.cancel();
+                }
+                if (sheetContext.mounted) {
+                  setSheetState(() {
+                    listening = false;
+                    starting = false;
+                    stopping = false;
+                  });
+                }
               }
-              if (!sheetContext.mounted) {
-                return;
-              }
-              setSheetState(() {
-                listening = false;
-                starting = false;
-              });
             }
 
             return AlertDialog(
@@ -2166,11 +2248,12 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                   child: Text(l10n.close),
                 ),
                 FilledButton(
-                  onPressed: starting || testUnavailableReason != null
-                      ? null
-                      : listening
-                          ? stopRealtimeTest
-                          : startRealtimeTest,
+                  onPressed:
+                      starting || stopping || testUnavailableReason != null
+                          ? null
+                          : listening
+                              ? stopRealtimeTest
+                              : startRealtimeTest,
                   child: Text(
                     starting
                         ? l10n.starting
@@ -2258,6 +2341,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     required bool selected,
     required VoidCallback onInstalledSelected,
     required StateSetter onStateChanged,
+    bool useGlobalKeys = false,
   }) {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
@@ -2390,40 +2474,16 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                             }
                             setState(() {});
                           } else if (value == 'test') {
-                            final missing = _missingPluginFields(
-                              option.installedPlugin!.manifest,
-                              capability,
-                            );
-                            if (missing.isNotEmpty) {
-                              unawaited(_expandAndHighlightPluginFields(
-                                option.id,
-                                missing,
-                              ));
-                              setState(() {
-                                _pluginConfigurationErrorsById[
-                                    option
-                                        .id] = context.l10n
-                                    .fillRequiredPluginSettingsBeforeTesting;
-                              });
-                              onStateChanged(() {});
-                              return;
-                            }
-                            setState(() {
-                              _pluginConfigurationErrorsById.remove(
-                                option.id,
-                              );
-                            });
-                            onStateChanged(() {});
-                            await _showCapabilityTestSheet(
+                            await _testSpeechPlugin(
                               context,
+                              option.installedPlugin!,
                               capability,
-                              pluginId: option.id,
+                              onStateChanged: onStateChanged,
                             );
-                            onStateChanged(() {});
                           }
                         },
                         itemBuilder: (context) => [
-                          if (!option.isBuiltIn)
+                          if (widget.pluginId == null && !option.isBuiltIn)
                             PopupMenuItem<String>(
                               value: 'test',
                               child: ListTile(
@@ -2450,19 +2510,16 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                   )
                 else
                   FilledButton(
-                    onPressed: () async {
-                      if (option.entry == null) {
-                        return;
-                      }
-                      await _installSpeechPlugin(option.entry!);
-                      if (!mounted) {
-                        return;
-                      }
-                      setState(() {
-                        _pluginConfigurationErrorsById.remove(option.id);
-                      });
-                      onStateChanged(() {});
-                    },
+                    onPressed: option.entry == null ||
+                            _installingPluginIds.contains(option.id)
+                        ? null
+                        : () async {
+                            final installing =
+                                _installSpeechPlugin(option.entry!);
+                            onStateChanged(() {});
+                            await installing;
+                            if (context.mounted) onStateChanged(() {});
+                          },
                     style: _pluginPrimaryButtonStyle(context),
                     child: Text(context.l10n.install),
                   ),
@@ -2497,6 +2554,11 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                 ),
               ],
             ),
+            if (!option.isInstalled && pluginError != null) ...[
+              const SizedBox(height: AppSpacing.compact),
+              Text(pluginError,
+                  style: TextStyle(color: theme.colorScheme.error)),
+            ],
             if (option.isInstalled && option.installedPlugin != null) ...[
               const SizedBox(height: AppSpacing.compact),
               _buildSpeechPluginApiKeyCard(
@@ -2506,7 +2568,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                 pluginError: pluginError,
                 onInstalledSelected: onInstalledSelected,
                 onStateChanged: onStateChanged,
-                useGlobalKeys: false,
+                useGlobalKeys: useGlobalKeys,
               ),
             ],
           ],
@@ -2521,12 +2583,12 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   ) {
     final missing = <String>[];
     final apiKey = _speechPluginApiKeysByPluginId[manifest.id]?.trim() ?? '';
-    if (apiKey.isEmpty) {
+    if (manifest.requiresApiKey && apiKey.isEmpty) {
       missing.add(_pluginApiKeyFieldKey);
     }
     final configured = _speechPluginSettingsByPluginId[manifest.id] ?? const {};
     for (final field in manifest.settingFieldsForCapability(capability)) {
-      if (!field.required) {
+      if (!speechSettingFieldIsRequired(field, configured)) {
         continue;
       }
       final value = configured[field.key.id]?.trim() ?? '';
@@ -2818,7 +2880,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                     ),
                     onTapLink: (text, href, title) {
                       if (href != null) {
-                        _openPluginRegistrationUrl(href);
+                        _openPluginUrl(href);
                       }
                     },
                   ),
@@ -2826,7 +2888,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                 ],
                 if (plugin.manifest.registrationUrl.trim().isNotEmpty) ...[
                   const SizedBox(height: AppSpacing.compact),
-                  _buildPluginRegistrationLink(
+                  _buildPluginLink(
                     context,
                     plugin.manifest.registrationUrl.trim(),
                     label: context.l10n.getApiKey,
@@ -2835,7 +2897,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                 ..._buildPluginSettingFields(
                   context,
                   plugin,
-                  capability: capability,
+                  capability:
+                      widget.pluginId == plugin.manifest.id ? null : capability,
                   onStateChanged: onStateChanged,
                   useGlobalKeys: useGlobalKeys,
                 ),
@@ -2910,7 +2973,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                   ),
                 ],
                 const SizedBox(height: AppSpacing.compact),
-                Row(
+                Wrap(
+                  spacing: AppSpacing.compact,
+                  runSpacing: AppSpacing.micro,
                   children: [
                     OutlinedButton(
                       onPressed: savingPluginConfig
@@ -2932,8 +2997,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                             : context.l10n.savePluginSettings,
                       ),
                     ),
-                    if (onInstalledSelected != null) ...[
-                      const SizedBox(width: AppSpacing.compact),
+                    if (onInstalledSelected != null)
                       FilledButton(
                         onPressed: savingPluginConfig
                             ? null
@@ -2951,7 +3015,6 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                               : context.l10n.saveAndUse,
                         ),
                       ),
-                    ],
                   ],
                 ),
               ],
@@ -2965,11 +3028,16 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   List<Widget> _buildPluginSettingFields(
     BuildContext context,
     InstalledSpeechPlugin plugin, {
-    required SpeechPluginCapability capability,
+    required SpeechPluginCapability? capability,
     StateSetter? onStateChanged,
     bool useGlobalKeys = true,
   }) {
-    final fields = plugin.manifest.settingFieldsForCapability(capability);
+    final manifest = plugin.manifest;
+    final fields = capability == null
+        ? manifest.settingFields.where(
+            (field) => manifest.capabilities.any(field.appliesTo),
+          )
+        : manifest.settingFieldsForCapability(capability);
     if (fields.isEmpty) {
       return const <Widget>[];
     }
@@ -2982,7 +3050,12 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
             ),
       ),
     ];
-    for (final field in fields) {
+    final renderedKeys = <SpeechPluginSettingFieldKey>{};
+    final localeTag = _pluginLocaleTag();
+    final settings =
+        _speechPluginSettingsByPluginId[plugin.manifest.id] ?? const {};
+    for (final field in fields.where((field) => renderedKeys.add(field.key))) {
+      final required = speechSettingFieldIsRequired(field, settings);
       final controller = _speechPluginSettingControllerFor(
         plugin.manifest.id,
         field.key.id,
@@ -3020,6 +3093,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                       decoration: _pluginSettingInputDecoration(
                         context,
                         field,
+                        required: required,
                         highlighted: highlighted,
                       ),
                       onChanged: (value) {
@@ -3043,6 +3117,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
                       decoration: _pluginSettingInputDecoration(
                         context,
                         field,
+                        required: required,
                         highlighted: highlighted,
                       ),
                       isExpanded: true,
@@ -3100,6 +3175,21 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
           ),
         ),
       );
+      final helpLink = Uri.tryParse(field.helpUrl);
+      final helpLinkLabel = field.localizedHelpLinkLabel(localeTag);
+      if (helpLink != null &&
+          (helpLink.scheme == 'https' || helpLink.scheme == 'http') &&
+          helpLink.host.isNotEmpty &&
+          helpLinkLabel.isNotEmpty) {
+        widgets.add(Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: _buildPluginLink(
+            context,
+            field.helpUrl,
+            label: helpLinkLabel,
+          ),
+        ));
+      }
     }
     return widgets;
   }
@@ -3107,6 +3197,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   InputDecoration _pluginSettingInputDecoration(
     BuildContext context,
     SpeechPluginSettingField field, {
+    required bool required,
     required bool highlighted,
   }) {
     final localeTag = _pluginLocaleTag();
@@ -3114,7 +3205,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     final help = field.localizedHelp(localeTag);
     final placeholder = field.localizedPlaceholder(localeTag);
     return InputDecoration(
-      labelText: field.required ? '$label *' : label,
+      labelText: required ? '$label *' : label,
       hintText: placeholder.isNotEmpty ? placeholder : null,
       helperText: help.isNotEmpty ? help : null,
       errorText: highlighted ? context.l10n.fieldRequired : null,
@@ -3211,14 +3302,14 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     );
   }
 
-  Widget _buildPluginRegistrationLink(
+  Widget _buildPluginLink(
     BuildContext context,
     String url, {
     required String label,
   }) {
     final theme = Theme.of(context);
     final brightness = theme.brightness;
-    final hovered = _hoveredPluginRegistrationUrls.contains(url);
+    final hovered = _hoveredPluginUrls.contains(url);
     final accent = AppColors.accentBlueFor(brightness);
     final hoverSurface = accent.withValues(
       alpha: brightness == Brightness.dark ? 0.16 : 0.10,
@@ -3227,12 +3318,12 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       cursor: SystemMouseCursors.click,
       onEnter: (_) {
         setState(() {
-          _hoveredPluginRegistrationUrls.add(url);
+          _hoveredPluginUrls.add(url);
         });
       },
       onExit: (_) {
         setState(() {
-          _hoveredPluginRegistrationUrls.remove(url);
+          _hoveredPluginUrls.remove(url);
         });
       },
       child: AnimatedContainer(
@@ -3242,7 +3333,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
         ),
         child: InkWell(
-          onTap: () => _openPluginRegistrationUrl(url),
+          onTap: () => _openPluginUrl(url),
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           child: Padding(
             padding: const EdgeInsets.symmetric(
@@ -3300,7 +3391,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     );
   }
 
-  Future<void> _openPluginRegistrationUrl(String url) async {
+  Future<void> _openPluginUrl(String url) async {
     final uri = Uri.tryParse(url.trim());
     if (uri == null) {
       return;
@@ -3537,9 +3628,49 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         children: [
           _buildBridgeDetailsTile(context, status),
           const SizedBox(height: AppSpacing.stack),
+          for (final model in status.models.where(
+            (model) => !model.installed && !_isWakeWordModel(model),
+          ))
+            _buildDownloadableModel(context, status, model),
           _buildInstalledModelsManagement(context, status),
           const SizedBox(height: AppSpacing.compact),
           _buildSpeakerFilterTile(context),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDownloadableModel(
+    BuildContext context,
+    SpeechStatus status,
+    SpeechModelSummary model,
+  ) {
+    final l10n = context.l10n;
+    final task = _activeDownloadForModels(status, [model]);
+    final busy = task != null || _downloadingModelIds.contains(model.id);
+    final error = _downloadErrorsByModelId[model.id];
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.compact),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(model.displayName),
+          if (task != null) ...[
+            Text(_downloadStatusLabel(l10n, task.status)),
+            LinearProgressIndicator(value: task.progress?.clamp(0.0, 1.0)),
+          ],
+          if (error != null) _buildSpeechErrorBanner(context, error),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: OutlinedButton(
+              onPressed: busy ||
+                      _speechStatusError != null ||
+                      _client.compatibility.value?.isIncompatible == true
+                  ? null
+                  : () => _downloadSpeechModel(model.id),
+              child: Text(busy ? l10n.speechDownloading : l10n.speechDownload),
+            ),
+          ),
         ],
       ),
     );
@@ -4209,6 +4340,94 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     );
   }
 
+  RealtimeVoiceSettings _realtimeVoiceDraft() => RealtimeVoiceSettings(
+        enabled: _directVoiceEnabled,
+        endpoint: _directVoiceEndpoint.text.trim(),
+        model: _directVoiceModel.text.trim(),
+        voice: _directVoiceVoice.text.trim(),
+        apiKey: _directVoiceApiKey.text.trim(),
+      );
+
+  Future<void> _testRealtimeVoice() async {
+    final draft = _realtimeVoiceDraft();
+    if (!draft.isConfigured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.l10n.callRealtimeInvalid)),
+      );
+      return;
+    }
+    final revision = _directVoiceEdit;
+    final service = _directVoiceTest = RealtimeVoiceService();
+    setState(() {
+      _testingDirectVoice = true;
+      _directVoiceTestResult = null;
+    });
+    var succeeded = false;
+    try {
+      await service.connect(draft, silenceMs: _callModeSpeechPauseMillis);
+      succeeded = true;
+    } catch (_) {
+      // Only report connection status. Provider errors may contain credentials.
+    } finally {
+      await service.close().catchError((Object _) {});
+      if (identical(_directVoiceTest, service)) _directVoiceTest = null;
+      if (mounted) {
+        setState(() {
+          _testingDirectVoice = false;
+          if (revision == _directVoiceEdit) _directVoiceTestResult = succeeded;
+        });
+      }
+    }
+  }
+
+  Widget _buildRealtimeVoiceFields(BuildContext context) {
+    final l10n = context.l10n;
+    Widget field(TextEditingController controller, String label,
+        {bool secret = false}) {
+      return Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.compact),
+        child: TextField(
+          controller: controller,
+          obscureText: secret,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (_) => setState(() {
+            _directVoiceEdit++;
+            _directVoiceTestResult = null;
+          }),
+          decoration: InputDecoration(labelText: label),
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        field(_directVoiceEndpoint, l10n.callRealtimeEndpoint),
+        field(_directVoiceModel, l10n.callRealtimeModelName),
+        field(_directVoiceVoice, l10n.callRealtimeVoiceName),
+        field(_directVoiceApiKey, l10n.callRealtimeApiKey, secret: true),
+        const SizedBox(height: AppSpacing.compact),
+        Align(
+          alignment: AlignmentDirectional.centerStart,
+          child: OutlinedButton(
+            onPressed:
+                _testingDirectVoice || _saving ? null : _testRealtimeVoice,
+            child: _testingDirectVoice
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2))
+                : Text(l10n.callRealtimeTest),
+          ),
+        ),
+        if (_directVoiceTestResult case final succeeded?)
+          Text(succeeded
+              ? l10n.callRealtimeTestSucceeded
+              : l10n.callRealtimeTestFailed),
+      ],
+    );
+  }
+
   Widget _buildCallModeContent(
     BuildContext context,
     TextStyle formValueTextStyle,
@@ -4231,17 +4450,52 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         children: [
           _buildCallModeSettingRow(
             context,
-            title: l10n.callModeAllowInterruptionsLabel,
-            subtitle: l10n.callModeAllowInterruptionsHelp,
-            control: Switch(
-              value: _callModeAllowInterruptions,
+            title: l10n.callReplyFrequency,
+            subtitle: l10n.callReplyFrequencyHelp,
+            control: DropdownButton<bool>(
+              value: _callModeResultsOnly,
+              items: [
+                DropdownMenuItem(value: false, child: Text(l10n.callReplyAll)),
+                DropdownMenuItem(
+                    value: true, child: Text(l10n.callReplyResults)),
+              ],
               onChanged: (value) {
-                setState(() {
-                  _callModeAllowInterruptions = value;
-                });
+                if (value != null) setState(() => _callModeResultsOnly = value);
               },
             ),
           ),
+          if (!kIsWeb) ...[
+            const SizedBox(height: AppSpacing.compact),
+            _buildCallModeSettingRow(
+              context,
+              title: l10n.callRealtimeModel,
+              subtitle: l10n.callRealtimeModelHelp,
+              control: Switch(
+                value: _directVoiceEnabled,
+                onChanged: (value) => setState(() {
+                  _directVoiceEdit++;
+                  _directVoiceTestResult = null;
+                  _directVoiceEnabled = value;
+                }),
+              ),
+            ),
+            if (_directVoiceEnabled) _buildRealtimeVoiceFields(context),
+          ],
+          const SizedBox(height: AppSpacing.compact),
+          if (!_directVoiceEnabled || kIsWeb)
+            _buildCallModeSettingRow(
+              context,
+              title: l10n.callModeAllowInterruptionsLabel,
+              subtitle: l10n.callModeAllowInterruptionsHelp,
+              control: Switch(
+                value: _callModeAllowInterruptions,
+                onChanged: (value) {
+                  setState(() {
+                    _callModeAllowInterruptions = value;
+                  });
+                },
+              ),
+            ),
           const SizedBox(height: AppSpacing.compact),
           _buildCallModeSettingRow(
             context,
@@ -4423,6 +4677,13 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   }
 
   Future<void> _refreshSpeechStatus({bool silent = false}) async {
+    final request = ++_speechStatusRequest;
+    _speechRefreshInFlight = true;
+    final revision = _client.connectionRevision;
+    bool current() =>
+        mounted &&
+        request == _speechStatusRequest &&
+        revision == _client.connectionRevision;
     if (!silent && mounted) {
       setState(() {
         _speechLoading = true;
@@ -4432,6 +4693,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
 
     try {
       final status = await _client.getSpeechStatus();
+      if (!current()) return;
       var speakers = _speakers;
       var speakerFilter = _speakerFilter;
       try {
@@ -4440,7 +4702,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       } catch (_) {
         // Older bridge builds do not expose speaker filtering endpoints yet.
       }
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       setState(() {
@@ -4450,10 +4712,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         _speakerFilter = speakerFilter;
         _speechStatusError = null;
       });
-      _cachedSpeechStatus = status;
       _syncSpeechPolling(status);
     } catch (error) {
-      if (!mounted) {
+      if (!mounted || !current()) {
         return;
       }
       final l10n = context.l10n;
@@ -4462,6 +4723,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         _speechStatusError = l10n.speechLocalModelsLoadFailed(error.toString());
       });
       _syncSpeechPolling(null);
+    } finally {
+      if (request == _speechStatusRequest) _speechRefreshInFlight = false;
     }
   }
 
@@ -4473,7 +4736,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       return;
     }
     _speechPollingTimer ??= Timer.periodic(const Duration(seconds: 2), (_) {
-      unawaited(_refreshSpeechStatus(silent: true));
+      if (!_speechRefreshInFlight) {
+        unawaited(_refreshSpeechStatus(silent: true));
+      }
     });
   }
 
@@ -4491,8 +4756,10 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
             name: 'Aggregated',
             indexUrl: '',
           ),
-          plugins:
-              indexes.expand((index) => index.plugins).toList(growable: false),
+          plugins: indexes
+              .expand((index) => index.plugins)
+              .where((entry) => entry.type == 'speech')
+              .toList(growable: false),
         );
         _installedSpeechPlugins = _withBuiltInSpeechPlugins(installed);
         _pruneSpeechPluginApiKeyControllers();
@@ -4503,6 +4770,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   Future<void> _installSpeechPlugin(
     SpeechPluginRepositoryEntry entry,
   ) async {
+    if (!_installingPluginIds.add(entry.id)) return;
+    setState(() => _pluginConfigurationErrorsById.remove(entry.id));
     try {
       await _speechPluginRegistry.installFromRepositoryEntry(entry);
       final installed = await _speechPluginRegistry.listInstalled();
@@ -4512,7 +4781,14 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       setState(() {
         _installedSpeechPlugins = _withBuiltInSpeechPlugins(installed);
       });
-    } catch (_) {}
+    } catch (_) {
+      if (mounted) {
+        setState(() => _pluginConfigurationErrorsById[entry.id] =
+            context.l10n.speechPluginInstallFailed);
+      }
+    } finally {
+      if (mounted) setState(() => _installingPluginIds.remove(entry.id));
+    }
   }
 
   Future<void> _uninstallSpeechPlugin(String pluginId) async {
@@ -4534,6 +4810,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   }
 
   Future<void> _downloadSpeechModel(String modelId) async {
+    final revision = _speechConnectionRevision;
+    bool current() => mounted && revision == _client.connectionRevision;
+    if (!current() || _downloadingModelIds.contains(modelId)) return;
     setState(() {
       _downloadingModelIds.add(modelId);
       _downloadErrorsByModelId.remove(modelId);
@@ -4541,7 +4820,8 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     });
     try {
       final task = await _client.createSpeechDownload(modelId);
-      if (mounted && task.status == SpeechDownloadStatus.failed) {
+      if (!mounted || !current()) return;
+      if (task.status == SpeechDownloadStatus.failed) {
         final l10n = context.l10n;
         setState(() {
           _downloadErrorsByModelId[modelId] =
@@ -4555,7 +4835,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       }
       await _refreshSpeechStatus(silent: true);
     } catch (error) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       setState(() {
@@ -4564,7 +4844,7 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
         );
       });
     } finally {
-      if (mounted) {
+      if (current()) {
         setState(() {
           _downloadingModelIds.remove(modelId);
         });
@@ -4585,6 +4865,9 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   }
 
   Future<void> _deleteSpeechModel(String modelId) async {
+    final revision = _speechConnectionRevision;
+    bool current() => mounted && revision == _client.connectionRevision;
+    if (!current() || _deletingModelIds.contains(modelId)) return;
     setState(() {
       _deletingModelIds.add(modelId);
       _downloadErrorsByModelId.remove(modelId);
@@ -4592,16 +4875,17 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
     });
     try {
       await _client.deleteSpeechModel(modelId);
+      if (!current()) return;
       await _refreshSpeechStatus(silent: true);
     } catch (error) {
-      if (!mounted) {
+      if (!current()) {
         return;
       }
       setState(() {
         _downloadErrorsByModelId[modelId] = error.toString();
       });
     } finally {
-      if (mounted) {
+      if (current()) {
         setState(() {
           _deletingModelIds.remove(modelId);
         });
@@ -5020,7 +5304,15 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
   }
 
   Future<void> _save() async {
+    if (_saving || _savingPluginConfigurationIds.isNotEmpty) return;
     final l10n = context.l10n;
+    final realtime = _realtimeVoiceDraft();
+    if (!kIsWeb && realtime.enabled && !realtime.isConfigured) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(l10n.callRealtimeInvalid)),
+      );
+      return;
+    }
     if (!_applyCallModeSpeechPauseInput(l10n)) {
       return;
     }
@@ -5028,24 +5320,35 @@ class _SpeechSettingsScreenState extends State<SpeechSettingsScreen> {
       _saving = true;
     });
     try {
-      final next = appSettingsController.settings.copyWith(
-        ttsProvider: TtsProvider.system,
-        bridgeLocalTtsStreaming: false,
-        asrProvider: AsrProvider.system,
-        speechPlaybackPromptEnabled: _speechPlaybackPromptEnabled,
-        callModeAllowInterruptions: _callModeAllowInterruptions,
-        callModeSpeechPauseMillis: _callModeSpeechPauseMillis,
-        callModeWakeWordEnabled: false,
-        callModeWakeWords: defaultCallModeWakeWords,
-        selectedSpeechPluginByCapability: _selectedSpeechPluginByCapability,
-        speechPluginApiKeysByPluginId: _speechPluginApiKeysByPluginId,
-        speechPluginSettingsByPluginId: _speechPluginSettingsByPluginId,
+      await appSettingsController.updateIf(
+        (_) => true,
+        (current) => current.copyWith(
+          ttsProvider: TtsProvider.system,
+          bridgeLocalTtsStreaming: false,
+          asrProvider: AsrProvider.system,
+          speechPlaybackPromptEnabled: _speechPlaybackPromptEnabled,
+          trimAsrSilence: _trimAsrSilence,
+          realtimeVoice: kIsWeb ? current.realtimeVoice : realtime,
+          callModeResultsOnly: _callModeResultsOnly,
+          callModeAllowInterruptions: _callModeAllowInterruptions,
+          callModeSpeechPauseMillis: _callModeSpeechPauseMillis,
+          callModeWakeWordEnabled: false,
+          callModeWakeWords: defaultCallModeWakeWords,
+          selectedSpeechPluginByCapability: _selectedSpeechPluginByCapability,
+          speechPluginApiKeysByPluginId: _speechPluginApiKeysByPluginId,
+          speechPluginSettingsByPluginId: _speechPluginSettingsByPluginId,
+        ),
       );
-      await appSettingsController.save(next);
       if (!mounted) {
         return;
       }
       Navigator.of(context).pop(true);
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(l10n.settingsDiagnosticSaveError)),
+        );
+      }
     } finally {
       if (mounted) {
         setState(() {

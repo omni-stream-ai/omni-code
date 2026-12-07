@@ -1,6 +1,6 @@
 { lib, stdenv, fetchurl, autoPatchelfHook, makeWrapper, alsa-lib, gtk3, webkitgtk_4_1, glib, gst_all_1
 , libpulseaudio, lz4, libGL, libx11, libxcb, wayland, libgbm, libdrm, xz, zlib
-, freetype, harfbuzz, fontconfig, fribidi, libepoxy }:
+, freetype, harfbuzz, fontconfig, fribidi, libepoxy, pulseaudio, ffmpeg-headless }:
 
 stdenv.mkDerivation rec {
   pname = "omni-code";
@@ -32,9 +32,11 @@ stdenv.mkDerivation rec {
       launcher="$out/opt/omni-code/AppRun"
     fi
     makeWrapper "$launcher" $out/bin/omni-code \
+      --prefix PATH : ${lib.makeBinPath [ pulseaudio ffmpeg-headless ]} \
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base ]}
     install -Dm644 ${./omni-code.desktop} $out/share/applications/omni-code.desktop
     install -Dm644 ${./omni-code.metainfo.xml} $out/share/metainfo/com.omnistreamai.code.metainfo.xml
+    install -Dm644 ${../assets/app-icon.svg} $out/share/icons/hicolor/scalable/apps/com.omnistreamai.code.svg
     install -Dm644 ${../web/icons/Icon-512.png} $out/share/icons/hicolor/512x512/apps/com.omnistreamai.code.png
     install -Dm644 ${../LICENSE} $out/share/licenses/omni-code/LICENSE
   '';

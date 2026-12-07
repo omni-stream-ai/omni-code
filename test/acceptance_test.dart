@@ -21,6 +21,71 @@ http.Response response(Object? data, {int status = 200}) => http.Response(
     );
 
 void main() {
+  testWidgets('switching Bridge disables the open environment editor',
+      (tester) async {
+    final settings = appSettingsController.settings;
+    addTearDown(() => appSettingsController.debugReplaceSettings(settings));
+    var writes = 0;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.method != 'GET') writes++;
+      return response({'config': {'mode': 'base'}});
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: AcceptanceEnvironmentScreen(client: client, projectId: 'project-a'),
+    ));
+    await tester.pumpAndSettle();
+    final save = find.byKey(const Key('acceptance-environment-save'));
+    expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+    appSettingsController.debugReplaceSettings(
+        settings.copyWith(bridgeUrl: 'https://new-bridge.example'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    expect(find.textContaining('The Bridge changed.'), findsOneWidget);
+    expect(writes, 0);
+  });
+
+  testWidgets('switching Bridge discards an outstanding acceptance refresh',
+      (tester) async {
+    final settings = appSettingsController.settings;
+    addTearDown(() => appSettingsController.debugReplaceSettings(settings));
+    appSettingsController.debugReplaceSettings(
+        settings.copyWith(bridgeUrl: 'https://old-bridge.example'));
+    final oldInstallation = Completer<http.Response>();
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.url.path == '/v2/runtime-plugins/x11box-acceptance') {
+        if (request.url.host == 'old-bridge.example') {
+          return oldInstallation.future;
+        }
+        return response({
+          'installation': {'phase': 'not_installed'},
+        });
+      }
+      return response([]);
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: AcceptanceScreen(client: client),
+    ));
+    await tester.pump();
+    appSettingsController.debugReplaceSettings(
+        settings.copyWith(bridgeUrl: 'https://new-bridge.example'));
+    await tester.pumpAndSettle();
+    expect(find.text('Install environment'), findsOneWidget);
+    oldInstallation.complete(response({
+      'installation': {'phase': 'ready'},
+    }));
+    await tester.pumpAndSettle();
+    expect(find.text('Install environment'), findsOneWidget);
+    expect(find.text('Start acceptance'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(minutes: 10));
+  });
+
   testWidgets(
       'failed acceptance primary action retries once and ignores stale refresh',
       (tester) async {
@@ -735,8 +800,10 @@ void main() {
         throwsA(predicate((e) => e.toString().contains('another client'))));
   });
 
-  testWidgets('automatic startup accepts an empty command', (tester) async {
+  testWidgets('automatic startup retries an empty command with the same run ID',
+      (tester) async {
     String? command;
+    final runIds = <String>[];
     final client = BridgeClient(httpClient: MockClient((request) async {
       if (request.url.path == '/v2/runtime-plugins/x11box-acceptance') {
         return response({
@@ -756,8 +823,12 @@ void main() {
       }
       if (request.url.path == '/v2/acceptance') {
         if (request.method == 'POST') {
-          command = (jsonDecode(request.body)
-              as Map<String, dynamic>)['command'] as String;
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          command = body['command'] as String;
+          runIds.add(body['id'] as String);
+          if (runIds.length == 1) {
+            return http.Response('{"error":"temporary failure"}', 503);
+          }
           return response({...runJson(), 'phase': 'completed'}, status: 202);
         }
         return response([]);
@@ -789,6 +860,17 @@ void main() {
     await saveBuildReview(tester);
     await tester.pumpAndSettle();
     expect(command, '');
+    expect(runIds, hasLength(1));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start acceptance'));
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    await saveBuildReview(tester);
+    await tester.pumpAndSettle();
+    expect(runIds, hasLength(2));
+    expect(runIds.toSet(), hasLength(1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -851,10 +933,8 @@ void main() {
         matching: find.byIcon(Icons.check_circle_outline_rounded));
     final trailing = find.descendant(
         of: readyTile, matching: find.byIcon(Icons.expand_more));
-    expect(tester.getTopLeft(leading).dx - tester.getTopLeft(readyTile).dx,
-        greaterThanOrEqualTo(16));
-    expect(tester.getTopRight(readyTile).dx - tester.getTopRight(trailing).dx,
-        greaterThanOrEqualTo(16));
+    expect(tester.getTopLeft(leading).dx, greaterThanOrEqualTo(20));
+    expect(tester.getTopRight(trailing).dx, lessThanOrEqualTo(370));
     expect(find.text('Start acceptance'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });

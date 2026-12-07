@@ -1,3 +1,5 @@
+import '../widgets/app_page_header.dart';
+import '../widgets/workspace_page_navigation.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -18,6 +20,9 @@ import 'acceptance_plan_card.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
 import '../models.dart';
+import '../settings/app_settings.dart';
+import '../responsive/app_responsive_layout.dart';
+import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/app_card.dart';
 import '../widgets/acceptance_ui.dart';
@@ -127,11 +132,15 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
   Object? error;
   bool loading = true, refreshing = false, busy = false;
   bool creating = false;
+  ({int revision, _RunInput input})? failedStart;
+  late int _connectionRevision;
   Timer? timer;
 
   @override
   void initState() {
     super.initState();
+    _connectionRevision = client.connectionRevision;
+    appSettingsController.addListener(_onConnectionChanged);
     unawaited(refresh());
     timer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (installation?.busy == true || runs.any((r) => !r.terminal)) {
@@ -142,12 +151,35 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
 
   @override
   void dispose() {
+    appSettingsController.removeListener(_onConnectionChanged);
     timer?.cancel();
     super.dispose();
   }
 
+  void _onConnectionChanged() {
+    final revision = client.connectionRevision;
+    if (revision == _connectionRevision) return;
+    setState(() {
+      _connectionRevision = revision;
+      installation = null;
+      runs = [];
+      projects = [];
+      error = null;
+      failedStart = null;
+      loading = true;
+      refreshing = false;
+      busy = false;
+      creating = false;
+    });
+    unawaited(refresh());
+  }
+
+  bool _isCurrentConnection(int revision) =>
+      mounted && client.connectionRevision == revision;
+
   Future<void> refresh() async {
     if (refreshing) return;
+    final revision = client.connectionRevision;
     refreshing = true;
     try {
       final values = await Future.wait([
@@ -155,7 +187,7 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
         client.listAcceptanceRuns(),
         client.listProjects(),
       ]);
-      if (!mounted) return;
+      if (!_isCurrentConnection(revision)) return;
       setState(() {
         installation = values[0] as AcceptanceInstallation;
         runs = (values[1] as List<AcceptanceRun>)
@@ -170,15 +202,20 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
       });
       unawaited(presentAcceptanceApprovals(client, runs, refresh));
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (_isCurrentConnection(revision)) setState(() => error = e);
     } finally {
-      refreshing = false;
-      if (mounted) setState(() => loading = false);
+      if (_isCurrentConnection(revision)) {
+        setState(() {
+          refreshing = false;
+          loading = false;
+        });
+      }
     }
   }
 
   Future<void> operation(Future<void> Function() action) async {
     if (busy || creating) return;
+    final revision = client.connectionRevision;
     setState(() {
       busy = true;
       error = null;
@@ -186,13 +223,14 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
     try {
       await action();
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (_isCurrentConnection(revision)) setState(() => error = e);
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (_isCurrentConnection(revision)) setState(() => busy = false);
     }
   }
 
   Future<void> uninstall() async {
+    final revision = client.connectionRevision;
     final confirmed = await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
@@ -206,15 +244,18 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
                       onPressed: () => Navigator.pop(context, true),
                       child: Text(context.l10n.uninstall))
                 ]));
-    if (confirmed != true || !mounted) return;
+    if (confirmed != true || !_isCurrentConnection(revision)) return;
     await operation(() async {
       await client.uninstallAcceptancePlugin();
-      await refresh();
+      if (_isCurrentConnection(revision)) await refresh();
     });
   }
 
   Future<void> start() async {
     if (busy || creating || projects.isEmpty) return;
+    final revision = client.connectionRevision;
+    final previous = failedStart;
+    final draft = previous?.revision == revision ? previous?.input : null;
     final input = await showDialog<_RunInput>(
         context: context,
         builder: (_) => _StartDialog(
@@ -223,8 +264,10 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
               automatic: widget.automatic,
               sessionScoped: widget.sessionId != null,
               sessionId: widget.sessionId,
+              draft: draft,
             ));
     if (input == null || !mounted || busy || creating) return;
+    if (revision != client.connectionRevision) return;
     var runRequirements = input.requirements;
     if (widget.automatic) {
       final reviewed = await Navigator.of(context).push<bool>(MaterialPageRoute(
@@ -237,6 +280,20 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
               reviewBeforeStart: true)));
       if (reviewed != true || !mounted || busy || creating) return;
     }
+    if (revision != client.connectionRevision) return;
+    final submitted = _RunInput(
+      input.projectId,
+      input.command,
+      input.size,
+      runRequirements,
+      id: draft != null &&
+              draft.projectId == input.projectId &&
+              draft.command == input.command &&
+              draft.size == input.size &&
+              draft.requirements == runRequirements
+          ? draft.id
+          : null,
+    );
     setState(() {
       creating = true;
       error = null;
@@ -244,7 +301,7 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
     AcceptanceRun? run;
     try {
       run = await client.createAcceptanceRun(
-          id: input.id,
+          id: submitted.id,
           projectId: input.projectId,
           command: input.command,
           size: input.size,
@@ -252,11 +309,17 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
           requirements: runRequirements,
           automatic: widget.automatic);
     } catch (e) {
-      if (mounted) setState(() => error = e);
+      if (mounted && revision == client.connectionRevision) {
+        setState(() {
+          error = e;
+          failedStart = (revision: revision, input: submitted);
+        });
+      }
     } finally {
-      if (mounted) setState(() => creating = false);
+      if (_isCurrentConnection(revision)) setState(() => creating = false);
     }
-    if (run == null || !mounted) return;
+    if (run == null || !mounted || revision != client.connectionRevision) return;
+    failedStart = null;
     final createdRun = run;
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) =>
@@ -265,60 +328,157 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => WorkspacePageNavigation(client: client, projectId: widget.projectId, sessionId: widget.sessionId, child: _buildContent(context));
+
+  Widget _buildRunRow(BuildContext context, AcceptanceRun run) {
     final l = context.l10n;
+    final theme = Theme.of(context);
+    final projectName = projects
+            .where((project) => project.id == run.projectId)
+            .firstOrNull
+            ?.name ??
+        run.projectId;
+    final progress = run.pendingApprovals.isNotEmpty
+        ? l.agentAwaitingPermission('Agent')
+        : run.automationProgress.trim();
+    final status = run.automation == 'awaiting_plan_approval'
+        ? l.acceptancePlanWaiting
+        : run.running && run.automation == 'failed'
+            ? l.acceptanceAutomationFailed
+            : switch (run.passed) {
+                true => l.acceptancePass,
+                false => l.acceptanceFail,
+                null => acceptancePhaseLabel(context, run.phase),
+              };
+    return ListTile(
+      minTileHeight: 62,
+      title: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Expanded(
+              flex: 3,
+              child: Text(progress.isEmpty ? projectName : progress,
+                  maxLines: 2, overflow: TextOverflow.ellipsis)),
+          const SizedBox(width: AppSpacing.compact),
+          Expanded(
+            child: Text(status,
+                textAlign: TextAlign.end,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: run.phase == 'failed' || run.passed == false
+                      ? theme.colorScheme.error
+                      : acceptanceAccent(context),
+                )),
+          ),
+        ],
+      ),
+      subtitle: Text([
+        if (progress.isNotEmpty) projectName,
+        _runDate(context, run.createdAt),
+      ].join(' · ')),
+      trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+      onTap: () async {
+        await Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => AcceptanceDetailScreen(run: run, client: client),
+        ));
+        if (mounted) unawaited(refresh());
+      },
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
+    final l = context.l10n;
+    final theme = Theme.of(context);
+    final desktop =
+        AppResponsiveLayout.isDesktopWidth(MediaQuery.sizeOf(context).width);
+    final ready = installation?.ready == true;
+    final startLabel =
+        widget.automatic ? l.acceptanceStart : l.acceptanceRemoteDesktop;
+    final onStart = busy || creating || projects.isEmpty ? null : start;
     return PopScope(
         canPop: !creating,
         child: Stack(fit: StackFit.expand, children: [
           Scaffold(
-            appBar: AppBar(title: Text(l.acceptanceTitle), actions: [
-              if (widget.projectId != null)
-                IconButton(
-                  tooltip: l.acceptanceEnvironmentTitle,
-                  icon: const Icon(Icons.layers_outlined),
-                  onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                          builder: (_) => AcceptanceEnvironmentScreen(
-                              client: client,
-                              projectId: widget.projectId!,
-                              sessionId: widget.sessionId))),
-                ),
-              IconButton(
-                  onPressed: refreshing ? null : refresh,
-                  tooltip: l.acceptanceRefreshStatus,
-                  icon: const Icon(Icons.refresh)),
-            ]),
-            floatingActionButton: installation?.ready == true
+            appBar: appPageHeader(context,
+                title: Text(l.acceptanceTitle),
+                showDrawer: true,
+                desktopContentWidth: AppSpacing.workspaceContentMaxWidth,
+                actions: [
+                  if (widget.projectId != null)
+                    IconButton(
+                      tooltip: l.acceptanceEnvironmentTitle,
+                      icon: const Icon(Icons.layers_outlined),
+                      onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                              builder: (_) => AcceptanceEnvironmentScreen(
+                                  client: client,
+                                  projectId: widget.projectId!,
+                                  sessionId: widget.sessionId))),
+                    ),
+                  IconButton(
+                      onPressed: refreshing ? null : refresh,
+                      tooltip: l.acceptanceRefreshStatus,
+                      icon: const Icon(Icons.refresh)),
+                  if (desktop && ready)
+                    FilledButton.icon(
+                      onPressed: onStart,
+                      style: FilledButton.styleFrom(
+                        foregroundColor:
+                            AppColors.assistantActionOnFor(theme.brightness),
+                        backgroundColor:
+                            AppColors.assistantActionFor(theme.brightness),
+                      ),
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text(startLabel),
+                    ),
+                ]),
+            floatingActionButton: !desktop && ready
                 ? FloatingActionButton.extended(
-                    onPressed:
-                        busy || creating || projects.isEmpty ? null : start,
+                    onPressed: onStart,
+                    elevation: 0,
+                    foregroundColor:
+                        AppColors.assistantActionOnFor(theme.brightness),
+                    backgroundColor:
+                        AppColors.assistantActionFor(theme.brightness),
                     icon: const Icon(Icons.play_arrow),
-                    label: Text(widget.automatic
-                        ? l.acceptanceStart
-                        : l.acceptanceRemoteDesktop))
+                    label: Text(startLabel))
                 : null,
             body: SafeArea(
                 child: RefreshIndicator(
                     onRefresh: refresh,
                     child: _AcceptanceBody(
                       children: [
-                        AcceptanceIntro(
-                          title: widget.automatic
-                              ? l.acceptanceIntro
-                              : l.acceptanceRemoteDesktop,
-                          subtitle: widget.automatic
-                              ? l.acceptanceIntroHint
-                              : l.acceptancePreviewHint,
-                          child: widget.automatic
-                              ? const AcceptanceJourney()
-                              : null,
-                        ),
+                        if (runs.isNotEmpty)
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(l.acceptanceHistory,
+                                  style: theme.textTheme.titleLarge),
+                              const SizedBox(height: AppSpacing.compact),
+                              for (final (index, run) in runs.indexed) ...[
+                                if (index > 0) const Divider(height: 1),
+                                _buildRunRow(context, run),
+                              ],
+                            ],
+                          )
+                        else
+                          AcceptanceIntro(
+                            title: widget.automatic
+                                ? l.acceptanceIntro
+                                : l.acceptanceRemoteDesktop,
+                            subtitle: widget.automatic
+                                ? l.acceptanceIntroHint
+                                : l.acceptancePreviewHint,
+                            child: widget.automatic
+                                ? const AcceptanceJourney()
+                                : null,
+                          ),
                         if (installation?.ready == true)
                           AppCard(
+                              flat: true,
                               padding: EdgeInsets.zero,
                               child: ExpansionTile(
-                                tilePadding: const EdgeInsets.symmetric(
-                                    horizontal: 16, vertical: 4),
+                                tilePadding: EdgeInsets.zero,
                                 leading: Icon(
                                     Icons.check_circle_outline_rounded,
                                     color: acceptanceAccent(context)),
@@ -339,7 +499,8 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
                               ))
                         else
                           AppCard(
-                              padding: AppSpacing.cardPadding,
+                              flat: true,
+                              padding: EdgeInsets.zero,
                               child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
@@ -383,9 +544,12 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
                                                   installation?.busy == true
                                               ? null
                                               : () => operation(() async {
+                                                    final revision = client
+                                                        .connectionRevision;
                                                     final value = await client
                                                         .installAcceptancePlugin();
-                                                    if (mounted) {
+                                                    if (_isCurrentConnection(
+                                                        revision)) {
                                                       setState(() =>
                                                           installation = value);
                                                     }
@@ -402,6 +566,7 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
                           ),
                         if (!loading && error == null && runs.isEmpty)
                           AppCard(
+                              flat: true,
                               child: Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 20),
@@ -420,121 +585,6 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
                                     Text(l.acceptanceEmptyHint,
                                         textAlign: TextAlign.center),
                                   ]))),
-                        if (runs.isNotEmpty)
-                          Text(l.acceptanceHistory,
-                              style: Theme.of(context).textTheme.titleMedium),
-                        ...runs.map((run) => AppCard(
-                              onTap: () => Navigator.of(context)
-                                  .push(MaterialPageRoute<void>(
-                                      builder: (_) => AcceptanceDetailScreen(
-                                          run: run, client: client)))
-                                  .then((_) {
-                                if (mounted) unawaited(refresh());
-                              }),
-                              child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(children: [
-                                      Container(
-                                          padding: const EdgeInsets.all(9),
-                                          margin:
-                                              const EdgeInsets.only(right: 12),
-                                          decoration: BoxDecoration(
-                                              color: (run.passed == false ||
-                                                          run.phase == 'failed'
-                                                      ? Theme.of(context)
-                                                          .colorScheme
-                                                          .error
-                                                      : acceptanceAccent(
-                                                          context))
-                                                  .withValues(alpha: .1),
-                                              borderRadius:
-                                                  BorderRadius.circular(12)),
-                                          child: Icon(
-                                              run.passed == true
-                                                  ? Icons.task_alt_rounded
-                                                  : run.passed == false ||
-                                                          run.phase == 'failed'
-                                                      ? Icons
-                                                          .error_outline_rounded
-                                                      : run.terminal
-                                                          ? Icons
-                                                              .stop_circle_outlined
-                                                          : Icons
-                                                              .pending_outlined,
-                                              color: run.passed == false ||
-                                                      run.phase == 'failed'
-                                                  ? Theme.of(context)
-                                                      .colorScheme
-                                                      .error
-                                                  : acceptanceAccent(context),
-                                              size: 22)),
-                                      Expanded(
-                                          child: Text(
-                                              projects
-                                                      .where((p) =>
-                                                          p.id == run.projectId)
-                                                      .firstOrNull
-                                                      ?.name ??
-                                                  run.projectId,
-                                              maxLines: 2,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .titleSmall)),
-                                      const SizedBox(width: 8),
-                                      const Icon(Icons.chevron_right_rounded,
-                                          size: 20),
-                                    ]),
-                                    const SizedBox(height: 10),
-                                    Wrap(
-                                        spacing: 8,
-                                        runSpacing: 8,
-                                        crossAxisAlignment:
-                                            WrapCrossAlignment.center,
-                                        children: [
-                                          _StatusPill(
-                                              label: run.automation ==
-                                                      'awaiting_plan_approval'
-                                                  ? l.acceptancePlanWaiting
-                                                  : run.running &&
-                                                          run.automation ==
-                                                              'failed'
-                                                      ? l
-                                                          .acceptanceAutomationFailed
-                                                      : run.passed == null
-                                                          ? acceptancePhaseLabel(
-                                                              context,
-                                                              run.phase)
-                                                          : run.passed!
-                                                              ? l.acceptancePass
-                                                              : l
-                                                                  .acceptanceFail,
-                                              error: run.phase == 'failed' ||
-                                                  run.passed == false),
-                                          Text(_runDate(context, run.createdAt),
-                                              style: Theme.of(context)
-                                                  .textTheme
-                                                  .bodySmall),
-                                        ]),
-                                    if (run.automationProgress.isNotEmpty) ...[
-                                      const SizedBox(height: 10),
-                                      Text(
-                                          run.pendingApprovals.isNotEmpty
-                                              ? context.l10n
-                                                  .agentAwaitingPermission(
-                                                      'Agent')
-                                              : run.automationProgress,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .onSurfaceVariant,
-                                              fontSize: 13)),
-                                    ],
-                                  ]),
-                            )),
                       ],
                     ))),
           ),
@@ -577,8 +627,10 @@ class _AcceptanceScreenState extends State<AcceptanceScreen>
 }
 
 class _RunInput {
-  _RunInput(this.projectId, this.command, this.size, this.requirements);
-  final String id = const Uuid().v4();
+  _RunInput(this.projectId, this.command, this.size, this.requirements,
+      {String? id})
+      : id = id ?? const Uuid().v4();
+  final String id;
   final String projectId, command, size;
   final String? requirements;
 }
@@ -588,21 +640,28 @@ class _StartDialog extends StatefulWidget {
       {required this.client,
       required this.projects,
       required this.automatic,
+      this.draft,
       this.sessionId,
       required this.sessionScoped});
   final List<ProjectSummary> projects;
   final BridgeClient client;
   final bool automatic, sessionScoped;
   final String? sessionId;
+  final _RunInput? draft;
   @override
   State<_StartDialog> createState() => _StartDialogState();
 }
 
 class _StartDialogState extends State<_StartDialog> {
-  final command = TextEditingController(text: '');
-  final requirements = TextEditingController();
-  late String projectId = widget.projects.first.id;
-  String size = 'pc';
+  late final command = TextEditingController(text: widget.draft?.command);
+  late final requirements =
+      TextEditingController(text: widget.draft?.requirements);
+  late String projectId = widget.projects
+          .where((project) => project.id == widget.draft?.projectId)
+          .firstOrNull
+          ?.id ??
+      widget.projects.first.id;
+  late String size = widget.draft?.size ?? 'pc';
   @override
   void dispose() {
     command.dispose();
@@ -1013,7 +1072,10 @@ class _AcceptanceDetailScreenState extends State<AcceptanceDetailScreen>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => WorkspacePageNavigation(
+      client: widget.client, projectId: run.projectId, sessionId: run.sessionId, child: _buildContent(context));
+
+  Widget _buildContent(BuildContext context) {
     final l = context.l10n;
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
@@ -1046,7 +1108,7 @@ class _AcceptanceDetailScreenState extends State<AcceptanceDetailScreen>
                     ? l.acceptancePlanWaiting
                     : acceptancePhaseLabel(context, run.phase);
     return Scaffold(
-      appBar: AppBar(title: Text(l.acceptanceTitle), actions: [
+      appBar: appPageHeader(context, title: Text(l.acceptanceTitle), showDrawer: true, desktopContentWidth: AppSpacing.workspaceContentMaxWidth, actions: [
         IconButton(
             key: const Key('acceptance-detail-primary-action'),
             onPressed: busy
@@ -1081,10 +1143,8 @@ class _AcceptanceDetailScreenState extends State<AcceptanceDetailScreen>
         onRefresh: refresh,
         child: _AcceptanceBody(children: [
           AppCard(
-            color: Color.alphaBlend(
-                statusColor.withValues(alpha: .08), colors.surface),
-            borderSide: BorderSide(color: statusColor.withValues(alpha: .2)),
-            padding: const EdgeInsets.all(20),
+            flat: true,
+            padding: EdgeInsets.zero,
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
@@ -1362,22 +1422,29 @@ class _AcceptanceDetailScreenState extends State<AcceptanceDetailScreen>
                 ])),
           if (run.checklist.isNotEmpty)
             AppCard(
+                flat: true,
+                padding: EdgeInsets.zero,
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  Text(l.acceptanceChecks, style: theme.textTheme.titleMedium),
+                  Text(l.acceptanceChecks, style: theme.textTheme.titleLarge),
                   const SizedBox(height: 8),
-                  ...run.checklist.map((check) => _CheckRow(check: check)),
+                  for (final (index, check) in run.checklist.indexed) ...[
+                    if (index > 0) const Divider(height: 1),
+                    _CheckRow(check: check),
+                  ],
                 ])),
           if (run.phase != 'planning' || run.artifacts.isNotEmpty)
             AppCard(
+                flat: true,
+                padding: EdgeInsets.zero,
                 child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                   Row(children: [
                     Expanded(
                         child: Text(l.acceptanceEvidence,
-                            style: theme.textTheme.titleMedium)),
+                            style: theme.textTheme.titleLarge)),
                     _StatusPill(label: run.artifacts.length.toString())
                   ]),
                   const SizedBox(height: 12),
@@ -1542,11 +1609,15 @@ class _AcceptanceBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       LayoutBuilder(builder: (context, constraints) {
-        final inset = ((constraints.maxWidth - AppSpacing.contentMaxWidth) / 2)
-            .clamp(16.0, double.infinity);
+        final desktop = AppResponsiveLayout.isDesktopWidth(
+            MediaQuery.sizeOf(context).width);
+        final inset =
+            ((constraints.maxWidth - AppSpacing.workspaceContentMaxWidth) / 2)
+                .clamp(desktop ? AppSpacing.workspaceToolbarInset : 20.0,
+                    double.infinity);
         return ListView.separated(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: EdgeInsets.fromLTRB(inset, 12, inset, 100),
+          padding: EdgeInsets.fromLTRB(inset, 20, inset, 100),
           itemCount: children.length,
           separatorBuilder: (_, index) => const SizedBox(height: 16),
           itemBuilder: (_, index) => children[index],
@@ -1854,6 +1925,7 @@ class _AcceptanceDesktopScreenState extends State<AcceptanceDesktopScreen>
         appBar: fullscreen
             ? null
             : AppBar(
+                leading: CloseButton(onPressed: close),
                 title: Text(widget.title,
                     maxLines: 1, overflow: TextOverflow.ellipsis),
                 actions: [
@@ -1878,11 +1950,6 @@ class _AcceptanceDesktopScreenState extends State<AcceptanceDesktopScreen>
                         icon: Icon(landscape
                             ? Icons.stay_current_portrait
                             : Icons.stay_current_landscape)),
-                  IconButton(
-                      onPressed: close,
-                      tooltip:
-                          MaterialLocalizations.of(context).closeButtonTooltip,
-                      icon: const Icon(Icons.close)),
                 ],
               ),
         body: SafeArea(

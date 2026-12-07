@@ -2,15 +2,24 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/app_routes.dart';
 import 'package:omni_code/src/bridge_client.dart';
+import 'package:omni_code/src/shortcuts/desktop_shortcut.dart';
+import 'package:omni_code/src/shortcuts/desktop_shortcut_scope.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/widgets/project_avatar.dart';
+import 'package:omni_code/src/widgets/first_work_composer.dart';
+import 'package:omni_code/src/widgets/session_cache_scope.dart';
+import 'package:omni_code/src/services/speech_input_service.dart';
 import 'package:omni_code/src/screens/home_screen.dart';
+import 'package:omni_code/src/screens/project_runtime_screen.dart';
+import 'package:omni_code/src/screens/scheduled_tasks_screen.dart';
 import 'package:omni_code/src/screens/settings_screen.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
 import 'package:omni_code/src/settings/app_settings_store.dart';
@@ -25,63 +34,787 @@ void main() {
     appSettingsController.debugReplaceSettings(AppSettings.defaults());
   });
 
-  testWidgets(
-      'disabled automatic analysis hides task sections and display entry',
+  for (final desktop in [true, false]) {
+    testWidgets(
+      '${desktop ? 'desktop' : 'phone'} status opens the original session and scheduling stays in navigation',
       (tester) async {
-    appSettingsController.debugReplaceSettings(
-        AppSettings.defaults().copyWith(autoTaskAnalysisEnabled: false));
-    var analyses = 0;
-    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
-      final dynamic data;
-      if (request.url.path == '/workspace-agent') {
-        data = {
-          'scope': {},
-          'tasks': [],
-          'running': false,
-          'chat': [],
-          'dispatch_tasks': [],
+        tester.view.physicalSize = desktop
+            ? const Size(1280, 900)
+            : const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        appSettingsController.debugReplaceSettings(
+          AppSettings.defaults().copyWith(
+            bridgeUrl: 'http://studio.lan:8787',
+            bridgeToken: 'fixture-client-token',
+          ),
+        );
+        const link = {
+          'session_id': 'session-status',
+          'project_id': 'alpha',
+          'session_title': 'Indexing workspace',
         };
-      } else if (request.url.path.endsWith('/analyze')) {
-        analyses++;
-        data = {'running': false};
-      } else {
-        data = [];
-      }
+        var dispatchLoads = 0;
+        var hasScheduledTasks = true;
+        final client = _RemoteHomeBridgeClient(
+          httpClient: _FakeHttpClient((request) async {
+            if (request.url.path == '/v2/connection') {
+              expect(request.headers['authorization'], 'Bearer fixture-client-token');
+              return http.Response('{"computer_name":"Studio Mac"}', 200);
+            }
+            if (request.url.path == '/workspace-agent/dispatch') {
+              dispatchLoads++;
+            }
+            final data = switch (request.url.path) {
+              '/projects' => [
+                _projectJson(
+                  id: 'alpha',
+                  name: 'Alpha',
+                  updatedAt: '2026-05-05T11:00:00Z',
+                ),
+              ],
+              '/v2/sessions' => [
+                _sessionJson(
+                  id: 'session-status',
+                  projectId: 'alpha',
+                  title: 'Indexing workspace',
+                  updatedAt: '2026-05-05T11:00:00Z',
+                ),
+              ],
+              '/v2/session-status' => {
+                'background_tasks': [
+                  {...link, 'process_count': 2, 'needs_approval': true},
+                ],
+                'goals': [
+                  {
+                    ...link,
+                    'objective': 'Recover the draft',
+                    'status': 'paused',
+                  },
+                ],
+              },
+              '/v2/scheduled-tasks' => {
+                'codex': {
+                  'tasks': [
+                    if (hasScheduledTasks)
+                      {
+                        'title': 'Review recent changes',
+                        'schedule': 'RRULE:FREQ=DAILY;BYHOUR=9',
+                        'status': 'paused',
+                      },
+                  ],
+                },
+                'claude': {
+                  'tasks': [
+                    if (hasScheduledTasks)
+                      {
+                        'title': 'Check release notes',
+                        'schedule': '0 10 * * 1',
+                        'project': 'Alpha',
+                        'status': 'recurring',
+                      },
+                  ],
+                },
+              },
+              _ => [],
+            };
+            return http.Response(
+              jsonEncode({'data': data}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }),
+        );
+        addTearDown(client.dispose);
+        await tester.pumpWidget(
+          _TestApp(
+            home: HomeScreen(client: client),
+            onGenerateRoute: (settings) {
+              if (settings.name == AppRoutes.scheduledTasks) {
+                return MaterialPageRoute<void>(
+                  settings: settings,
+                  builder: (_) => ScheduledTasksScreen(client: client),
+                );
+              }
+              expect(
+                settings.name,
+                AppRoutes.session('alpha', 'session-status'),
+              );
+              return MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                  appBar: AppBar(title: const Text('Original session')),
+                ),
+              );
+            },
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        if (!desktop) {
+          await tester.tap(find.byKey(const Key('home-navigation-button')));
+          await tester.pumpAndSettle();
+        }
+        final footer = find.byKey(const Key('navigation-account-connection'));
+        expect(find.descendant(of: footer, matching: find.text('Studio Mac')),
+            findsOneWidget);
+        await tester.tap(footer);
+        await tester.pumpAndSettle();
+        expect(find.byType(Dialog), findsOneWidget);
+        expect(find.text('Current connection'), findsOneWidget);
+        expect(find.text('studio.lan:8787'), findsOneWidget);
+        expect(find.text('Sign in'), findsOneWidget);
+        expect(find.byKey(const Key('home-relay-entry')), findsNothing);
+        if (!desktop) expect(find.byType(Drawer), findsNothing);
+        await tester.tap(find.byType(CloseButton));
+        await tester.pumpAndSettle();
+
+        final summary = find.byKey(const Key('home-session-status'));
+        expect(
+          tester.getTopLeft(summary).dy,
+          lessThan(tester.getTopLeft(find.text('Recent work')).dy),
+        );
+        expect(
+          find.descendant(of: summary, matching: find.text('2')),
+          findsOneWidget,
+        );
+        await tester.tap(summary);
+        await tester.pumpAndSettle();
+        expect(find.text('Needs approval'), findsOneWidget);
+        expect(find.text('Paused'), findsOneWidget);
+        await tester.tap(find.text('Recover the draft'));
+        await tester.pumpAndSettle();
+        expect(find.text('Original session'), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        if (!desktop) {
+          await tester.tap(find.byKey(const Key('home-navigation-button')));
+          await tester.pumpAndSettle();
+        }
+        final scheduled = find.byKey(const Key('navigation-scheduled-tasks'));
+        expect(find.descendant(of: scheduled, matching: find.text('2')),
+            findsOneWidget);
+        await tester.tap(scheduled);
+        await tester.pumpAndSettle();
+        expect(find.text('Review recent changes'), findsOneWidget);
+        expect(find.text('RRULE:FREQ=DAILY;BYHOUR=9'), findsOneWidget);
+        expect(find.text('Paused'), findsOneWidget);
+        expect(find.text('Check release notes'), findsOneWidget);
+        expect(find.textContaining(' · Alpha'), findsOneWidget);
+        expect(find.text('Recurring'), findsOneWidget);
+
+        hasScheduledTasks = false;
+        await tester.tap(find.byTooltip('Refresh'));
+        await tester.pumpAndSettle();
+        expect(find.text('No local scheduled tasks.'), findsOneWidget);
+        expect(find.text('No scheduled tasks saved to a project.'), findsOneWidget);
+        expect(dispatchLoads, 0);
+      },
+    );
+  }
+
+  testWidgets('scheduled task management identifies the native task', (tester) async {
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      final data = request.url.path == '/v2/scheduled-tasks'
+          ? {
+              'codex': {
+                'tasks': [
+                  {'title': 'Review changes', 'native_id': 'review-changes',
+                    'schedule': 'RRULE:FREQ=DAILY', 'status': 'active'},
+                ],
+              },
+              'claude': {'tasks': []},
+            }
+          : [];
       return http.Response(jsonEncode({'data': data}), 200,
           headers: {'content-type': 'application/json'});
     }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(home: ScheduledTasksScreen(client: client)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Manage in agent'));
+    await tester.pumpAndSettle();
+    expect(find.text('review-changes'), findsOneWidget);
+    expect(find.text('Copy management instructions'), findsOneWidget);
+  });
+
+  testWidgets('phone can open sign-in and the address editor before connecting',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final client = _RemoteHomeBridgeClient(
+      httpClient: _FakeHttpClient((_) async => http.Response('{}', 403)),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+      home: HomeScreen(client: client),
+      onGenerateRoute: (settings) {
+        expect(settings.name, AppRoutes.settings);
+        expect(settings.arguments, SettingsEntry.directAddress);
+        return MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => SettingsScreen(client: client, openDirectAddress: true),
+        );
+      },
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-navigation-button')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('navigation-account-connection')));
+    await tester.pumpAndSettle();
+    expect(find.text('No computer connected'), findsOneWidget);
+    final address = find.text('Use computer address');
+    final signIn = find.byKey(const Key('account-sign-in'));
+    expect(tester.getCenter(signIn).dx, greaterThan(tester.getCenter(address).dx));
+    await tester.tap(address);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('settings-bridge-url')), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('home-navigation-button')), findsOneWidget);
+  });
+
+  for (final (description, statusCode, goals, zeroCount, message) in [
+    ('empty', 200, <Object>[], 2, null),
+    ('missing Goals data', 200, null, 1, 'Goals unavailable'),
+    ('unsupported Bridge', 404, null, 0, 'Status unavailable'),
+    ('failed request', 500, null, 0, 'Status unavailable'),
+  ]) {
+    testWidgets('home session status handles $description', (tester) async {
+      final response = Completer<http.Response>();
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          if (request.url.path == '/v2/session-status') return response.future;
+          return http.Response('{"data":[]}', 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      addTearDown(client.dispose);
+      await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+      await tester.pump();
+
+      final status = find.byKey(const Key('home-session-status'));
+      Finder inStatus(String text) =>
+          find.descendant(of: status, matching: find.text(text));
+      expect(inStatus('Loading status'), findsOneWidget);
+      expect(inStatus('0'), findsNothing);
+
+      response.complete(http.Response(
+        jsonEncode({
+          'data': {'background_tasks': [], 'goals': goals},
+        }),
+        statusCode,
+        headers: {'content-type': 'application/json'},
+      ));
+      await tester.pumpAndSettle();
+
+      expect(inStatus('Loading status'), findsNothing);
+      expect(inStatus('—'), findsNothing);
+      expect(inStatus('0'), findsNWidgets(zeroCount));
+      if (message != null) expect(inStatus(message), findsOneWidget);
+    });
+  }
+
+  testWidgets('home shows active project services and opens runtime management',
+      (tester) async {
+    var active = true;
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      final data = switch (request.url.path) {
+        '/projects' => [
+            _projectJson(id: 'alpha', name: 'Alpha', updatedAt: '2026-05-05T11:00:00Z'),
+          ],
+        '/v2/project-runtimes' => [
+            if (active)
+              {
+                'project_id': 'alpha',
+                'project_name': 'Alpha',
+                'runtimes': [
+                  {'directory': 'api', 'name': 'Alpha API', 'phase': 'running', 'location': 'host'},
+                ],
+              },
+          ],
+        '/v2/projects/alpha/runtime' => {'runtimes': [], 'targets': []},
+        '/v2/session-status' => {'background_tasks': [], 'goals': []},
+        _ => [],
+      };
+      return http.Response(jsonEncode({'data': data}), 200,
+          headers: {'content-type': 'application/json'});
+    }));
+    addTearDown(client.dispose);
     await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
     await tester.pumpAndSettle();
-    expect(
-        find.byKey(const Key('home-main-agent-conversation')), findsOneWidget);
-    expect(find.byKey(const Key('home-recent-sessions')), findsOneWidget);
-    expect(find.byKey(const Key('home-agent-tasks')), findsNothing);
-    expect(find.byKey(const Key('home-tasks-skeleton')), findsNothing);
-    await tester.enterText(find.byKey(const Key('home-assistant-input')),
-        'Keep the conversation draft');
-    await tester.tap(find.byKey(const Key('home-display-settings')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('home-show-recent-tasks')), findsNothing);
-    await tester.tap(find.byKey(const Key('home-display-save')));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 65));
-    await tester.pumpAndSettle();
-    expect(analyses, 0);
-    expect(appSettingsController.settings.homeShowRecentTasks, isTrue);
 
-    appSettingsController.debugReplaceSettings(
-        appSettingsController.settings.copyWith(autoTaskAnalysisEnabled: true));
+    final strip = find.byKey(const Key('project-runtime-status-strip'));
+    expect(find.descendant(of: strip, matching: find.text('Alpha · Alpha API')), findsOneWidget);
+    expect(find.descendant(of: strip, matching: find.text('Running')), findsOneWidget);
+    await tester.tap(strip);
     await tester.pumpAndSettle();
-    expect(analyses, 1);
-    expect(find.byKey(const Key('home-agent-tasks')), findsOneWidget);
+    await tester.tap(find.text('Alpha API'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ProjectRuntimeScreen>(find.byType(ProjectRuntimeScreen)).projectId, 'alpha');
+
+    active = false;
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(strip, findsNothing);
+  });
+
+  testWidgets(
+      'dictation updates only the selected draft text and never submits',
+      (tester) async {
+    final speech = _DraftSpeech();
+    var writes = 0;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.method != 'GET') writes++;
+      return http.Response('', 500);
+    }));
+    final project = ProjectSummary.fromJson(
+        _projectJson(id: 'p', name: 'App', updatedAt: '2026-05-05T10:00:00Z'));
+    await tester.pumpWidget(_TestApp(
+        home: Scaffold(
+            body: FirstWorkComposer(
+                client: client,
+                projects: [project],
+                speech: speech,
+                onAccepted: (_) => fail('Unexpected submission'),
+                onProjectAdded: (_) => fail('Unexpected project')))));
+    await tester.enterText(find.byType(TextField), 'Check old tests');
+    final field = tester.widget<TextField>(find.byType(TextField)).controller!;
+    field.selection = const TextSelection(baseOffset: 6, extentOffset: 9);
+    await tester.tap(find.byKey(const Key('first-work-dictate')));
+    await tester.pumpAndSettle();
+    speech.result!('unit', false);
+    speech.result!('layout', true);
+    await tester.pump();
+    expect(field.text, 'Check layout tests');
+    expect(tester.widget<TextField>(find.byType(TextField)).readOnly, isFalse);
+    expect(writes, 0);
+  });
+
+  testWidgets('the first message completes skills for the suggested agent',
+      (tester) async {
+    final requests = <String>[];
+    final agents = Completer<http.Response>();
+    final skills = Completer<http.Response>();
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      expectSync(request.method, 'GET');
+      final path = request.url.path;
+      requests.add(path);
+      switch (path) {
+        case '/agents':
+          return agents.future;
+        case '/agents/commands':
+          expectSync(request.url.queryParameters,
+              {'project_id': 'alpha', 'agent': 'open_code'});
+          return skills.future;
+        default:
+          fail('Unexpected request to $path');
+      }
+    }));
+    addTearDown(client.dispose);
+    final project = ProjectSummary.fromJson(_projectJson(
+        id: 'alpha', name: 'Alpha', updatedAt: '2026-05-05T10:00:00Z'));
+    await tester.pumpWidget(_TestApp(
+        home: Scaffold(
+            body: FirstWorkComposer(
+                client: client,
+                projects: [project],
+                onAccepted: (_) => fail('Unexpected submission'),
+                onProjectAdded: (_) => fail('Unexpected project')))));
+    expect(requests, ['/agents']);
+
+    agents.complete(http.Response(
+      jsonEncode({
+        'data': [
+          {'id': 'codex', 'label': 'Codex', 'installed': false},
+          {'id': 'open_code', 'label': 'OpenCode', 'installed': true},
+        ],
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pump();
+    expect(requests, ['/agents', '/agents/commands']);
+
+    final input = find.byType(TextField);
+    final panel = find.byKey(const Key('assistant-composer-suggestions'));
+    await tester.enterText(input, r'$');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('skill-suggestions-skeleton')), findsOneWidget);
+    skills.complete(http.Response(
+      jsonEncode({
+        'data': [
+          {
+            'kind': 'open_code',
+            'commands': [
+              {'name': r'$design-draft'},
+              {'name': '/review'},
+            ],
+          },
+        ],
+      }),
+      200,
+      headers: {'content-type': 'application/json'},
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text(r'$design-draft'), findsOneWidget);
+    expect(find.text('/review'), findsNothing);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, r'$design-draft ');
+    expect(panel, findsNothing);
+    expect(requests, ['/agents', '/agents/commands']);
+  });
+
+  testWidgets('empty home selects a project and examples only edit the draft',
+      (tester) async {
+    final shortcuts = DesktopRouteShortcutRegistry();
+    final writes = <String>[];
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      if (request.method != 'GET') writes.add(request.url.path);
+      final data = request.url.path == '/projects'
+          ? [
+              for (final name in ['Alpha', 'Beta'])
+                _projectJson(
+                    id: name, name: name, updatedAt: '2026-05-05T11:00:00Z')
+            ]
+          : [];
+      return http.Response(jsonEncode({'data': data}), 200,
+          headers: {'content-type': 'application/json'});
+    }));
+    await tester.pumpWidget(_TestApp(
+        home: DesktopShortcutScope(
+            onInvoke: (_) {},
+            routeShortcuts: shortcuts,
+            child: HomeScreen(client: client))));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    final route = ModalRoute.of(tester.element(find.byType(HomeScreen)));
+    await tester.tap(find.descendant(
+        of: find.byType(FirstWorkComposer), matching: find.text('Beta')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Explain the project structure'));
+    await tester.pump();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Explain the project structure');
+    expect(find.text('Current project: Beta'), findsOneWidget);
+    expect(shortcuts.invoke(route, DesktopShortcutAction.newSession), isTrue);
+    await tester.pumpAndSettle();
+    expect(find.text('Select project'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Explain the project structure');
+    expect(writes, isEmpty);
+  });
+
+  testWidgets('home pins outstanding requests and opens their original session',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final pending = _sessionJson(
+        id: 'pending',
+        projectId: 'alpha',
+        title: 'Approve the layout test',
+        updatedAt: '2026-05-01T10:00:00Z')
+      ..addAll({
+        'status': 'awaiting_approval',
+        'pending_approval': {
+          'request_id': 'review',
+          'reason': 'Review the layout test'
+        }
+      });
+    final running = _sessionJson(
+        id: 'running',
+        projectId: 'alpha',
+        title: 'Investigate reconnects',
+        updatedAt: '2026-05-05T10:00:00Z');
+    var resolved = false;
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      final data = switch (request.url.path) {
+        '/v2/sessions' => [
+            running,
+            if (resolved)
+              {...pending, 'pending_approval': null, 'status': 'running'}
+            else
+              pending
+          ],
+        '/projects' => [
+            _projectJson(
+                id: 'alpha', name: 'Alpha', updatedAt: '2026-05-05T10:00:00Z')
+          ],
+        _ => []
+      };
+      return http.Response(jsonEncode({'data': data}), 200,
+          headers: {'content-type': 'application/json'});
+    }));
+    await tester.pumpWidget(_TestApp(
+        home: SessionCacheScope(
+            notifier: client.sessionCacheRevision,
+            child: HomeScreen(client: client)),
+        onGenerateRoute: (settings) {
+          expect(settings.name, AppRoutes.session('alpha', 'pending'));
+          expect(
+              (settings.arguments as SessionSummary).pendingApproval?.requestId,
+              'review');
+          return MaterialPageRoute<void>(
+              builder: (context) => Scaffold(
+                  body: TextButton(
+                      onPressed: () {
+                        resolved = true;
+                        Navigator.pop(context);
+                      },
+                      child: const Text('Resolve and return'))));
+        }));
+    await tester.pumpAndSettle();
+    final priority = find.byKey(const ValueKey('home-work-pending'));
+    final ordinary = find.byKey(const ValueKey('home-work-running'));
+    client.syncSessionSummary(
+        SessionSummary.fromJson({...running, 'status': 'waiting', 'unread_count': 2}),
+        authoritative: true);
+    await tester.pump();
+    expect(find.descendant(of: ordinary, matching: find.text('Waiting')),
+        findsOneWidget);
+    final unread = find.byWidgetPredicate((widget) =>
+        widget is Semantics && widget.properties.label == 'Unread');
+    expect(find.descendant(of: ordinary, matching: unread), findsOneWidget);
+    client.syncSessionSummary(
+        SessionSummary.fromJson({
+          ...running,
+          'unread_count': 0,
+          'status': 'awaiting_approval',
+          'updated_at': '2026-05-04T00:00:00Z'
+        }),
+        authoritative: true);
+    await tester.pump();
+    expect(find.descendant(of: ordinary, matching: unread), findsNothing);
     expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('home-assistant-input')))
-            .controller!
-            .text,
-        'Keep the conversation draft');
-    await tester.pumpWidget(const SizedBox());
-    client.dispose();
+        find.text('1 awaiting approval · 2 recent sessions'), findsOneWidget);
+    expect(tester.getTopLeft(priority).dy,
+        lessThan(tester.getTopLeft(ordinary).dy));
+    await tester.tap(find.text('View request'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Resolve and return'));
+    await tester.pumpAndSettle();
+    expect(find.text('View request'), findsNothing);
+    expect(
+        find.text('0 awaiting approval · 2 recent sessions'), findsOneWidget);
+    expect(tester.getTopLeft(priority).dy,
+        greaterThan(tester.getTopLeft(ordinary).dy));
+  });
+
+  for (final configure in [false, true]) {
+    testWidgets(
+        'unacknowledged first turn keeps draft and retries the same operation (configured: $configure)',
+        (tester) async {
+      if (!configure) {
+        appSettingsController.debugReplaceSettings(AppSettings.defaults()
+            .copyWith(
+                lastSelectedProviderByProject: {'alpha': 'preferred'},
+                lastSelectedAgent: 'codex',
+                lastSelectedModelByProject: {'alpha': 'preferred-model'}));
+      }
+      final sessionIds = <String>[];
+      final turns = <String>[];
+      final firstReply = Completer<void>();
+      var opened = 0;
+      final client = BridgeClient(httpClient: MockClient((request) async {
+        dynamic data = [];
+        final path = request.url.path;
+        if (path == '/projects') {
+          data = [
+            _projectJson(
+                id: 'alpha', name: 'Alpha', updatedAt: '2026-05-05T11:00:00Z')
+          ];
+        }
+        if (path == '/agents') {
+          data = [
+            {'id': 'codex', 'label': 'Codex', 'installed': true},
+            {'id': 'open_code', 'label': 'OpenCode', 'installed': true}
+          ];
+        }
+        if (path == '/settings') {
+          data = {
+            'model_providers': [
+              {'id': 'preferred', 'name': 'Preferred', 'base_url': 'https://provider.example/v1', 'enabled': true},
+            ],
+          };
+        }
+        if (path == '/v1/models') data = [{'id': 'preferred-model'}];
+        if (path == '/v2/sessions' && request.method == 'POST') {
+          final payload = jsonDecode(request.body) as Map;
+          expect(
+              payload['title'], configure ? 'Layout check' : null);
+          if (!configure) {
+            expect(payload['provider_id'], 'preferred');
+            expect(payload['model'], 'preferred-model');
+          }
+          expect(payload['agent'], 'codex');
+          expect(payload['reasoning_effort'], configure ? 'high' : null);
+          final id = payload['client_session_id'] as String;
+          sessionIds.add(id);
+          data = _sessionJson(
+              id: id,
+              projectId: 'alpha',
+              title: 'Inspect layout',
+              updatedAt: '2026-05-05T11:00:00Z');
+        }
+        if (path.endsWith('/turns')) {
+          expect(jsonDecode(request.body)['reasoning_effort'],
+              configure ? 'high' : null);
+          turns.add(request.body);
+          if (turns.length == 1) {
+            if (configure) await firstReply.future;
+            return configure
+                ? http.Response(
+                    jsonEncode({
+                      'data': {
+                        'turn': {
+                          'id': 'another-turn',
+                          'session_id': sessionIds.last
+                        }
+                      }
+                    }),
+                    200)
+                : http.Response('response unavailable', 503);
+          }
+          data = {
+            'created': false,
+            'turn': {
+              'id': jsonDecode(request.body)['turn_id'],
+              'session_id': sessionIds.last
+            }
+          };
+        }
+        return http.Response(jsonEncode({'data': data}), 200,
+            headers: {'content-type': 'application/json'});
+      }));
+      await tester.pumpWidget(_TestApp(
+          home: HomeScreen(client: client),
+          onGenerateRoute: (settings) {
+            opened++;
+            return MaterialPageRoute<void>(
+                builder: (_) => const Scaffold(body: Text('Accepted session')));
+          }));
+      await tester.pumpAndSettle();
+      final draftField = find.descendant(of: find.byType(FirstWorkComposer), matching: find.byType(TextField));
+      await tester.enterText(draftField, 'Inspect layout');
+      await tester.pump();
+      if (configure) {
+        final settings = find.byKey(const Key('first-work-settings'));
+        await tester.ensureVisible(settings);
+        await tester.tap(settings);
+        await tester.pumpAndSettle();
+        await tester.enterText(
+            find.descendant(
+                of: find.byType(AlertDialog).last, matching: find.byType(TextField)),
+            'Layout check');
+        final effort = find.byKey(const Key('first-work-reasoning'));
+        await tester.ensureVisible(find.text('Codex').last);
+        await tester.tap(find.text('Codex').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('OpenCode').last);
+        await tester.pumpAndSettle();
+        expect(effort, findsNothing);
+        await tester.tap(find.text('OpenCode').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Codex').last);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(effort);
+        await tester.tap(effort);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('High').last);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+      }
+      expect(sessionIds, isEmpty);
+      expect(turns, isEmpty);
+      expect(tester.widget<TextField>(draftField).controller!.text,
+          'Inspect layout');
+      final send = find.widgetWithText(FilledButton, 'Send');
+      await tester.ensureVisible(send);
+      await tester.tap(send);
+      if (configure) {
+        await tester.pump();
+        expect(tester.widget<TextField>(draftField).readOnly, isTrue);
+        expect(opened, 0);
+        firstReply.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(sessionIds.single, startsWith('first-work-'));
+      expect(opened, 0);
+      expect(client.peekSessionById(sessionIds.single), isNull);
+      if (!configure) {
+        expect(jsonDecode(turns.single)['model'], 'preferred-model');
+        expect(jsonDecode(turns.single)['provider_id'], 'preferred');
+        appSettingsController.debugReplaceSettings(
+          appSettingsController.settings.copyWith(
+            lastSelectedProviderByProject: const {},
+            lastSelectedModelByProject: const {},
+          ),
+        );
+      }
+      expect(tester.widget<TextField>(draftField).controller!.text,
+          'Inspect layout');
+      final retry = find.widgetWithText(FilledButton, 'Retry');
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      expect(sessionIds.length, 2);
+      expect(sessionIds.first, sessionIds.last);
+      expect(turns.length, 2);
+      expect(turns.first, turns.last);
+    });
+  }
+
+  testWidgets('explicit rejection leaves first-work input editable',
+      (tester) async {
+    final creates = <Map>[];
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.method == 'POST') {
+        creates.add(jsonDecode(request.body) as Map);
+        return http.Response('{"error":"Invalid selection"}', 422);
+      }
+      return http.Response(
+          jsonEncode({
+            'data': [
+              {'id': 'codex', 'installed': true}
+            ]
+          }),
+          200);
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+        home: Scaffold(
+            body: FirstWorkComposer(
+                client: client,
+                projects: [
+                  ProjectSummary.fromJson(_projectJson(
+                      id: 'alpha',
+                      name: 'Alpha',
+                      updatedAt: '2026-05-05T11:00:00Z'))
+                ],
+                onAccepted: (_) => fail('Unexpected acceptance'),
+                onProjectAdded: (_) => fail('Unexpected project')))));
+    final field = find.byType(TextField);
+    final send = find.widgetWithText(FilledButton, 'Send');
+    for (final text in ['Inspect layout', 'Inspect mobile layout']) {
+      await tester.enterText(field, text);
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use this selection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Invalid selection'), findsOneWidget);
+      expect(tester.widget<TextField>(field).readOnly, isFalse);
+      expect(tester.widget<TextField>(field).controller!.text, text);
+    }
+    expect(
+        creates.map((body) => body['client_session_id']).toSet(), hasLength(2));
   });
 
   testWidgets('home opens projects from navigation', (tester) async {
@@ -155,245 +888,6 @@ void main() {
         containsAll(['Alpha', 'Beta']));
   });
 
-  testWidgets(
-      'home display supports every combination and persists after reload',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    final store = _MemoryAppSettingsStore();
-    appSettingsController.debugReplaceStore(store);
-    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
-      final dynamic data = request.url.path == '/workspace-agent'
-          ? {
-              'scope': {},
-              'tasks': [],
-              'selected_sessions': 0,
-              'cached_sessions': 0,
-              'running': false,
-              'errors': {}
-            }
-          : request.url.path.endsWith('/analyze')
-              ? {'running': false}
-              : [];
-      return http.Response(jsonEncode({'data': data}), 200,
-          headers: {'content-type': 'application/json'});
-    }));
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-        find.byKey(const Key('home-assistant-input')), 'Keep my home draft');
-    for (final width in [390.0, 1000.0, 1600.0]) {
-      tester.view.physicalSize = Size(width, 1100);
-      await tester.pumpAndSettle();
-      for (final mask in [7, 6, 5, 4, 3, 2, 1, 0, 7]) {
-        final settingsButton = find.byKey(const Key('home-display-settings'));
-        await tester.ensureVisible(settingsButton);
-        await tester.tap(settingsButton);
-        await tester.pumpAndSettle();
-        final switches = [
-          'home-show-main-agent',
-          'home-show-recent-sessions',
-          'home-show-recent-tasks'
-        ];
-        for (var index = 0; index < switches.length; index++) {
-          final toggle = find.byKey(Key(switches[index]));
-          if (tester.widget<SwitchListTile>(toggle).value !=
-              (mask & (1 << index) != 0)) {
-            await tester.tap(toggle);
-            await tester.pumpAndSettle();
-          }
-        }
-        await tester.tap(find.byKey(const Key('home-display-save')));
-        await tester.pumpAndSettle();
-        final main = find.byKey(const Key('home-main-agent-conversation'));
-        final sessions = find.byKey(const Key('home-recent-sessions'));
-        final tasks = find.byKey(const Key('home-agent-tasks'));
-        expect(main, mask & 1 != 0 ? findsOneWidget : findsNothing);
-        expect(sessions, mask & 2 != 0 ? findsOneWidget : findsNothing);
-        expect(tasks, mask & 4 != 0 ? findsOneWidget : findsNothing);
-        expect(find.byKey(const Key('home-restore-sections')),
-            mask == 0 ? findsOneWidget : findsNothing);
-        final persisted =
-            AppSettings.fromJson(jsonDecode((await store.read())!));
-        expect(persisted.homeShowMainAgent, mask & 1 != 0);
-        expect(persisted.homeShowRecentSessions, mask & 2 != 0);
-        expect(persisted.homeShowRecentTasks, mask & 4 != 0);
-        if (mask & 1 != 0) {
-          expect(
-              tester
-                  .widget<TextField>(
-                      find.byKey(const Key('home-assistant-input')))
-                  .controller!
-                  .text,
-              'Keep my home draft');
-        }
-        if (width == 1600 && mask == 7) {
-          expect(tester.getBottomLeft(main).dy,
-              lessThan(tester.getTopLeft(sessions).dy));
-          expect(tester.getTopLeft(sessions).dy, tester.getTopLeft(tasks).dy);
-          expect(tester.getTopLeft(sessions).dx,
-              lessThan(tester.getTopLeft(tasks).dx));
-          expect(tester.getSize(main).width,
-              greaterThan(tester.getSize(sessions).width));
-        }
-        if (width == 390 && mask == 7) {
-          expect(tester.getBottomLeft(main).dy,
-              lessThan(tester.getTopLeft(sessions).dy));
-          expect(tester.getBottomLeft(sessions).dy,
-              lessThan(tester.getTopLeft(tasks).dy));
-        }
-        expect(tester.takeException(), isNull);
-      }
-    }
-    await appSettingsController.save(appSettingsController.settings.copyWith(
-        homeShowMainAgent: false,
-        homeShowRecentSessions: true,
-        homeShowRecentTasks: false));
-    await tester.pumpWidget(const SizedBox());
-    appSettingsController.debugReplaceSettings(AppSettings.defaults());
-    await appSettingsController.load();
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('home-main-agent-conversation')), findsNothing);
-    expect(find.byKey(const Key('home-recent-sessions')), findsOneWidget);
-    expect(find.byKey(const Key('home-agent-tasks')), findsNothing);
-    await tester.tap(find.byKey(const Key('home-display-settings')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('home-show-main-agent')));
-    await tester.tap(find.text('Cancel'));
-    await tester.pumpAndSettle();
-    expect(appSettingsController.settings.homeShowMainAgent, isFalse);
-    await tester.pumpWidget(const SizedBox());
-    client.dispose();
-  });
-
-  testWidgets(
-      'home leads with main agent chat and links recent tasks to their source',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    String? openedRoute;
-    final session = _sessionJson(
-        id: 'session-1',
-        projectId: 'alpha',
-        title: 'Release conversation',
-        updatedAt: '2026-11-16T10:00:00Z');
-    final otherSession = _sessionJson(
-        id: 'session-2',
-        projectId: 'alpha',
-        title: 'Search conversation',
-        updatedAt: '2026-11-16T09:00:00Z');
-    Map<String, dynamic> task(String id, String sessionId, String title,
-            String status, String updatedAt) =>
-        {
-          'session_id': sessionId,
-          'project_id': 'alpha',
-          'session_title': sessionId == 'session-1'
-              ? 'Release conversation'
-              : 'Search conversation',
-          'updated_at': updatedAt,
-          'task': {
-            'id': id,
-            'title': title,
-            'summary': '',
-            'status': status,
-            'updated_at': updatedAt
-          },
-        };
-    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
-      dynamic data;
-      switch (request.url.path) {
-        case '/projects':
-          data = [
-            _projectJson(
-                id: 'alpha', name: 'Alpha', updatedAt: '2026-11-16T10:00:00Z')
-          ];
-        case '/v2/sessions':
-          data = [session, otherSession];
-        case '/v2/sessions/session-2':
-          return http.Response(jsonEncode({'session': otherSession}), 200,
-              headers: {'content-type': 'application/json'});
-        case '/workspace-agent/analyze':
-          data = {'running': false};
-        case '/workspace-agent':
-          data = {
-            'scope': {},
-            'selected_sessions': 2,
-            'cached_sessions': 2,
-            'running': false,
-            'errors': {},
-            'tasks': [
-              task('release', 'session-1', 'Review release', 'blocked',
-                  '2026-11-15T10:00:00Z'),
-              task('search', 'session-2', 'Search shipped', 'completed',
-                  '2026-11-16T11:00:00Z'),
-              {
-                ...task('archived', 'session-1', 'Archived work', 'pending',
-                    '2026-11-16T12:00:00Z'),
-                'archived': true
-              },
-            ]
-          };
-        default:
-          data = [];
-      }
-      return http.Response(jsonEncode({'data': data}), 200,
-          headers: {'content-type': 'application/json'});
-    }));
-    for (final width in [390.0, 1400.0]) {
-      tester.view.physicalSize = Size(width, 1000);
-      await tester.pumpWidget(_TestApp(
-          home: HomeScreen(client: client),
-          onGenerateRoute: (settings) {
-            openedRoute = settings.name;
-            return MaterialPageRoute<void>(
-                builder: (_) =>
-                    const Scaffold(body: Text('Source conversation')));
-          }));
-      await tester.pumpAndSettle();
-      final conversation =
-          find.byKey(const Key('home-main-agent-conversation'));
-      final tracking = find.byKey(const Key('home-agent-tasks'));
-      expect(conversation, findsOneWidget);
-      expect(find.byKey(const Key('home-assistant-input')), findsOneWidget);
-      expect(find.byKey(const Key('home-primary-sessions')), findsNothing);
-      expect(find.text('Assistant'), findsOneWidget);
-      expect(find.descendant(of: tracking, matching: find.text('Tasks')),
-          findsOneWidget);
-      expect(find.text('Review release'), findsOneWidget);
-      expect(find.text('Search shipped'), findsNothing);
-      expect(find.textContaining('Archived work'), findsNothing);
-      expect(find.text('Work progress'), findsNothing);
-      expect(find.text('Recently tracked'), findsNothing);
-      final statusFilter = find.byKey(const Key('home-task-status-filter'));
-      await tester.ensureVisible(statusFilter);
-      await tester.tap(statusFilter);
-      await tester.pumpAndSettle();
-      await tester.tap(find
-          .byKey(const ValueKey(('task-status-filter-option', 'completed'))));
-      await tester.pumpAndSettle();
-      expect(find.text('Search shipped'), findsOneWidget);
-      expect(find.text('Review release'), findsNothing);
-      expect(tester.getBottomLeft(conversation).dy,
-          lessThan(tester.getTopLeft(tracking).dy));
-      if (width >= 760) {
-        expect(tester.getSize(conversation).width,
-            greaterThan(tester.getSize(tracking).width));
-      }
-      expect(tester.takeException(), isNull);
-      await tester.ensureVisible(find.text('Search shipped'));
-      await tester.tap(find.text('Search shipped'));
-      await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Open conversation'));
-      await tester.tap(find.text('Open conversation'));
-      await tester.pumpAndSettle();
-      expect(openedRoute, AppRoutes.session('alpha', 'session-2'));
-      expect(find.text('Source conversation'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-    }
-    client.dispose();
-  });
-
   testWidgets('home mobile shows recent sessions before recent projects',
       (tester) async {
     final client = BridgeClient(
@@ -442,6 +936,8 @@ void main() {
                   projectId: 'alpha',
                   title: 'Session One',
                   updatedAt: '2026-05-05T11:30:00.000',
+                  preview:
+                      ':codex-file-citation{path="/tmp/drawing.pdf" purpose="output"}',
                 ),
               ],
             }),
@@ -453,10 +949,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final l10n = AppLocalizations.of(
       tester.element(find.byType(HomeScreen)),
@@ -465,6 +961,7 @@ void main() {
     final projectsTitle = find.text('Recent projects');
 
     expect(sessionsTitle, findsOneWidget);
+    expect(find.text('drawing.pdf'), findsOneWidget);
     expect(
       tester.getTopLeft(sessionsTitle).dy,
       lessThan(tester.getTopLeft(projectsTitle).dy),
@@ -528,10 +1025,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final searchField = find.byType(TextField).first;
     await tester.enterText(searchField, 'beta');
@@ -613,10 +1110,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final searchField = find.byType(TextField).first;
     await tester.enterText(searchField, 'match');
@@ -690,10 +1187,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final searchField = find.byKey(const Key('home-dashboard-search-field'));
     final featuredCard = find.byKey(const Key('home-history-projects'));
@@ -710,9 +1207,37 @@ void main() {
 
   testWidgets('home recent project row can start a new session directly',
       (tester) async {
+    tester.view.physicalSize = const Size(360, 640);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
     var projectRequests = 0;
+    final created = <Map<String, dynamic>>[];
+    String? sessionId;
+    const recorderChannel = MethodChannel('com.llfbandit.record/messages');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(recorderChannel, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(recorderChannel, null));
     final client = BridgeClient(
-      httpClient: _FakeHttpClient((request) async {
+      httpClient: MockClient((request) async {
+        http.Response data(Object value) => http.Response(
+            jsonEncode({'data': value}), 200,
+            headers: {'content-type': 'application/json'});
+        Map<String, Object?> newSession(String id) => _sessionJson(
+            id: id, projectId: 'alpha', title: 'New conversation',
+            updatedAt: '2026-05-05T11:30:00.000');
+        if (request.method == 'POST' && request.url.path == '/v2/sessions') {
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          created.add(payload);
+          final id = sessionId = payload['client_session_id'] as String;
+          return data(newSession(id));
+        }
+        if (sessionId != null && request.url.path == '/v2/sessions/$sessionId/state') {
+          return data({'session': {...newSession(sessionId!), 'version': 1},
+              'turns': [], 'cursor': 0});
+        }
+        if (sessionId != null && request.url.path == '/v2/sessions/$sessionId') {
+          return data({'session': newSession(sessionId!), 'diffs': []});
+        }
         if (request.method == 'GET' && request.url.path == '/projects') {
           projectRequests += 1;
           return http.Response(
@@ -781,10 +1306,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     await tester
         .ensureVisible(find.byKey(const Key('home-project-new-session-alpha')));
@@ -792,173 +1317,212 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(projectRequests, 1);
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.byType(TextField), findsAtLeastNWidgets(2));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('New conversation'), findsOneWidget);
+    expect(created.single['project_id'], 'alpha');
+    final draft = find.byKey(const Key('session-message-input'));
+    await tester.enterText(draft, 'Check mobile layout');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    await tester.pumpAndSettle();
+    final send = find.byKey(const Key('session-send-button'));
+    await tester.ensureVisible(send);
+    await tester.pumpAndSettle();
+    expect(send.hitTestable(), findsOneWidget);
+    expect(tester.getBottomLeft(send).dy, lessThanOrEqualTo(360));
+    expect(tester.widget<TextField>(draft).controller!.text,
+        'Check mobile layout');
+    Navigator.of(tester.element(draft)).pop();
+    await tester.pumpAndSettle();
+    expect(draft, findsNothing);
+    expect(client.peekSessionById(sessionId!), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 7));
+    client.dispose();
+  });
+
+  testWidgets('desktop filters paginate only matching sessions and distinguish no matches from first work', (tester) async {
+    tester.view.physicalSize = const Size(1440,900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const stamp = '2026-11-16T10:00:00Z';
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      final data = switch(request.url.path) {
+        '/projects' => [for(final id in ['Alpha','Beta']) _projectJson(id:id,name:id,updatedAt:stamp)],
+        '/v2/sessions' => [for(var index=0;index<8;index++)
+          {..._sessionJson(id:'s$index',projectId:'Alpha',title:'Work $index',updatedAt:'2026-11-16T10:0$index:00Z'),'app_created':index!=7}],
+        _ => [],
+      };
+      return http.Response(jsonEncode({'data':data}),200,headers:{'content-type':'application/json'});
+    }));
+    await tester.pumpWidget(_TestApp(home:HomeScreen(client:client,filterStore:_MemoryAppSettingsStore())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Session source')); await tester.pumpAndSettle();
+    await tester.tap(find.text('Omni Code').last); await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-work-s7')),findsNothing);
+    final more=find.byKey(const Key('home-view-more'));await tester.ensureVisible(more);await tester.tap(more);await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-work-s0')),findsOneWidget);expect(more,findsNothing);
+    final project=find.byTooltip('Project');await tester.ensureVisible(project);await tester.tap(project);await tester.pumpAndSettle();
+    await tester.tap(find.text('Beta').last);await tester.pumpAndSettle();
+    expect(find.text('No matching sessions'),findsOneWidget);expect(find.byType(FirstWorkComposer),findsNothing);expect(more,findsNothing);
+  });
+
+  testWidgets('mobile filters apply together, persist only for new home pages and clear independently', (tester) async {
+    tester.view.physicalSize = const Size(390,844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = _MemoryAppSettingsStore();
+    const stamp = '2026-11-16T10:00:00Z';
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      final data = switch(request.url.path) {
+        '/projects' => [for(final id in ['Alpha','Beta']) _projectJson(id:id,name:id,updatedAt:stamp)],
+        '/v2/sessions' => [for(final (title,id,app) in [('A native','Alpha',true),('B native','Beta',true),('B external','Beta',false)])
+          {..._sessionJson(id:title,projectId:id,title:title,updatedAt:stamp),'app_created':app}],
+        _ => [],
+      };
+      return http.Response(jsonEncode({'data':data}),200,headers:{'content-type':'application/json'});
+    }));
+    Widget page() => HomeScreen(client:client,filterStore:store);
+    await tester.pumpWidget(_TestApp(home:page()));
+    await tester.pumpAndSettle();
+    final navigator=Navigator.of(tester.element(find.byType(HomeScreen)));
+    Future<void> openPage() async {
+      unawaited(navigator.push(MaterialPageRoute<void>(builder:(_)=>page())));
+      await tester.pumpAndSettle();
+    }
+    await openPage();
+    final filter=find.byKey(const Key('home-filter-button'));
+    await tester.tap(filter); await tester.pumpAndSettle();
+    await tester.tap(find.text('Project')); await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last,'Bet'); await tester.pumpAndSettle();
+    await tester.tap(find.text('Beta').last); await tester.pumpAndSettle();
+    await tester.tap(find.text('Omni Code').last); await tester.tap(find.text('Apply')); await tester.pumpAndSettle();
+    expect(find.text('B native'),findsOneWidget); expect(find.text('B external'),findsNothing); expect(find.text('A native'),findsNothing);
+    await tester.tap(filter); await tester.pumpAndSettle(); await tester.tap(find.text('Reset')); await tester.tap(find.text('Cancel')); await tester.pumpAndSettle();
+    expect(find.text('B external'),findsNothing);
+    navigator.pop(); await tester.pumpAndSettle();
+    expect(find.text('A native'),findsOneWidget); expect(find.text('B external'),findsOneWidget);
+    await openPage(); expect(find.text('B external'),findsNothing); expect(find.text('A native'),findsNothing);
+    final sourceChip = tester.widgetList<InputChip>(find.byType(InputChip)).last;
+    sourceChip.onDeleted!(); await tester.pumpAndSettle();
+    expect(find.text('B external'),findsOneWidget); expect(find.text('A native'),findsNothing);
   });
 
   for (final width in [390.0, 1400.0]) {
-    for (final order in [
-      ['main', 'sessions', 'tasks'],
-      ['sessions', 'tasks', 'main'],
-      ['tasks', 'main', 'sessions'],
-    ]) {
+    for (final analysis in [true, false]) {
       testWidgets(
-          'home sections reveal independently in order $order at width $width',
+          'session rows and optional progress at width $width with analysis $analysis',
           (tester) async {
-        tester.view.physicalSize = Size(width, 1100);
+        tester.view.physicalSize = Size(width, 900);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        var gates = {
-          for (final section in [
-            'projects',
-            'profiles',
-            'main',
-            'sessions',
-            'tasks'
-          ])
-            section: Completer<void>()
-        };
-        final requested = <String>{};
-        Future<http.Response> respond(String section, dynamic data) async {
-          requested.add(section);
-          await gates[section]!.future;
-          return http.Response(jsonEncode({'data': data}), 200,
-              headers: {'content-type': 'application/json'});
-        }
-
+        appSettingsController.debugReplaceSettings(AppSettings.defaults()
+            .copyWith(
+                autoTaskAnalysisEnabled: analysis,
+                homeShowMainAgent: false,
+                homeShowRecentSessions: false,
+                homeShowRecentTasks: false));
+        final progress = Completer<http.Response>();
+        final reads = <String>[];
+        const stamp = '2026-11-16T10:00:00Z';
+        http.Response ok(Object data) =>
+            http.Response(jsonEncode({'data': data}), 200,
+                headers: {'content-type': 'application/json'});
         final client =
             BridgeClient(httpClient: _FakeHttpClient((request) async {
-          switch (request.url.path) {
-            case '/projects':
-              return respond('projects', [
-                _projectJson(
-                    id: 'project-1',
-                    name: 'Project One',
-                    updatedAt: '2026-11-16T10:00:00Z')
-              ]);
-            case '/v2/codex/profiles':
-              return respond('profiles', []);
-            case '/v2/sessions':
-              return respond('sessions', [
+          reads.add(request.url.path);
+          if (request.url.path == '/v2/sessions') {
+            return ok([
+              for (final id in ['a', 'b', 'c'])
                 _sessionJson(
-                    id: 'session-1',
-                    projectId: 'project-1',
-                    title: 'Ready conversation',
-                    updatedAt: '2026-11-16T10:00:00Z')
-              ]);
-            case '/settings':
-              return respond('main', {'model_providers': []});
-            case '/workspace-agent/model':
-              return respond('main', {'selection': null});
-            case '/workspace-agent/dispatch/settings':
-              return respond('main', {'agent': 'pi'});
-            case '/workspace-agent':
-              return respond('tasks', {
-                'scope': {},
-                'selected_sessions': 1,
-                'cached_sessions': 1,
-                'running': false,
-                'errors': {},
-                'chat': [],
-                'tasks': [
-                  {
-                    'session_id': 'session-1',
-                    'project_id': 'project-1',
-                    'session_title': 'Ready conversation',
-                    'task': {
-                      'id': 'task-1',
-                      'title': 'Ready task',
-                      'summary': 'Continue the work',
-                      'status': 'pending'
-                    }
-                  }
-                ]
-              });
-            default:
-              return http.Response(
-                  jsonEncode({
-                    'data': {'running': false}
-                  }),
-                  200);
+                    id: id,
+                    projectId: 'alpha',
+                    title: 'Session $id',
+                    updatedAt: stamp)
+            ]);
           }
+          if (request.url.path == '/projects') {
+            return ok(
+                [_projectJson(id: 'alpha', name: 'Alpha', updatedAt: stamp)]);
+          }
+          if (request.url.path == '/workspace-agent') return progress.future;
+          return ok([]);
         }));
         await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 50));
-        expect(requested,
-            containsAll(['projects', 'profiles', 'main', 'sessions', 'tasks']));
-        const skeletonKeys = {
-          'main': 'home-main-agent-skeleton',
-          'sessions': 'home-recent-skeleton',
-          'tasks': 'home-tasks-skeleton',
-        };
-        for (final key in skeletonKeys.values) {
-          expect(find.byKey(Key(key)), findsOneWidget);
-        }
-        expect(find.byType(CircularProgressIndicator), findsNothing);
-        final main = find.byKey(const Key('home-main-agent-conversation'));
-        final sessions = find.byKey(const Key('home-recent-sessions'));
-        final tasks = find.byKey(const Key('home-agent-tasks'));
-        expect(tester.getBottomLeft(main).dy,
-            lessThan(tester.getTopLeft(sessions).dy));
-        if (width > 760) {
-          expect(find.byType(DesktopNavigationSidebar), findsOneWidget);
-          expect(tester.getTopLeft(sessions).dy, tester.getTopLeft(tasks).dy);
-        } else {
-          expect(tester.getTopLeft(sessions).dy,
-              lessThan(tester.getTopLeft(tasks).dy));
-        }
-        final ready = <String>{};
-        for (final section in order) {
-          gates[section]!.complete();
-          ready.add(section);
-          await tester.pumpAndSettle();
-          for (final entry in skeletonKeys.entries) {
-            expect(find.byKey(Key(entry.value)),
-                ready.contains(entry.key) ? findsNothing : findsOneWidget);
-          }
-          expect(find.byKey(const Key('home-assistant-input')),
-              ready.contains('main') ? findsOneWidget : findsNothing);
-          expect(find.text('Ready conversation'),
-              ready.contains('sessions') ? findsOneWidget : findsNothing);
-          expect(find.text('Ready task'),
-              ready.contains('tasks') ? findsOneWidget : findsNothing);
-          expect(tester.takeException(), isNull);
-        }
-        // Project and profile metadata are still pending after all three panes are usable.
-        expect(gates['projects']!.isCompleted, isFalse);
-        expect(gates['profiles']!.isCompleted, isFalse);
-        await tester.enterText(
-            find.byKey(const Key('home-assistant-input')), 'Keep this draft');
-        gates['projects']!.complete();
-        gates['profiles']!.complete();
         await tester.pumpAndSettle();
-        // Refreshes retain ready content while each request completes again.
-        gates = {for (final section in gates.keys) section: Completer<void>()};
-        final refresh = find.descendant(
-            of: sessions, matching: find.byIcon(Icons.refresh_rounded));
-        await tester.ensureVisible(refresh);
-        await tester.tap(refresh);
-        await tester.pump(const Duration(milliseconds: 50));
-        for (final key in skeletonKeys.values) {
-          expect(find.byKey(Key(key)), findsNothing);
+        expect(find.text('Session a'), findsOneWidget);
+        expect(find.text('Session b'), findsOneWidget);
+        final homeInput = find.byKey(const Key('home-assistant-input'));
+        expect(homeInput, findsOneWidget);
+        if (width < 900) {
+          expect(tester.widget<TextField>(homeInput).textInputAction, TextInputAction.newline);
+          expect(find.byKey(const Key('home-assistant-attach')), findsOneWidget);
         }
-        expect(find.text('Ready conversation'), findsOneWidget);
-        expect(find.text('Ready task'), findsOneWidget);
-        expect(
-            tester
-                .widget<TextField>(
-                    find.byKey(const Key('home-assistant-input')))
-                .controller!
-                .text,
-            'Keep this draft');
-        for (final gate in gates.values) {
-          gate.complete();
-        }
+        expect(reads.where((path) => path == '/workspace-agent').length,
+            analysis ? 1 : 0);
+        progress.complete(ok({
+          'scope': {},
+          'selected_sessions': 2,
+          'cached_sessions': 2,
+          'tasks': [
+            for (final (project, evidenceStamp) in [
+              ('other', stamp),
+              ('alpha', '2026-11-15T10:00:00Z')
+            ])
+              {
+                'session_id': 'a',
+                'project_id': project,
+                'updated_at': evidenceStamp,
+                'task': {
+                  'id': 'late-edit',
+                  'title': 'Edited task',
+                  'summary': 'Unrelated or superseded evidence',
+                  'updated_at': '2026-11-17T10:00:00Z',
+                  'status': 'active'
+                }
+              },
+            for (final id in ['a', 'b'])
+              {
+                'session_id': id,
+                'project_id': 'alpha',
+                'updated_at': id == 'b' && width == 390 ? '2026-11-15T10:00:00Z' : stamp,
+                'stale': id == 'b' && width != 390,
+                'task': {
+                  'id': 'task-$id',
+                  'title': id == 'b' ? 'Review layout' : 'Implement layout',
+                  'summary': 'Summary $id',
+                  'status': 'in_progress'
+                }
+              },
+            {
+              'session_id': 'a', 'project_id': 'alpha', 'updated_at': stamp,
+              'task': {'id': 'last', 'title': 'Finished work', 'summary': '',
+                'updated_at': stamp, 'status': 'completed'}
+            },
+            for (final day in [15, 14])
+              {
+                'session_id': 'c', 'project_id': 'alpha', 'updated_at': stamp,
+                'task': {'id': 'done-$day', 'title': 'Completed on $day',
+                  'summary': '', 'completed_at': '2026-11-${day}T09:00:00Z',
+                  'status': 'completed'}
+              }
+          ]
+        }));
         await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-        client.dispose();
+        expect(find.textContaining('Summary a'),
+            analysis ? findsOneWidget : findsNothing);
+        expect(find.textContaining('Summary b'), findsNothing);
+        expect(find.textContaining('Unrelated or superseded evidence'),
+            findsNothing);
+        expect(find.text('Implement layout'), findsNothing);
+        expect(find.text('Session a'), findsOneWidget);
+        expect(find.text('Session b'), findsOneWidget);
+        expect(find.text('Review layout'), findsNothing);
+        expect(find.text('Finished work'), findsNothing);
+        expect(find.text('Completed on 15'), findsNothing);
+        expect(find.text('Session c'), findsOneWidget);
+        expect(find.text('Completed on 14'), findsNothing);
+        expect(reads.where((path) => path.endsWith('/analyze')), isEmpty);
+        expect(find.byKey(const Key('home-display-settings')), findsNothing);
       });
     }
   }
@@ -1004,10 +1568,9 @@ void main() {
       expect(find.byKey(Key(key)), findsNothing);
     }
     final l10n = AppLocalizations.of(tester.element(find.byType(HomeScreen)))!;
-    expect(find.byKey(const Key('home-assistant-input')), findsOneWidget);
+    expect(find.byKey(const Key('home-assistant-input')), findsNothing);
     expect(find.text(l10n.noSessionsYet), findsOneWidget);
-    expect(find.text('Nothing pending. A little space for your next idea.'),
-        findsOneWidget);
+    expect(find.text('Add your first project'), findsNothing);
     expect(find.textContaining('project catalog unavailable'), findsOneWidget);
     profiles.complete(http.Response(jsonEncode({'data': []}), 200));
     await tester.pumpAndSettle();
@@ -1053,15 +1616,23 @@ void main() {
     expect(find.byType(SettingsScreen), findsOneWidget);
   });
 
-  testWidgets('saving a new bridge connects and returns home for authorization',
+  testWidgets('saving a new Bridge returns home with the submitted request',
       (tester) async {
     const nextUrl = 'http://10.0.0.8:8787';
-    var newBridgeRequests = 0;
+    var submissions = 0;
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
+        if (request.url.origin == nextUrl) {
+          if (request.url.path == '/health') {
+            return http.Response('{"ok":true,"service":"omni-code-bridge"}', 200);
+          }
+          if (request.url.path.startsWith('/client-auth/requests')) {
+            if (request.method == 'POST') submissions++;
+            return http.Response('{"data":{"request_id":"new-request","status":"pending"}}', 200);
+          }
+        }
         if (request.url.path == '/projects') {
           if (request.url == Uri.parse('$nextUrl/projects')) {
-            newBridgeRequests++;
             return http.Response('unauthorized', 401);
           }
           throw http.ClientException('bridge unavailable');
@@ -1095,28 +1666,38 @@ void main() {
     await tester.tap(find.text(l10n.changeBridge));
     await tester.pumpAndSettle();
 
+    final category = find.byKey(const ValueKey('settings-category-connection'));
+    await tester.ensureVisible(category);
+    await tester.tap(category);
+    await tester.pumpAndSettle();
+    final addressEntry = find.byKey(const Key('settings-direct-address-entry'));
+    await tester.ensureVisible(addressEntry);
+    await tester.tap(addressEntry);
+    await tester.pumpAndSettle();
     final bridgeUrl = find.byKey(const Key('settings-bridge-url'));
     await tester.ensureVisible(bridgeUrl);
     await tester.enterText(bridgeUrl, nextUrl);
     await tester.ensureVisible(find.text(l10n.save));
     await tester.tap(find.text(l10n.save));
     await tester.pumpAndSettle();
+    expect(submissions, 0);
+    final confirmation = find.descendant(of: find.byType(AlertDialog), matching: find.byType(FilledButton));
+    expect(find.text(l10n.directSubmitRequest), findsWidgets);
+    await tester.tap(confirmation);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
-    expect(newBridgeRequests, 1);
+    expect(submissions, 1);
     expect(appSettingsController.settings.bridgeUrl, nextUrl);
+    expect(appSettingsController.settings.pendingClientAuthRequestId, 'new-request');
     expect(find.byType(SettingsScreen), findsNothing);
-    expect(find.text(l10n.authorizeThisDevice), findsOneWidget);
-    final connectBridgeField = find.byType(TextField).first;
-    expect(
-      tester.widget<TextField>(connectBridgeField).controller?.text,
-      nextUrl,
-    );
+    expect(find.text(l10n.waitingApprovalTitle), findsOneWidget);
     expect(find.textContaining('Failed to save settings'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets(
-      'home focuses on main agent chat and preserves drafts through history',
+  testWidgets('desktop keeps assistant draft when returning from history',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1;
@@ -1165,21 +1746,15 @@ void main() {
 
     expect(find.byType(DesktopNavigationSidebar), findsOneWidget);
     expect(find.byKey(const Key('home-navigation-button')), findsNothing);
-    expect(
-        find.byKey(const Key('home-main-agent-conversation')), findsOneWidget);
-    expect(find.byKey(const Key('home-agent-tasks')), findsOneWidget);
+    expect(find.byKey(const Key('home-main-agent-conversation')), findsNothing);
+    expect(find.byKey(const Key('home-agent-tasks')), findsNothing);
     expect(find.byKey(const Key('home-assistant-input')), findsOneWidget);
     expect(find.text('Recent projects'), findsNothing);
     expect(find.text('Session One'), findsOneWidget);
     await tester.enterText(
         find.byKey(const Key('home-assistant-input')), 'Keep this draft');
-    await _openHistory(tester);
-    expect(find.byType(DesktopNavigationSidebar), findsOneWidget);
-    expect(find.text('Session One'), findsOneWidget);
-    await tester.tap(find.byKey(const Key('home-history-button')));
-    await tester.pumpAndSettle();
-    expect(
-        find.byKey(const Key('home-main-agent-conversation')), findsOneWidget);
+    expect(find.byKey(const Key('home-history-button')), findsNothing);
+    expect(find.byKey(const Key('home-main-agent-conversation')), findsNothing);
     expect(find.text('Session One'), findsOneWidget);
     expect(
         tester
@@ -1386,10 +1961,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     expect(find.text('Session 7'), findsOneWidget);
     expect(find.text('Session 6'), findsOneWidget);
@@ -1459,10 +2034,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final l10n = AppLocalizations.of(
       tester.element(find.byType(HomeScreen)),
@@ -1516,10 +2091,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final l10n = AppLocalizations.of(
       tester.element(find.byType(HomeScreen)),
@@ -1591,11 +2166,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      _TestApp(home: HomeScreen(client: client, now: now.call)),
+      _TestApp(home: HomeScreen(history: true, client: client, now: now.call)),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     expect(sessionsRequestCount, 1);
     expect(find.text('Session 1'), findsOneWidget);
@@ -1656,10 +2231,10 @@ void main() {
       }),
     );
 
-    await tester.pumpWidget(_TestApp(home: HomeScreen(client: client)));
+    await tester.pumpWidget(_TestApp(home: HomeScreen(history: true, client: client)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     final l10n = AppLocalizations.of(
       tester.element(find.byType(HomeScreen)),
@@ -1731,11 +2306,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      _TestApp(home: HomeScreen(client: client, now: now.call)),
+      _TestApp(home: HomeScreen(history: true, client: client, now: now.call)),
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
+    await tester.pumpAndSettle();
 
     expect(sessionsRequestCount, 1);
     expect(find.text('Session 1'), findsOneWidget);
@@ -1778,7 +2353,7 @@ void main() {
                 _sessionJson(
                   id: 'session-a',
                   projectId: 'project-1',
-                  title: 'Session A',
+                  title: '根据 https://github.com/example/mobile.git',
                   updatedAt: '2026-05-05T13:00:00.000',
                   preview: 'Latest',
                 ),
@@ -1815,10 +2390,10 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    await _openHistory(tester);
-
-    await tester.ensureVisible(find.text('Session A'));
-    await tester.tap(find.text('Session A'));
+    expect(find.text('根据 https://github.com/example/mobile.git'), findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('根据 https://github.com/example/mobile.git'));
+    await tester.tap(find.text('根据 https://github.com/example/mobile.git'));
     await tester.pumpAndSettle();
 
     expect(pushedSessionRouteName, AppRoutes.session('project-1', 'session-a'));
@@ -1828,6 +2403,9 @@ void main() {
   testWidgets('home shows connect state before requesting authorization',
       (tester) async {
     const requestId = '9c509a93-e16f-476a-9c7e-dec7ca3dcd23';
+    appSettingsController.debugReplaceSettings(
+      AppSettings.defaults().copyWith(bridgeUrl: 'http://10.0.0.8:8787'),
+    );
     var registerRequestCount = 0;
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
@@ -1871,6 +2449,8 @@ void main() {
         find.widgetWithText(FilledButton, l10n.authorizeThisDevice);
     await tester.ensureVisible(authorizeButton);
     await tester.tap(authorizeButton);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
 
     expect(registerRequestCount, 1);
@@ -1931,7 +2511,8 @@ void main() {
     await tester.ensureVisible(authorizeButton);
     await tester.tap(authorizeButton);
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
     expect(
       appSettingsController.settings.bridgeUrl,
@@ -2012,6 +2593,7 @@ void main() {
 
     appSettingsController.debugReplaceSettings(
       AppSettings.defaults().copyWith(
+        bridgeUrl: 'http://10.0.0.8:8787',
         bridgeToken: '',
         pendingClientAuthRequestId: pendingRequestId,
       ),
@@ -2070,7 +2652,8 @@ void main() {
         find.widgetWithText(OutlinedButton, l10n.waitingApprovalRequestAgain);
     tester.widget<OutlinedButton>(requestAgainButton).onPressed!.call();
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
 
     expect(registerRequestCount, 1);
     expect(
@@ -2107,6 +2690,7 @@ void main() {
     );
     appSettingsController.debugReplaceSettings(
       AppSettings.defaults().copyWith(
+        bridgeUrl: 'http://10.0.0.8:8787',
         pendingClientAuthRequestId: pendingRequestId,
       ),
     );
@@ -2126,12 +2710,6 @@ void main() {
     expect(find.text(l10n.connectWelcomeTitle), findsOneWidget);
     expect(find.text(l10n.authorizeThisDevice), findsOneWidget);
   });
-}
-
-Future<void> _openHistory(WidgetTester tester) async {
-  await tester.ensureVisible(find.byKey(const Key('home-history-button')));
-  await tester.tap(find.byKey(const Key('home-history-button')));
-  await tester.pumpAndSettle();
 }
 
 class _TestApp extends StatelessWidget {
@@ -2171,6 +2749,13 @@ class _MemoryAppSettingsStore implements AppSettingsStore {
   Future<void> write(String value) async {
     _value = value;
   }
+}
+
+class _RemoteHomeBridgeClient extends BridgeClient {
+  _RemoteHomeBridgeClient({super.httpClient});
+
+  @override
+  String? get relayHostOrigin => null;
 }
 
 class _FakeNow {
@@ -2293,6 +2878,23 @@ class _FakeProjectDetailScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+class _DraftSpeech implements SpeechInputService {
+  void Function(String, bool)? result;
+  @override
+  Future<bool> initialize(
+          {void Function(String)? onStatus,
+          void Function(String, bool)? onError}) async =>
+      true;
+  @override
+  Future<void> startListening(
+      {required void Function(String, bool) onResult, String? localeId}) async {
+    result = onResult;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 class _FakeHttpClient extends http.BaseClient {

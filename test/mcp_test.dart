@@ -218,6 +218,40 @@ void main() {
     expect(client.servers['fixture']['args'], ['changed.py']);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets('mobile MCP editor verifies a lost save and keeps the draft',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 730);
+    addTearDown(tester.view.reset);
+    final client = _McpClient()..loseSaveResponse = true;
+    addTearDown(client.dispose);
+    await tester.pumpWidget(
+        MaterialApp(home: McpServersScreen(client: client, profileId: 'work')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('mcp-add-server')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Profile · work'), findsOneWidget);
+    await tester.enterText(
+        find.byKey(const Key('mcp-server-name')), 'another');
+    final config = find.byKey(const Key('mcp-server-config'));
+    const draft = '{"enabled":true,"url":"https://example.test/mcp"}';
+    await tester.enterText(config, draft);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 290);
+    await tester.pumpAndSettle();
+    final save = find.byKey(const Key('mcp-save-server'));
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Your draft is still here'), findsOneWidget);
+    expect(tester.widget<TextField>(config).controller?.text, draft);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(client.saved, hasLength(1));
+    expect(config, findsNothing);
+    expect(find.text('another'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('MCP config is usable while connection status is pending',
       (tester) async {
     final gate = Completer<void>();
@@ -267,6 +301,7 @@ void main() {
 
 class _McpClient extends BridgeClient {
   bool runtimeUnavailable = false;
+  bool loseSaveResponse = false;
   Completer<void>? statusGate;
   Map<String, dynamic>? chatRuntime;
   final saved = <Map<String, dynamic>>[];
@@ -293,7 +328,7 @@ class _McpClient extends BridgeClient {
     if (path == 'config') {
       return {
         'servers': Map<String, dynamic>.from(servers),
-        'revision': 'revision-1'
+        'revision': 'revision-${1 + saved.length}'
       };
     }
     if (path == 'status' || path == 'inventory') {
@@ -322,6 +357,7 @@ class _McpClient extends BridgeClient {
     if (path.startsWith('servers/') && method == 'PUT') {
       saved.add({'profile': profileId, 'body': body});
       servers[path.substring('servers/'.length)] = body!['config'];
+      if (loseSaveResponse) throw http.ClientException('Response lost');
       return {'servers': servers, 'revision': 'revision-2'};
     }
     throw StateError('Unexpected MCP request: $method $path');

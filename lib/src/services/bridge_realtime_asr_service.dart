@@ -1,18 +1,20 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'dart:math';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../l10n/current_l10n.dart';
 import '../plugins/speech_plugin_models.dart';
 import '../plugins/speech_plugin_registry.dart';
 import '../settings/app_settings.dart';
 import '../relay/relay_settings.dart';
+import 'local_vad_types.dart';
 import 'realtime_socket.dart';
+import 'speech_upload_filter.dart';
+import 'volcengine_sauc_protocol.dart';
 import 'realtime_socket_io.dart'
     if (dart.library.html) 'realtime_socket_web.dart' as transport;
 export 'realtime_socket.dart';
@@ -97,21 +99,32 @@ class BridgeRealtimeAsrService {
   BridgeRealtimeAsrService({
     BridgeClient? client,
     BridgeRealtimeWebSocketConnector? connector,
+    Future<LocalVadBackend?> Function()? vadBackendFactory,
   })  : _client = client ?? bridgeClient,
-        _connector = connector ?? _defaultConnector;
+        _connector = connector ?? _defaultConnector,
+        _vadBackendFactory = vadBackendFactory;
 
   final BridgeClient _client;
   final BridgeRealtimeWebSocketConnector _connector;
+  final Future<LocalVadBackend?> Function()? _vadBackendFactory;
 
   BridgeRealtimeSocket? _socket;
   StreamSubscription<dynamic>? _socketSubscription;
   StreamSubscription<Uint8List>? _audioSubscription;
+  StreamSubscription<void>? _filteredCapture;
+  Completer<void>? _filteredCaptureDone;
+  Completer<void>? _filteredTurnDone;
+  bool _filteredTurnFinishing = false;
   Completer<void>? _startCompleter;
   bool _awaitingConfiguredSession = false;
   bool _running = false;
   bool _connected = false;
+  int _connectionGeneration = 0;
   SpeechPluginManifest? _activeRealtimePluginManifest;
   SpeechPluginCapabilityConfig? _activeRealtimePluginConfig;
+  String? _dashScopeTaskId;
+  bool _dashScopeFinishing = false;
+  int _dashScopeLastFinalSentence = 0;
 
   /// Cached websocket path from a previous successful descriptor fetch.
   /// Allows skipping the HTTP readiness check on subsequent starts.
@@ -140,12 +153,16 @@ class BridgeRealtimeAsrService {
       throw StateError('Bridge realtime ASR is already running.');
     }
 
+    final generation = ++_connectionGeneration;
     _running = true;
     _connected = false;
     _awaitingConfiguredSession = config != null;
     _startCompleter = Completer<void>();
     _activeRealtimePluginManifest = null;
     _activeRealtimePluginConfig = null;
+    _dashScopeTaskId = null;
+    _dashScopeFinishing = false;
+    _dashScopeLastFinalSentence = 0;
 
     try {
       final selectedRealtimePlugin =
@@ -156,11 +173,25 @@ class BridgeRealtimeAsrService {
       _activeRealtimePluginConfig = selectedRealtimePlugin == null
           ? null
           : _resolvedRealtimePluginConfig(selectedRealtimePlugin.manifest);
+      if (_activeRealtimePluginConfig?.eventMap['protocol'] ==
+          dashScopeRealtimeAsrProtocol) {
+        if (kIsWeb) {
+          throw UnsupportedError(
+              'Qwen live transcription requires the native app.');
+        }
+        _dashScopeTaskId = _uuidV4();
+      }
 
+      final sampleRate = config?.sampleRateHz ?? 16000;
+      final trimSilence = appSettingsController.settings.trimAsrSilence &&
+          (config?.channels ?? 1) == 1 &&
+          (sampleRate == 16000 || sampleRate == 24000);
       // Fast path: if we have a cached websocket path from a previous
       // successful start, try connecting directly without the HTTP
       // readiness check. On failure, fall through to the full flow.
-      if (_cachedWebsocketPath != null && selectedRealtimePlugin == null) {
+      if (!trimSilence &&
+          _cachedWebsocketPath != null &&
+          selectedRealtimePlugin == null) {
         debugPrint(
           '[bridge-realtime-asr] fast path: connecting with cached path '
           '$_cachedWebsocketPath',
@@ -168,6 +199,7 @@ class BridgeRealtimeAsrService {
         try {
           await _connectWebSocket(
             _cachedWebsocketPath!,
+            generation: generation,
             audioStream: audioStream,
             onUtterance: onUtterance,
             onSpeechStarted: onSpeechStarted,
@@ -177,6 +209,7 @@ class BridgeRealtimeAsrService {
           );
           return;
         } catch (error) {
+          if (generation != _connectionGeneration) rethrow;
           debugPrint(
             '[bridge-realtime-asr] fast path failed ($error), '
             'falling back to full check',
@@ -184,6 +217,7 @@ class BridgeRealtimeAsrService {
           _cachedWebsocketPath = null;
           // Reset state for the fallback attempt.
           await _cleanupSocket();
+          if (generation != _connectionGeneration) rethrow;
           _startCompleter = Completer<void>();
           _connected = false;
           _awaitingConfiguredSession = config != null;
@@ -192,6 +226,9 @@ class BridgeRealtimeAsrService {
 
       // Full flow: HTTP readiness check + WebSocket connect.
       final descriptor = await _getRealtimeDescriptor();
+      if (generation != _connectionGeneration) {
+        throw StateError('Realtime ASR was cancelled.');
+      }
       final sessionDefaults =
           descriptor['session_defaults'] as Map<String, dynamic>? ??
               const <String, dynamic>{};
@@ -212,10 +249,24 @@ class BridgeRealtimeAsrService {
 
       final websocketPath =
           descriptor['websocket_path'] as String? ?? _defaultWebsocketPath;
-      _cachedWebsocketPath = websocketPath;
+      if (selectedRealtimePlugin == null) _cachedWebsocketPath = websocketPath;
 
+      if (trimSilence) {
+        _listenForSpeech(
+          websocketPath,
+          generation: generation,
+          audioStream: audioStream,
+          onUtterance: onUtterance,
+          onSpeechStarted: onSpeechStarted,
+          onWakeWordDetected: onWakeWordDetected,
+          onError: onError,
+          config: config,
+        );
+        return;
+      }
       await _connectWebSocket(
         websocketPath,
+        generation: generation,
         audioStream: audioStream,
         onUtterance: onUtterance,
         onSpeechStarted: onSpeechStarted,
@@ -224,33 +275,168 @@ class BridgeRealtimeAsrService {
         config: config,
       );
     } catch (_) {
-      _running = false;
-      _connected = false;
-      _awaitingConfiguredSession = false;
-      await _cleanupSocket();
+      if (generation == _connectionGeneration) {
+        _running = false;
+        _connected = false;
+        _awaitingConfiguredSession = false;
+        await _cleanupSocket();
+      }
       rethrow;
     }
   }
 
-  /// Establishes a WebSocket connection, sets up listeners, sends config,
-  /// and waits for the session to become ready.
-  Future<void> _connectWebSocket(
+  void _listenForSpeech(
     String websocketPath, {
+    required int generation,
     required Stream<Uint8List> audioStream,
     required void Function(BridgeRealtimeAsrUtterance utterance) onUtterance,
     void Function()? onSpeechStarted,
     void Function(String keyword)? onWakeWordDetected,
     void Function(String error)? onError,
     BridgeRealtimeAsrConfig? config,
+  }) {
+    // Snapshot the route while settings tests still have their temporary
+    // plugin and credentials selected. The socket opens when speech starts.
+    final uri = _webSocketUri(websocketPath);
+    final headers = _headers();
+    final isVolcengine = _usesVolcengineSaucProtocol;
+    final volcengineRequest =
+        isVolcengine ? _buildVolcengineSaucFullClientRequest(config) : null;
+    final isDashScope = _dashScopeTaskId != null;
+    StreamController<Uint8List>? turn;
+
+    bool isCurrent() => generation == _connectionGeneration && _running;
+
+    void fail(Object error) {
+      if (!isCurrent()) return;
+      unawaited(cancel());
+      onError?.call(error.toString());
+    }
+
+    Future<void> endTurn() async {
+      final audio = turn;
+      final done = _filteredTurnDone;
+      if (audio == null || done == null) return;
+      turn = null;
+      // Closing this stream sends the protocol's finish or commit message.
+      await audio.close();
+      await done.future.timeout(const Duration(seconds: 5), onTimeout: () {});
+      if (!isCurrent()) return;
+      _filteredTurnDone = null;
+      _filteredTurnFinishing = false;
+      _connected = false;
+      await _cleanupSocket();
+    }
+
+    _filteredCaptureDone = Completer<void>();
+    _filteredCapture = SpeechUploadFilter.stream(
+      audioStream,
+      sampleRate: config?.sampleRateHz ?? 16000,
+      backendFactory: _vadBackendFactory,
+    ).asyncMap<void>((chunk) async {
+      if (!isCurrent()) return;
+      if (chunk.bytes.isNotEmpty) {
+        if (turn == null) {
+          onSpeechStarted?.call();
+          if (!isCurrent()) return;
+          final audio = turn = StreamController<Uint8List>();
+          _filteredTurnDone = Completer<void>();
+          _startCompleter = Completer<void>();
+          _awaitingConfiguredSession = config != null;
+          _dashScopeTaskId = isDashScope ? _uuidV4() : null;
+          _dashScopeFinishing = false;
+          _dashScopeLastFinalSentence = 0;
+          final turnHeaders = {...headers};
+          if (isVolcengine) {
+            final requestId = _uuidV4();
+            turnHeaders['X-Api-Request-Id'] = requestId;
+            turnHeaders['X-Api-Connect-Id'] = requestId;
+          }
+          await _connectWebSocket(
+            websocketPath,
+            generation: generation,
+            audioStream: audio.stream,
+            onUtterance: (utterance) {
+              if (!isDashScope &&
+                  !isVolcengine &&
+                  utterance.isFinal &&
+                  _filteredTurnFinishing) {
+                _completeFilteredTurn();
+              }
+              onUtterance(utterance);
+            },
+            onWakeWordDetected: onWakeWordDetected,
+            onError: fail,
+            config: config,
+            uri: uri,
+            headers: turnHeaders,
+            volcengineRequest: volcengineRequest,
+          );
+        }
+        if (!isCurrent()) return;
+        turn!.add(chunk.bytes);
+      }
+      if (chunk.endsUtterance) await endTurn();
+    }).listen(null, onError: fail, onDone: () async {
+      await endTurn();
+      if (isCurrent()) await cancel();
+    });
+  }
+
+  void _completeFilteredTurn() {
+    final done = _filteredTurnDone;
+    if (done != null && !done.isCompleted) done.complete();
+  }
+
+  /// Establishes a WebSocket connection, sets up listeners, sends config,
+  /// and waits for the session to become ready.
+  Future<void> _connectWebSocket(
+    String websocketPath, {
+    required int generation,
+    required Stream<Uint8List> audioStream,
+    required void Function(BridgeRealtimeAsrUtterance utterance) onUtterance,
+    void Function()? onSpeechStarted,
+    void Function(String keyword)? onWakeWordDetected,
+    void Function(String error)? onError,
+    BridgeRealtimeAsrConfig? config,
+    Uri? uri,
+    Map<String, dynamic>? headers,
+    Uint8List? volcengineRequest,
   }) async {
-    final socket = await _connector(
-      _webSocketUri(websocketPath),
-      headers: _headers(),
+    final dashScopeTaskId = _dashScopeTaskId;
+    final connection = _connector(
+      uri ?? _webSocketUri(websocketPath),
+      headers: headers ?? _headers(),
     );
+    final socket =
+        await connection.timeout(const Duration(seconds: 12), onTimeout: () {
+      unawaited(connection
+          .then((lateSocket) => lateSocket.close())
+          .catchError((Object _) {}));
+      throw TimeoutException('Realtime ASR WebSocket connection timed out.');
+    });
+    if (generation != _connectionGeneration) {
+      await socket.close();
+      throw StateError('Realtime ASR was cancelled.');
+    }
 
     _socket = socket;
+    final ready = _startCompleter!.future;
     _socketSubscription = socket.messages.listen(
       (message) {
+        if (generation != _connectionGeneration || !_running) return;
+        if (dashScopeTaskId != null) {
+          if (message is String) {
+            _handleDashScopeMessage(
+              message,
+              dashScopeTaskId,
+              onUtterance: onUtterance,
+              onSpeechStarted: onSpeechStarted,
+              onError: onError,
+            );
+          }
+          return;
+        }
         if (_usesVolcengineSaucProtocol) {
           _handleVolcengineSaucMessage(
             message,
@@ -271,6 +457,11 @@ class BridgeRealtimeAsrService {
         );
       },
       onError: (Object error, StackTrace stackTrace) {
+        if (generation != _connectionGeneration || !_running) return;
+        if (dashScopeTaskId != null) {
+          _failDashScopeTask(error.toString(), onError);
+          return;
+        }
         debugPrint('[bridge-realtime-asr] websocket error: $error');
         if (!_startCompleterCompleted) {
           _startCompleter?.completeError(error, stackTrace);
@@ -278,6 +469,19 @@ class BridgeRealtimeAsrService {
         onError?.call('$error');
       },
       onDone: () {
+        if (generation != _connectionGeneration || !_running) return;
+        if (_filteredTurnFinishing) {
+          _completeFilteredTurn();
+          return;
+        }
+        if (_filteredTurnDone != null && dashScopeTaskId == null) {
+          onError?.call('Realtime ASR disconnected while transcribing.');
+          return;
+        }
+        if (dashScopeTaskId != null) {
+          _failDashScopeTask('Qwen transcription connection closed.', onError);
+          return;
+        }
         debugPrint('[bridge-realtime-asr] websocket closed');
         _running = false;
         _connected = false;
@@ -287,28 +491,40 @@ class BridgeRealtimeAsrService {
 
     _audioSubscription = audioStream.listen(
       (bytes) {
-        if (!_running || !_connected) {
+        if (generation != _connectionGeneration ||
+            !_running ||
+            !_connected ||
+            _dashScopeFinishing) {
           return;
         }
         if (_usesVolcengineSaucProtocol) {
-          _socket?.add(_buildVolcengineSaucAudioRequest(bytes));
+          _socket?.add(encodeSaucAudio(bytes));
         } else {
           _socket?.add(bytes);
         }
       },
       onError: (Object error, StackTrace stackTrace) async {
+        if (generation != _connectionGeneration || !_running) return;
+        if (dashScopeTaskId != null) {
+          _failDashScopeTask(error.toString(), onError);
+          return;
+        }
         debugPrint('[bridge-realtime-asr] audio stream error: $error');
         onError?.call('$error');
         await cancel();
       },
       onDone: () async {
-        await finish();
+        if (generation == _connectionGeneration) await _finishSocketTurn();
       },
       cancelOnError: true,
     );
 
-    if (_usesVolcengineSaucProtocol) {
-      _socket?.add(_buildVolcengineSaucFullClientRequest(config));
+    if (dashScopeTaskId != null) {
+      _audioSubscription!.pause();
+      _startDashScopeTask(dashScopeTaskId, config);
+    } else if (_usesVolcengineSaucProtocol) {
+      _socket?.add(
+          volcengineRequest ?? _buildVolcengineSaucFullClientRequest(config));
       _connected = true;
       if (!_startCompleterCompleted) {
         _startCompleter?.complete();
@@ -322,32 +538,50 @@ class BridgeRealtimeAsrService {
     }
     if (_activeRealtimePluginConfig?.resolvedTransport ==
             SpeechPluginTransport.realtimeWebsocket &&
-        !_usesVolcengineSaucProtocol) {
+        !_usesVolcengineSaucProtocol &&
+        dashScopeTaskId == null) {
       _connected = true;
       if (!_startCompleterCompleted) {
         _startCompleter?.complete();
       }
     }
-    await _startCompleter!.future.timeout(const Duration(seconds: 6));
+    await ready.timeout(const Duration(seconds: 6));
+    if (generation != _connectionGeneration) {
+      throw StateError('Realtime ASR was cancelled.');
+    }
   }
 
   /// Tears down the current socket and audio subscriptions without
   /// modifying the running/connected flags.
   Future<void> _cleanupSocket() async {
-    await _audioSubscription?.cancel();
+    final audioSubscription = _audioSubscription;
+    final socketSubscription = _socketSubscription;
+    final socket = _socket;
     _audioSubscription = null;
-    await _socketSubscription?.cancel();
     _socketSubscription = null;
-    await _socket?.close();
     _socket = null;
+    await audioSubscription?.cancel();
+    await socketSubscription?.cancel();
+    await socket?.close();
   }
 
-  Future<void> finish() async {
+  // In filtered mode the recorder must stop first. Its stream closing drains
+  // the last buffered speech and waits for the provider to finish the turn.
+  Future<void> finish() => _filteredCaptureDone?.future ?? _finishSocketTurn();
+
+  Future<void> _finishSocketTurn() async {
     if (!_running || !_connected) {
       return;
     }
+    if (_filteredTurnDone != null) _filteredTurnFinishing = true;
+    if (_dashScopeTaskId case final taskId?) {
+      if (_dashScopeFinishing) return;
+      _dashScopeFinishing = true;
+      _sendDashScopeCommand('finish-task', taskId, {'input': {}});
+      return;
+    }
     if (_usesVolcengineSaucProtocol) {
-      _socket?.add(_buildVolcengineSaucAudioRequest(
+      _socket?.add(encodeSaucAudio(
         Uint8List(0),
         isLast: true,
       ));
@@ -359,12 +593,138 @@ class BridgeRealtimeAsrService {
   }
 
   Future<void> cancel() async {
+    final capture = _filteredCapture;
+    _filteredCapture = null;
+    final captureDone = _filteredCaptureDone;
+    _filteredCaptureDone = null;
+    captureDone?.complete();
+    _completeFilteredTurn();
+    _filteredTurnDone = null;
+    _filteredTurnFinishing = false;
+    _connectionGeneration++;
     _running = false;
     _connected = false;
     _awaitingConfiguredSession = false;
     _activeRealtimePluginManifest = null;
     _activeRealtimePluginConfig = null;
+    _dashScopeTaskId = null;
+    if (_socket != null && !_startCompleterCompleted) {
+      _startCompleter!.complete();
+    }
     await _cleanupSocket();
+    await capture?.cancel();
+  }
+
+  void _startDashScopeTask(String taskId, BridgeRealtimeAsrConfig? config) {
+    final silenceMs = config?.endpointTrailingSilenceMs;
+    _sendDashScopeCommand('run-task', taskId, {
+      'task_group': 'audio',
+      'task': 'asr',
+      'function': 'recognition',
+      'model': _activeRealtimePluginConfig!.model,
+      'parameters': {
+        'format': 'pcm',
+        'sample_rate': config?.sampleRateHz ?? 16000,
+        'vad_model': 'near_meeting_16k',
+        if (silenceMs != null)
+          'max_sentence_silence': silenceMs.clamp(200, 6000),
+      },
+      'input': {},
+    });
+  }
+
+  void _sendDashScopeCommand(
+    String action,
+    String taskId,
+    Map<String, Object?> payload,
+  ) {
+    _socket?.add(jsonEncode({
+      'header': {'action': action, 'task_id': taskId, 'streaming': 'duplex'},
+      'payload': payload,
+    }));
+  }
+
+  void _handleDashScopeMessage(
+    String message,
+    String taskId, {
+    required void Function(BridgeRealtimeAsrUtterance) onUtterance,
+    void Function()? onSpeechStarted,
+    void Function(String error)? onError,
+  }) {
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(message);
+    } on FormatException {
+      _failDashScopeTask(
+          'Qwen returned an invalid transcription event.', onError);
+      return;
+    }
+    if (decoded is! Map<String, dynamic> ||
+        decoded['header'] is! Map<String, dynamic>) {
+      return;
+    }
+    final header = decoded['header'] as Map<String, dynamic>;
+    if (header['task_id'] != taskId) return;
+
+    switch (header['event']) {
+      case 'task-started':
+        if (_connected) return;
+        _connected = true;
+        _audioSubscription?.resume();
+        if (!_startCompleterCompleted) _startCompleter!.complete();
+      case 'result-generated':
+        if (!_connected) return;
+        final payload = decoded['payload'];
+        final output =
+            payload is Map<String, dynamic> ? payload['output'] : null;
+        final sentence =
+            output is Map<String, dynamic> ? output['sentence'] : null;
+        if (sentence is! Map<String, dynamic> ||
+            sentence['heartbeat'] == true) {
+          return;
+        }
+        final id = sentence['sentence_id'];
+        if (id is! int || id <= _dashScopeLastFinalSentence) return;
+        if (sentence['sentence_begin'] == true) onSpeechStarted?.call();
+        final value = sentence['text'];
+        final text = value is String ? value.trim() : '';
+        final isFinal = sentence['sentence_end'] == true;
+        if (isFinal) _dashScopeLastFinalSentence = id;
+        if (text.isNotEmpty) {
+          onUtterance(BridgeRealtimeAsrUtterance(text: text, isFinal: isFinal));
+        }
+      case 'task-finished':
+        if (!_connected) {
+          _failDashScopeTask(
+              'Qwen transcription finished before starting.', onError);
+          return;
+        }
+        _closeDashScopeTask();
+      case 'task-failed':
+        _failDashScopeTask(
+          header['error_message']?.toString() ?? 'Qwen transcription failed.',
+          onError,
+        );
+    }
+  }
+
+  void _failDashScopeTask(
+      String message, void Function(String error)? onError) {
+    if (!_startCompleterCompleted) {
+      _startCompleter!.completeError(StateError(message));
+    }
+    _closeDashScopeTask();
+    onError?.call(message);
+  }
+
+  void _closeDashScopeTask() {
+    if (_filteredTurnDone != null) {
+      _completeFilteredTurn();
+      return;
+    }
+    _running = false;
+    _connected = false;
+    unawaited(_cleanupSocket().catchError((Object _) {}));
   }
 
   bool get _usesVolcengineSaucProtocol {
@@ -372,8 +732,7 @@ class BridgeRealtimeAsrService {
     if (config == null) {
       return false;
     }
-    final protocol = config.eventMap['protocol']?.trim().toLowerCase();
-    return protocol == 'volcengine_sauc';
+    return config.usesVolcengineSauc;
   }
 
   Uint8List _buildVolcengineSaucFullClientRequest(
@@ -400,45 +759,7 @@ class BridgeRealtimeAsrService {
         'result_type': 'full',
       },
     };
-    return _buildVolcengineSaucFrame(
-      messageType: 0x1,
-      flags: 0x0,
-      serialization: 0x1,
-      compression: 0x1,
-      payload: gzip.encode(utf8.encode(jsonEncode(request))),
-    );
-  }
-
-  Uint8List _buildVolcengineSaucAudioRequest(
-    Uint8List audioBytes, {
-    bool isLast = false,
-  }) {
-    return _buildVolcengineSaucFrame(
-      messageType: 0x2,
-      flags: isLast ? 0x2 : 0x0,
-      serialization: 0x0,
-      compression: 0x1,
-      payload: gzip.encode(audioBytes),
-    );
-  }
-
-  Uint8List _buildVolcengineSaucFrame({
-    required int messageType,
-    required int flags,
-    required int serialization,
-    required int compression,
-    required List<int> payload,
-  }) {
-    final frame = BytesBuilder(copy: false)
-      ..add([
-        0x11,
-        ((messageType & 0x0f) << 4) | (flags & 0x0f),
-        ((serialization & 0x0f) << 4) | (compression & 0x0f),
-        0x00,
-      ])
-      ..add(_uint32Bytes(payload.length))
-      ..add(payload);
-    return frame.toBytes();
+    return encodeSaucRequest(request);
   }
 
   void _handleVolcengineSaucMessage(
@@ -446,76 +767,21 @@ class BridgeRealtimeAsrService {
     required void Function(BridgeRealtimeAsrUtterance utterance) onUtterance,
     void Function(String error)? onError,
   }) {
-    if (message is! List<int>) {
+    final ({Map<String, dynamic> payload, bool isLast})? response;
+    try {
+      response = decodeSaucResponse(message);
+    } on FormatException catch (error) {
+      if (!_startCompleterCompleted) _startCompleter?.completeError(error);
+      onError?.call(error.message);
       return;
     }
-    final bytes = Uint8List.fromList(message);
-    if (bytes.length < 8) {
-      return;
-    }
-    final headerSize = (bytes[0] & 0x0f) * 4;
-    if (headerSize < 4 || bytes.length < headerSize + 4) {
-      return;
-    }
-    final messageType = (bytes[1] & 0xf0) >> 4;
-    final flags = bytes[1] & 0x0f;
-    final serialization = (bytes[2] & 0xf0) >> 4;
-    final compression = bytes[2] & 0x0f;
-    var offset = headerSize;
-
-    if (messageType == 0xf) {
-      if (bytes.length < offset + 8) {
-        return;
-      }
-      final code = _readUint32(bytes, offset);
-      offset += 4;
-      final size = _readUint32(bytes, offset);
-      offset += 4;
-      if (bytes.length < offset + size) {
-        return;
-      }
-      final errorPayload = utf8.decode(bytes.sublist(offset, offset + size));
-      final message = 'Volcengine realtime ASR error $code: $errorPayload';
-      if (!_startCompleterCompleted) {
-        _startCompleter?.completeError(Exception(message));
-      }
-      onError?.call(message);
-      return;
-    }
-
-    if (messageType != 0x9) {
-      return;
-    }
-    if (flags == 0x1 || flags == 0x3) {
-      if (bytes.length < offset + 4) {
-        return;
-      }
-      offset += 4;
-    }
-    if (bytes.length < offset + 4) {
-      return;
-    }
-    final payloadSize = _readUint32(bytes, offset);
-    offset += 4;
-    if (bytes.length < offset + payloadSize) {
-      return;
-    }
-    var payload = bytes.sublist(offset, offset + payloadSize);
-    if (compression == 0x1) {
-      payload = Uint8List.fromList(gzip.decode(payload));
-    }
-    if (serialization != 0x1) {
-      return;
-    }
-    final decoded = jsonDecode(utf8.decode(payload));
-    if (decoded is! Map<String, dynamic>) {
-      return;
-    }
+    if (response == null) return;
     _handleVolcengineSaucResponse(
-      decoded,
-      isLastFrame: flags == 0x3,
+      response.payload,
+      isLastFrame: response.isLast,
       onUtterance: onUtterance,
     );
+    if (response.isLast) _completeFilteredTurn();
   }
 
   void _handleVolcengineSaucResponse(
@@ -558,18 +824,6 @@ class BridgeRealtimeAsrService {
     );
   }
 
-  Uint8List _uint32Bytes(int value) {
-    final data = ByteData(4)..setUint32(0, value, Endian.big);
-    return data.buffer.asUint8List();
-  }
-
-  int _readUint32(Uint8List bytes, int offset) {
-    return ByteData.sublistView(bytes, offset, offset + 4).getUint32(
-      0,
-      Endian.big,
-    );
-  }
-
   void _handleSocketMessage(
     String message, {
     required void Function(BridgeRealtimeAsrUtterance utterance) onUtterance,
@@ -582,12 +836,13 @@ class BridgeRealtimeAsrService {
       return;
     }
 
-    final pluginManifest = _activeRealtimePluginManifest;
-    if (_activeRealtimePluginConfig?.resolvedTransport ==
-        SpeechPluginTransport.realtimeWebsocket) {
+    final pluginConfig = _activeRealtimePluginConfig;
+    if (pluginConfig != null &&
+        pluginConfig.resolvedTransport ==
+            SpeechPluginTransport.realtimeWebsocket) {
       _handleCustomRealtimePluginMessage(
         decoded,
-        manifest: pluginManifest!,
+        config: pluginConfig,
         onUtterance: onUtterance,
         onSpeechStarted: onSpeechStarted,
         onWakeWordDetected: onWakeWordDetected,
@@ -763,6 +1018,9 @@ class BridgeRealtimeAsrService {
         _buildBridgeCompatibleDescriptor(config),
       SpeechPluginTransport.realtimeWebsocket =>
         _buildCustomRealtimeDescriptor(config, manifest.id),
+      SpeechPluginTransport.mcpStreamableHttp => throw UnsupportedError(
+          'MCP transport is not supported for realtime ASR: ${manifest.id}',
+        ),
       SpeechPluginTransport.metadataOnly => throw UnsupportedError(
           'Realtime ASR plugin is installed but not executable yet: ${manifest.id}',
         ),
@@ -871,7 +1129,8 @@ class BridgeRealtimeAsrService {
       }
       return headers;
     }
-    _effectiveBridgeBaseUrl(realtimeConfig?.baseUrl);
+    final target = Uri.parse(_effectiveBridgeBaseUrl(realtimeConfig?.baseUrl));
+    if (target.origin != Uri.parse(_client.baseUrl).origin) return {};
     return _client.transportHeaders;
   }
 
@@ -914,15 +1173,11 @@ class BridgeRealtimeAsrService {
 
   void _handleCustomRealtimePluginMessage(
     Map<String, dynamic> decoded, {
-    required SpeechPluginManifest manifest,
+    required SpeechPluginCapabilityConfig config,
     required void Function(BridgeRealtimeAsrUtterance utterance) onUtterance,
     void Function()? onSpeechStarted,
     void Function(String keyword)? onWakeWordDetected,
   }) {
-    final config = _resolvedRealtimePluginConfig(manifest);
-    if (config == null) {
-      return;
-    }
     final eventField = config.eventMap['field'] ?? 'type';
     final type = decoded[eventField]?.toString().trim() ?? '';
     if (type.isEmpty) {
@@ -971,40 +1226,19 @@ class BridgeRealtimeAsrService {
     }
     final overrides =
         speechPluginRegistry.configuredSettingsForPluginId(manifest.id);
-    final resolved = base.copyWith(
-      model: overrides[SpeechPluginSettingFieldKey.model.id] ?? base.model,
-      baseUrl:
-          overrides[SpeechPluginSettingFieldKey.baseUrl.id] ?? base.baseUrl,
-      path: overrides[SpeechPluginSettingFieldKey.path.id] ?? base.path,
-      websocketUrl: overrides[SpeechPluginSettingFieldKey.websocketUrl.id] ??
-          base.websocketUrl,
-      authHeader: overrides[SpeechPluginSettingFieldKey.authHeader.id] ??
-          base.authHeader,
-      authScheme: overrides[SpeechPluginSettingFieldKey.authScheme.id] ??
-          base.authScheme,
-    );
-
-    for (final field in manifest.settingFieldsForCapability(
-      SpeechPluginCapability.realtimeAsr,
-    )) {
-      final value = switch (field.key) {
-        SpeechPluginSettingFieldKey.model ||
-        SpeechPluginSettingFieldKey.batchAsrModel ||
-        SpeechPluginSettingFieldKey.ttsModel =>
-          resolved.model.trim(),
-        SpeechPluginSettingFieldKey.baseUrl => resolved.baseUrl.trim(),
-        SpeechPluginSettingFieldKey.path => resolved.path?.trim() ?? '',
-        SpeechPluginSettingFieldKey.websocketUrl =>
-          resolved.websocketUrl?.trim() ?? '',
-        SpeechPluginSettingFieldKey.resourceId =>
-          (overrides[field.key.id] ?? resolved.eventMap[field.key.id] ?? '')
-              .trim(),
-        SpeechPluginSettingFieldKey.authHeader =>
-          resolved.authHeader?.trim() ?? '',
-        SpeechPluginSettingFieldKey.authScheme =>
-          resolved.authScheme?.trim() ?? '',
-      };
-      if (field.required && value.isEmpty) {
+    const capability = SpeechPluginCapability.realtimeAsr;
+    final resolved = base.withSettingOverrides(capability, overrides);
+    if (manifest.id == qwenSpeechManifest.id &&
+        speechSettingsUseTokenPlan(overrides)) {
+      throw Exception(currentL10n().voiceTokenPlanStreamingUnsupported);
+    }
+    if (manifest.id == qwenSpeechManifest.id &&
+        speechSettingsUseHarnessMcp(overrides)) {
+      throw Exception(currentL10n().voiceHarnessMcpStreamingUnsupported);
+    }
+    for (final field in manifest.settingFieldsForCapability(capability)) {
+      if (speechSettingFieldIsRequired(field, overrides) &&
+          resolved.settingValue(field.key, overrides).isEmpty) {
         throw Exception(
           'Plugin setting required: ${field.localizedLabel(_pluginLocaleTag())}',
         );
@@ -1041,9 +1275,3 @@ class BridgeRealtimeAsrService {
         '${value.substring(20)}';
   }
 }
-
-typedef BridgeRealtimeWebSocketConnector = Future<BridgeRealtimeSocket>
-    Function(
-  Uri uri, {
-  Map<String, dynamic>? headers,
-});

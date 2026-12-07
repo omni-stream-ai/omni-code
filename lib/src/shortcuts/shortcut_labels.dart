@@ -12,6 +12,8 @@ extension DesktopShortcutLabel on DesktopShortcutAction {
         DesktopShortcutAction.home => l10n.shortcutHome,
         DesktopShortcutAction.projects => l10n.shortcutProjects,
         DesktopShortcutAction.toggleNavigation => l10n.shortcutToggleNavigation,
+        DesktopShortcutAction.enterZenMode => l10n.shortcutEnterZenMode,
+        DesktopShortcutAction.exitZenMode => l10n.shortcutExitZenMode,
         DesktopShortcutAction.goBack => l10n.shortcutGoBack,
       };
 }

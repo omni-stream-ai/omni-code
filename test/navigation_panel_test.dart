@@ -69,7 +69,7 @@ void main() {
         findsOneWidget);
     expect(
         tester
-            .widget<PopupMenuButton<bool>>(
+            .widget<PopupMenuButton<Object>>(
                 find.byKey(const Key('navigation-recent-session-scope')))
             .tooltip,
         contains('Current project'));
@@ -99,7 +99,7 @@ void main() {
         findsOneWidget);
     expect(
         tester
-            .widget<PopupMenuButton<bool>>(
+            .widget<PopupMenuButton<Object>>(
                 find.byKey(const Key('navigation-recent-session-scope')))
             .tooltip,
         contains('All projects'));
@@ -117,9 +117,16 @@ void main() {
     await tester.tap(find.byKey(const Key('navigation-session-scope-true')));
     await tester.pumpAndSettle();
     expect(find.text('Session 5'), findsOneWidget);
-    // Home has no current project and remains useful with this default.
+    // A page without a current project can select a specific project.
     await tester.pumpWidget(panel(null));
     expect(find.text('Session 0'), findsOneWidget);
+    expect(find.byKey(const Key('navigation-recent-session-scope')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('navigation-recent-session-scope')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('navigation-session-scope-current')));
+    await tester.pumpAndSettle();
+    expect(find.text('Session 5'), findsOneWidget);
+    expect(find.text('Session 0'), findsNothing);
     restarted.dispose();
   });
 
@@ -140,6 +147,7 @@ void main() {
                 width: 240,
                 child: NavigationPanel(
                   activeRoute: AppRouteKind.session,
+                  activeProjectId: 'project',
                   onNavigateHome: () {},
                   onNavigateProjects: () {},
                   onNavigateSettings: () {},
@@ -302,6 +310,30 @@ void main() {
     expect(projectNewSessionCount, 1);
 
     await projectGesture.removePointer();
+  });
+
+  testWidgets('long titles keep a status column; read rows have no dot', (tester) async {
+    const title = '排查设备断线重连后无法恢复原有工作区会话的问题';
+    Widget panel(bool collapsed) => MaterialApp(
+      localizationsDelegates: const [AppLocalizations.delegate, GlobalMaterialLocalizations.delegate, GlobalWidgetsLocalizations.delegate],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: Scaffold(body: SizedBox(width: collapsed ? 64 : 160,
+        child: Column(children: [
+          for (final row in [(title, 1), ('更新文档', 0)])
+            NavigationRecentItem(label: row.$1, active: false, collapsed: collapsed, status: SessionStatus.idle, unreadCount: row.$2, onTap: () {}),
+        ]))),
+    );
+    Finder dots() => find.byWidgetPredicate((w) => w is Container && w.decoration is BoxDecoration && (w.decoration as BoxDecoration).shape == BoxShape.circle);
+    await tester.pumpWidget(panel(false));
+    expect(dots(), findsOneWidget);
+    final label = tester.widget<Text>(find.text(title));
+    expect(label.maxLines, 1);
+    expect(label.overflow, TextOverflow.ellipsis);
+    expect(tester.getRect(find.text(title)).right, lessThan(tester.getRect(dots()).left));
+    await tester.pumpWidget(panel(true));
+    expect(dots(), findsOneWidget);
+    expect(find.text('排查'), findsOneWidget);
+    expect(find.byTooltip('$title · Unread'), findsOneWidget);
   });
 
   testWidgets('recent menus can stay visible for touch layouts',

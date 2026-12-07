@@ -173,6 +173,112 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('restoring detected values keeps them as a draft until save',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 1100);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var stored = <String, dynamic>{
+      'directory': 'api',
+      'role': 'API service',
+      'reason': 'Agent suggested a custom command',
+      'configuration': {
+        'language': 'typescript',
+        'build_command': './custom-build',
+        'start_command': './broken-start',
+        'artifact_directory': 'custom-artifacts',
+      },
+    };
+    final pending = Completer<http.Response>();
+    var scans = 0;
+    var saves = 0;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.url.path.endsWith('/environment/detect')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['agent'], false);
+        expect(body.containsKey('all_targets'), isFalse);
+        expect(body.containsKey('current_targets'), isFalse);
+        scans++;
+        if (scans == 1) return pending.future;
+        return response({
+          'candidates': [
+            {
+              'directory': 'api',
+              'evidence': ['api/Makefile'],
+              'configuration': {
+                'language': 'typescript',
+                'build_command': 'cd api && make build',
+                'start_command': 'cd api && make dev',
+              },
+            },
+          ],
+          'targets': [stored],
+        });
+      }
+      if (request.url.path.endsWith('/runtime/targets')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['name'], 'My API');
+        expect(body['create'], false);
+        stored = body['target'] as Map<String, dynamic>;
+        saves++;
+        return response({'saved': true});
+      }
+      expect(request.url.path, '/v2/projects/p/runtime');
+      return response({
+        'preferences': {
+          'names': {'api': 'My API'},
+          'locations': {'api': 'docker'},
+        },
+        'targets': [stored],
+        'runtimes': [],
+      });
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(app(client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('runtime-target-menu-api')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit settings'));
+    await tester.pumpAndSettle();
+    final restore = find.byKey(const Key('runtime-target-restore-defaults'));
+    final save = find.byKey(const Key('runtime-target-save'));
+    String fieldValue(String field) => tester
+        .widget<TextField>(find.byKey(Key('runtime-target-$field')))
+        .controller!
+        .text;
+
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pump();
+    expect(tester.widget<FilledButton>(save).onPressed, isNull);
+    pending.complete(response({
+      'candidates': [stored],
+    }));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('no default settings'), findsOneWidget);
+    expect(fieldValue('start_command'), './broken-start');
+
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(scans, 2);
+    expect(saves, 0);
+    expect(fieldValue('start_command'), 'cd api && make dev');
+    expect(fieldValue('build_command'), 'cd api && make build');
+    expect(fieldValue('artifact_directory'), isEmpty);
+    expect(find.text('Detected values filled in. Save to apply them.'),
+        findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(saves, 1);
+    expect(stored['configuration']['start_command'], 'cd api && make dev');
+    expect(stored['reason'], isEmpty);
+    expect(stored['role'], 'API service');
+    expect(find.byKey(const ValueKey('runtime-location-api-docker')),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets(
       'failed saves keep the editor open and block duplicate submissions',
       (tester) async {
@@ -222,7 +328,7 @@ void main() {
   });
 
   testWidgets(
-      'one click configures all subprojects, preserves Docker settings and shows missing commands',
+      'one click reviews commands and applies them while preserving Docker settings',
       (tester) async {
     tester.view.physicalSize = const Size(1200, 2000);
     tester.view.devicePixelRatio = 1;
@@ -249,6 +355,7 @@ void main() {
     ];
     final detection = Completer<http.Response>();
     var detections = 0;
+    var starts = 0;
     Map<String, dynamic>? saved;
     final client = BridgeClient(httpClient: MockClient((request) async {
       if (request.url.path.endsWith('/runtime')) {
@@ -258,14 +365,21 @@ void main() {
             'locations': {'api': 'docker'}
           },
           'targets': targets,
-          'runtimes': []
+          'runtimes': [if (starts > 0) runtime('api', phase: 'starting')]
         });
+      }
+      if (request.url.path.endsWith('/runtime/start')) {
+        expect(request.method, 'POST');
+        expect(jsonDecode(request.body), {'directory': 'api'});
+        starts++;
+        return response(runtime('api', phase: 'starting'));
       }
       if (request.url.path.endsWith('/environment/detect')) {
         detections++;
         final body = jsonDecode(request.body) as Map<String, dynamic>;
         expect(body['agent'], true);
         expect(body['all_targets'], true);
+        expect(body['runtime_review'], true);
         expect(body['current_targets'][1]['configuration']['start_command'],
             './custom-client');
         expect(body.containsKey('target_directory'), false);
@@ -291,6 +405,8 @@ void main() {
     addTearDown(client.dispose);
     await tester.pumpWidget(app(client));
     await tester.pumpAndSettle();
+    expect(detections, 0);
+    expect(find.text('./custom-client'), findsOneWidget);
     expect(find.byKey(const ValueKey('runtime-start-required-api')),
         findsOneWidget);
     expect(
@@ -301,17 +417,13 @@ void main() {
         isNull);
     await tester.tap(find.byKey(const Key('runtime-auto-configure')));
     await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
     expect(detections, 1);
     expect(
-        find.text(
-            'Identifying subproject settings from project files; Agent will fill unresolved settings if needed…'),
+        find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(LinearProgressIndicator)),
         findsOneWidget);
-    expect(
-        tester
-            .widget<FilledButton>(
-                find.byKey(const Key('runtime-auto-configure')))
-            .onPressed,
-        isNull);
     expect(saved, isNull);
     detection.complete(response({
       'targets': proposal,
@@ -319,16 +431,21 @@ void main() {
     }));
     await tester.pumpAndSettle();
     expect(detections, 1);
+    expect(saved, isNull);
+    expect(find.text('Configure the full project; shared is a library.'),
+        findsOneWidget);
+    await tester.tap(find.byKey(const Key('runtime-agent-apply')));
+    await tester.pumpAndSettle();
     expect(saved!['mode'], 'image');
     expect(saved!['image'], 'local/custom-image:latest');
     expect(saved!['dockerfile'], 'FROM local/base');
     expect(saved!['rebuild'], false);
     expect((saved!['build_targets'] as List).length, 3);
+    expect((saved!['expected_runtime_targets'] as List).length, 2);
     expect(saved!['build_targets'][1]['configuration']['start_command'],
         './custom-client');
     expect(
-        find.text('Saved settings for 3 subprojects; 2 have a start command.'),
-        findsOneWidget);
+        find.text('2 of 3 subprojects have a start command'), findsOneWidget);
     expect(
         find.byKey(const ValueKey('runtime-start-required-api')), findsNothing);
     expect(find.byKey(const ValueKey('runtime-location-api-docker')),
@@ -347,8 +464,14 @@ void main() {
         isNull);
     expect(find.text('Shared library has no independent start command.'),
         findsOneWidget);
-    expect(find.text('Configure the full project; shared is a library.'),
-        findsOneWidget);
+    expect(starts, 0);
+    await tester.tap(find.byKey(const ValueKey('runtime-start-api')));
+    await tester.pumpAndSettle();
+    expect(starts, 1);
+    expect(
+      tester.widget<Text>(find.byKey(const ValueKey('runtime-phase-api'))).data,
+      'Starting',
+    );
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -388,14 +511,84 @@ void main() {
     expect(saves, 0);
     expect(
         tester
-            .widget<FilledButton>(
-                find.byKey(const Key('runtime-auto-configure')))
+            .widget<FilledButton>(find.byKey(const Key('runtime-agent-apply')))
             .onPressed,
-        isNotNull);
-    await tester.tap(find.byKey(const Key('runtime-auto-configure')));
+        isNull);
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Detect with Agent')));
     await tester.pumpAndSettle();
     expect(detections, 2);
     expect(saves, 0);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('discusses revisions before applying a command change',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 730);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final initial = target('api');
+    var requests = 0;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.url.path.endsWith('/runtime')) {
+        return response({
+          'targets': [initial],
+          'runtimes': []
+        });
+      }
+      expect(request.url.path, '/v2/projects/p/environment/detect');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      final requirements = body['requirements'] as String;
+      requests++;
+      if (requests == 1) {
+        expect(requirements, 'Use make for the API');
+        return response({
+          'targets': [initial],
+          'reasoning': 'Which Make target should start the API?',
+        });
+      }
+      expect(jsonDecode(requirements)['latest_request'], 'Use the dev target');
+      expect(requirements, contains('Which Make target'));
+      return response({
+        'targets': [
+          {
+            ...initial,
+            'configuration': {'start_command': "cd 'api' && make dev"},
+          },
+        ],
+        'reasoning': 'Use the dev target from the API Makefile.',
+      });
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(app(client));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('runtime-discuss-commands')));
+    await tester.pumpAndSettle();
+    expect(requests, 0);
+    final input = find.byKey(const Key('runtime-agent-message'));
+    final send = find.byKey(const Key('runtime-agent-send'));
+    await tester.enterText(input, 'Use make for the API');
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Which Make target should start the API?'), findsOneWidget);
+    await tester.enterText(input, 'Use the dev target');
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    expect(find.text("cd 'api' && make dev"), findsOneWidget);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('runtime-agent-apply')))
+            .onPressed,
+        isNotNull);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.text("cd 'api' && make dev"), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
 

@@ -77,7 +77,7 @@ Future<void> filterHomeTasks(WidgetTester tester, String status) async {
 
 void main() {
   testWidgets(
-      'automatic analysis can stop pending reads and polling then resume live',
+      'task display can stop pending reads and polling then resume live',
       (tester) async {
     appSettingsController.debugReplaceSettings(
         AppSettings.defaults().copyWith(autoTaskAnalysisEnabled: false));
@@ -89,10 +89,9 @@ void main() {
     final client = BridgeClient(httpClient: MockClient((request) async {
       if (request.url.path.endsWith('/analyze')) {
         analyses++;
-        if (analyses == 1) return pending.future;
         return ok({'running': false});
       }
-      reads++;
+      if (++reads == 1) return pending.future;
       return ok(snapshot());
     }));
     Widget panel({int revision = 0}) => MaterialApp(
@@ -114,28 +113,30 @@ void main() {
 
     enable(true);
     await tester.pump();
-    expect(analyses, 1);
+    expect(reads, 1);
     enable(false);
-    pending.complete(ok({'running': false}));
+    pending.complete(ok(snapshot()));
     await tester.pumpAndSettle();
-    expect(reads, 0);
+    expect(reads, 1);
     expect(find.byKey(const Key('session-agent-tasks')), findsNothing);
 
     enable(true);
     await tester.pumpAndSettle();
-    expect(analyses, 2);
-    expect(reads, 1);
+    expect(analyses, 0);
+    expect(reads, 2);
     expect(find.byKey(const Key('session-agent-tasks')), findsOneWidget);
     await tester.pump(const Duration(seconds: 65));
     await tester.pumpAndSettle();
-    expect(analyses, 3);
+    expect(analyses, 0);
+    expect(reads, 3);
 
     enable(false);
     await tester.pumpAndSettle();
     await tester.pumpWidget(panel(revision: 1));
     await tester.pump(const Duration(seconds: 65));
     await tester.pumpAndSettle();
-    expect(analyses, 3);
+    expect(analyses, 0);
+    expect(reads, 3);
     expect(find.byKey(const Key('session-agent-tasks')), findsNothing);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
@@ -336,13 +337,12 @@ void main() {
                 child: WorkspaceAgentPanel(
                     client: client,
                     projectId: 'project-1',
-                    homeSurface: true)))));
+                    homeSurface: true))),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales));
     await tester.pumpAndSettle();
-    expect(
-        tester
-            .widget<IconButton>(find.byKey(const Key('home-assistant-send')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const Key('home-assistant-send')), findsNothing);
+    expect(find.byKey(const Key('home-assistant-dictate')), findsOneWidget);
     await tester.enterText(find.byKey(const Key('home-assistant-input')),
         'What should I do next?');
     await tester.pump();
@@ -358,6 +358,7 @@ void main() {
     final input = find.descendant(of: chat, matching: find.byType(TextField));
     expect(tester.widget<TextField>(input).controller!.text,
         'What should I do next?');
+    expect(tester.widget<TextField>(input).focusNode!.hasPrimaryFocus, isTrue);
     await tester.tap(find.byKey(const Key('main-agent-conversation-back')));
     await tester.pumpAndSettle();
     expect(
@@ -373,6 +374,7 @@ void main() {
     expect(
         find.text('Start with the conversation experience.'), findsOneWidget);
     expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(input).focusNode!.hasPrimaryFocus, isTrue);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
   });
@@ -520,6 +522,8 @@ void main() {
           theme: brightness == Brightness.dark
               ? AppTheme.darkTheme
               : AppTheme.lightTheme,
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
               data: MediaQuery.of(context).copyWith(
                   textScaler: TextScaler.linear(1.5),
@@ -601,7 +605,7 @@ void main() {
                   const Scaffold(body: Text('Conversation destination')));
         }));
     await tester.pumpAndSettle();
-    expect(client.peekSessionById('session-1')?.title, 'Workspace redesign');
+    expect(client.peekSessionById('session-1')?.title, 'Codex session');
     expect(find.text('Build the workspace shell'), findsNothing);
     expect(find.text('Polish the conversation experience'), findsOneWidget);
     await tester.tap(find.text('Polish the conversation experience'));
@@ -675,7 +679,7 @@ void main() {
                   const Scaffold(body: Text('Conversation destination')));
         }));
     await tester.pumpAndSettle();
-    expect(client.peekSessionById('session-1')?.title, 'Workspace redesign');
+    expect(client.peekSessionById('session-1')?.title, 'Codex session');
     expect(find.text('Build the workspace shell'), findsNothing);
     expect(find.text('Merged navigation'), findsOneWidget);
     await tester.tap(find.text('Merged navigation'));
@@ -686,7 +690,7 @@ void main() {
     client.dispose();
   });
   testWidgets(
-      'automatic checks reuse cache and manual refresh always forces analysis',
+      'automatic polling reads results and manual refresh forces analysis',
       (tester) async {
     final requests = <Uri>[];
     var running = false;
@@ -703,16 +707,14 @@ void main() {
                 child: WorkspaceAgentPanel(
                     client: client, projectId: 'project-1')))));
     await tester.pumpAndSettle();
-    expect(requests.single.queryParameters['project_id'], 'project-1');
-    expect(requests.single.queryParameters['request_id'], isNotEmpty);
-    expect(requests.single.queryParameters.containsKey('force'), false);
+    expect(requests, isEmpty);
     await tester.pump(const Duration(seconds: 60));
     await tester.pumpAndSettle();
-    expect(requests.length, 2);
-    expect(requests.last.queryParameters.containsKey('force'), false);
+    expect(requests, isEmpty);
     await tester.ensureVisible(find.byTooltip('Refresh tasks'));
     await tester.tap(find.byTooltip('Refresh tasks'));
     await tester.pumpAndSettle();
+    expect(requests.single.queryParameters['request_id'], isNotEmpty);
     expect(requests.last.queryParameters['project_id'], 'project-1');
     expect(requests.last.queryParameters['force'], 'true');
 
@@ -818,7 +820,7 @@ void main() {
         posts++;
         return ok({'running': false});
       }
-      if (reads++ == 0) throw http.ClientException('Connection reset');
+      if (reads++ == 1) throw http.ClientException('Connection reset');
       return ok(snapshot());
     }));
     await tester.pumpWidget(MaterialApp(
@@ -826,10 +828,13 @@ void main() {
             body: SingleChildScrollView(
                 child: WorkspaceAgentPanel(client: client)))));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.byTooltip('Refresh tasks'));
+    await tester.tap(find.byTooltip('Refresh tasks'));
+    await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
     await tester.pumpAndSettle();
     expect(posts, 1);
-    expect(reads, 2);
+    expect(reads, 3);
     expect(find.text('Polish the conversation experience'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
@@ -862,9 +867,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(attempts.length, 3);
-    expect(attempts.last.queryParameters['project_id'], 'project-2');
-    expect(attempts.last.queryParameters.containsKey('force'), false);
+    expect(attempts, hasLength(1));
+    expect(attempts.single.queryParameters['project_id'], 'project-1');
+    expect(attempts.single.queryParameters['force'], 'true');
     expect(find.text('Connection interrupted. Reconnecting…'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
@@ -1106,6 +1111,75 @@ void main() {
     expect(find.text('Generate the image'), findsNothing);
     await filterHomeTasks(tester, 'open');
     expect(find.text('Awaiting review'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    client.dispose();
+  });
+
+  testWidgets(
+      'home review filter accepts tasks across sessions in the selected project',
+      (tester) async {
+    tester.view.physicalSize = const Size(1000, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var status = 'awaiting_review';
+    final requests = <Map<String, dynamic>>[];
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.url.path.endsWith('/tasks/actions/batch/undo')) {
+        status = 'awaiting_review';
+        return ok({'undone': true});
+      }
+      if (request.url.path.endsWith('/tasks/actions')) {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        requests.add(body);
+        status = body['status'] as String;
+        return ok({'action_id': 'batch'});
+      }
+      return ok(snapshot(tasks: [
+        task('import', status, 'Import data'),
+        {...task('export', status, 'Export data'), 'session_id': 'session-2'},
+        {
+          ...task('other', 'awaiting_review', 'Other project'),
+          'project_id': 'project-2'
+        },
+        {
+          ...task('old', 'awaiting_review', 'Old archived task'),
+          'archived': true
+        },
+        task('running', 'in_progress', 'Work in progress'),
+      ]));
+    }));
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SingleChildScrollView(
+                child: WorkspaceAgentPanel(
+                    client: client,
+                    homeSurface: true,
+                    projectId: 'project-1')))));
+    await tester.pumpAndSettle();
+    final accept = find.byKey(const Key('home-accept-review-tasks'));
+    expect(accept, findsNothing);
+    await filterHomeTasks(tester, 'awaiting_review');
+    expect(find.text('Accept 2 tasks'), findsOneWidget);
+    await tester.tap(accept);
+    await tester.pumpAndSettle();
+    expect(requests.single['expected_status'], 'awaiting_review');
+    expect(requests.single['status'], 'completed');
+    expect(
+        requests.single['tasks'],
+        unorderedEquals([
+          {'session_id': 'session-1', 'task_id': 'import'},
+          {'session_id': 'session-2', 'task_id': 'export'},
+        ]));
+    expect(find.text('Import data'), findsNothing);
+    expect(find.text('Export data'), findsNothing);
+    expect(find.text('Old archived task'), findsOneWidget);
+    expect(accept, findsNothing);
+    await tester.tap(find.text('Undo'));
+    await tester.pumpAndSettle();
+    expect(status, 'awaiting_review');
+    expect(find.text('Accept 2 tasks'), findsOneWidget);
+    expect(find.text('Import data'), findsOneWidget);
+    expect(find.text('Export data'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
   });
@@ -1529,13 +1603,13 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
-    expect(posts, 1);
+    expect(posts, 0);
     expect(find.text('Organizing tasks'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     holdRead = true;
     await tester.pump(const Duration(seconds: 60));
     await tester.pump();
-    expect(posts, 2);
+    expect(posts, 0);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(find.text('Polish the conversation experience'), findsOneWidget);
     pending.complete(ok(snapshot()));
@@ -1783,6 +1857,92 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     client.dispose();
   });
+  testWidgets('render assistant page on desktop and mobile', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.runAsync(() async {
+      for (final family in ['Ahem', 'Roboto', 'Arial']) {
+        final loader = FontLoader(family);
+        for (final weight in ['Regular', 'Bold']) {
+          loader.addFont(Future.value(ByteData.sublistView(await File(
+              'designs/assets/fonts/Roboto-$weight.ttf').readAsBytes())));
+        }
+        await loader.load();
+      }
+      final cjk = Platform.environment['WA_PREVIEW_CJK_FONT'];
+      if (cjk != null) await (FontLoader('Preview CJK')..addFont(Future.value(ByteData.sublistView(await File(cjk).readAsBytes())))).load();
+      final root = Platform.environment['FLUTTER_ROOT'] ?? '/home/junjie/Flutter/flutter';
+      final icons = File('$root/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf');
+      await (FontLoader('MaterialIcons')..addFont(Future.value(
+          ByteData.sublistView(await icons.readAsBytes())))).load();
+    });
+    for (final width in [390.0, 1280.0]) {
+      tester.view.physicalSize = Size(width, width < 600 ? 832 : 840);
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        for (final state in ['discussion', 'settings-pending', 'settings-applied', 'settings-conflict', 'archive-pending', 'archive-applied', 'empty']) {
+        final chat = <Map<String, dynamic>>[
+          {'id': 'question', 'role': 'user', 'content': 'Omni Code 的离线草稿恢复，应该怎么做？'},
+          {'id': 'answer', 'role': 'assistant', 'content': '建议先保存本地草稿，再在重新打开会话时恢复。\n找到 3 个相关会话，可以参考已有讨论继续推进。',
+            'discussion': {'project_id': 'project-1', 'project_name': 'Omni Code',
+              'instruction': '实现离线草稿恢复', 'related_sessions': [
+                {'session_id': 'history', 'title': '离线草稿恢复方案', 'reason': '讨论了本地持久化与草稿恢复流程'},
+                {'session_id': 'history-2', 'title': '会话输入框交互', 'reason': '包含输入内容保留与重新进入的行为'},
+                {'session_id': 'history-3', 'title': '移动端会话体验', 'reason': '涉及弱网场景和草稿提示'}
+              ]}}
+        ];
+        if (state == 'empty') chat.clear();
+        if (state.startsWith('settings-')) {
+          final status = state.substring('settings-'.length);
+          chat
+            ..clear()
+            ..add({'id': 'question', 'role': 'user', 'content': '把自动审批改为开启。'})
+            ..add({'id': 'answer', 'role': 'assistant', 'content': '已整理设置差异，请核对以下结果。',
+              'managed_settings': {'cancelled': false, 'changes': [
+                {'key': 'bridge/ai_approval/enabled', 'label': '自动审批', 'scope': '当前 Bridge', 'before': false, 'value': true, 'status': status,
+                  if (status == 'conflict') 'error': '当前设置已发生变化，请重新核对。'}
+              ]}});
+        }
+        if (state.startsWith('archive-')) {
+          chat
+            ..clear()
+            ..add({'id': 'question', 'role': 'user', 'content': '归档离线草稿恢复方案这个会话。'})
+            ..add({'id': 'answer', 'role': 'assistant', 'content': '已找到目标会话，请核对归档操作。',
+              'session_operation': {'action': 'archive', 'project_id': 'project-1', 'session_id': 'history', 'project_name': 'Omni Code',
+                'before': '离线草稿恢复方案', 'status': state.endsWith('applied') ? 'applied' : 'pending'}});
+        }
+        final client = BridgeClient(httpClient: MockClient((r) async => ok(
+            r.url.path == '/settings' ? {'model_providers': []} : snapshot(chat: chat))));
+        final key = GlobalKey();
+        final base = brightness == Brightness.light ? AppTheme.lightTheme : AppTheme.darkTheme;
+        await tester.pumpWidget(MaterialApp(
+          locale: const Locale('zh'),
+          theme: base.copyWith(textTheme: base.textTheme.apply(fontFamilyFallback: ['Preview CJK']), filledButtonTheme: FilledButtonThemeData(
+            style: base.filledButtonTheme.style?.copyWith(textStyle:
+              WidgetStatePropertyAll(base.textTheme.labelLarge!.copyWith(fontFamily: 'Roboto', fontFamilyFallback: ['Preview CJK']))))),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: RepaintBoundary(key: key, child: WorkspaceAgentChat(client: client, fullPage: true)),
+        ));
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        if (state == 'empty') expect(find.text('从这里开始'), findsOneWidget);
+        if (state == 'settings-applied') expect(find.text('查看当前设置'), findsOneWidget);
+        if (state == 'archive-pending') expect(find.byKey(const Key('assistant-confirm-session-action')), findsOneWidget);
+        await tester.runAsync(() async {
+          final image = await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+          final file = File('../.cache/workspace-agent/assistant-${width.toInt()}-${brightness.name}${state == 'discussion' ? '' : '-$state'}.png');
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(bytes!.buffer.asUint8List());
+          image.dispose();
+        });
+        await tester.pumpWidget(const SizedBox());
+        client.dispose();
+        }
+      }
+    }
+  });
   testWidgets('render task dashboard in dark and light themes', (tester) async {
     await tester.runAsync(() async {
       for (final family in ['Ahem', 'Roboto', 'Arial']) {
@@ -1972,8 +2132,11 @@ void main() {
           supportedLocales: AppLocalizations.supportedLocales,
           home: RepaintBoundary(key: key, child: HomeScreen(client: client))));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('home-agent-tasks')), findsOneWidget);
-      expect(find.text('Polish the conversation experience'), findsOneWidget);
+      final workRow = find.byKey(const ValueKey('home-work-session-1'));
+      expect(find.descendant(of: workRow, matching: find.text('Workspace redesign')),
+          findsOneWidget);
+      expect(find.byKey(const Key('home-assistant-input')), findsOneWidget);
+      expect(find.textContaining('Finish keyboard navigation'), findsOneWidget);
       expect(tester.takeException(), isNull);
       expect(
           tester

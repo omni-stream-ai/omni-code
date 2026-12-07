@@ -12,6 +12,7 @@ class AppCard extends StatelessWidget {
     this.color,
     this.borderRadius,
     this.borderSide,
+    this.flat = false,
   });
 
   final Widget child;
@@ -22,6 +23,7 @@ class AppCard extends StatelessWidget {
   final Color? color;
   final BorderRadius? borderRadius;
   final BorderSide? borderSide;
+  final bool flat;
 
   BorderRadius _defaultBorderRadius(ShapeBorder? shape) {
     if (shape is RoundedRectangleBorder) {
@@ -71,10 +73,11 @@ class AppCard extends StatelessWidget {
     return Container(
       margin: margin,
       decoration: BoxDecoration(
-        color: color ?? cardTheme.color,
+        color: color ?? (flat ? Colors.transparent : cardTheme.color),
         borderRadius: effectiveRadius,
-        border: Border.fromBorderSide(borderSide ?? shapeSide),
-        boxShadow: [shadow],
+        border: Border.fromBorderSide(
+            borderSide ?? (flat ? BorderSide.none : shapeSide)),
+        boxShadow: flat ? null : [shadow],
       ),
       child: Material(
         color: Colors.transparent,

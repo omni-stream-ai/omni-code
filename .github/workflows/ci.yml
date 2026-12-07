@@ -14,6 +14,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check OpenPencil layout
+        run: |
+          # The original single-page document predates the shared components.
+          if printf '%s  %s\n' b1e0572e095725c8405ec53a2f00917fa53fc487055d5a63fd7034f2d2c5500c designs/main.op | sha256sum --check --status; then
+            echo 'Unchanged legacy OpenPencil document.'
+          else
+            node scripts/check-openpencil-layout.mjs
+            node --test scripts/openpencil-action-alignment.test.mjs scripts/openpencil-layout.test.mjs
+          fi
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:

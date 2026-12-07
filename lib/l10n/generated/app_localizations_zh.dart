@@ -9,6 +9,429 @@ class AppLocalizationsZh extends AppLocalizations {
   AppLocalizationsZh([String locale = 'zh']) : super(locale);
 
   @override
+  String get relayCopyDeviceCode => '复制设备码';
+
+  @override
+  String get relayPairingUpdates => '批准设备后，此窗口会自动更新。';
+
+  @override
+  String get relayLoadingComputers => '正在加载电脑…';
+
+  @override
+  String get accountConnection => '当前连接';
+
+  @override
+  String get accountAndConnection => '账号与连接';
+
+  @override
+  String get accountSignIn => '登录';
+
+  @override
+  String get accountSignedIn => '已登录';
+
+  @override
+  String get accountSignedOut => '未登录';
+
+  @override
+  String get accountThisComputer => '这台电脑';
+
+  @override
+  String get accountCurrentComputer => '当前电脑';
+
+  @override
+  String get accountNoComputer => '未连接电脑';
+
+  @override
+  String get accountConnectionOptions => '查看连接选项';
+
+  @override
+  String get accountConnected => '已连接';
+
+  @override
+  String get accountConnectionPrompt => '登录后可选择已授权的电脑。';
+
+  @override
+  String get accountConnectionMethod => '连接方式';
+
+  @override
+  String get accountLocalConnection => '本机连接';
+
+  @override
+  String get accountDirectConnection => '直连';
+
+  @override
+  String get accountRelayConnection => '账号连接';
+
+  @override
+  String get accountNoConnection => '未建立连接';
+
+  @override
+  String get accountLabel => '账号';
+
+  @override
+  String get accountComputerAddress => '电脑地址';
+
+  @override
+  String get accountSwitchComputer => '切换电脑';
+
+  @override
+  String get accountUseAddress => '使用电脑地址';
+
+  @override
+  String get mobileAdbChoose => '选择 ADB 手机';
+
+  @override
+  String get mobileAdbNone => '不附带手机';
+
+  @override
+  String get mobileAdbThisPhone => '本机';
+
+  @override
+  String get mobileAdbEmpty => '暂无可选手机。请在另一台手机的远程调试页连接此 Bridge，并开启共享。';
+
+  @override
+  String get mobileAdbShare => '共享给此 Bridge 已授权的客户端';
+
+  @override
+  String get mobileAdbChat => '与 Agent 聊这台手机';
+
+  @override
+  String get mobileAdbPromptToggle => '附带 ADB 手机信息';
+
+  @override
+  String get mobileAdbChatTask => '请查看并描述这台手机当前的屏幕。';
+
+  @override
+  String get mobileAdbHttpTitle => '通过 HTTP 直连？';
+
+  @override
+  String mobileAdbHttpNotice(String origin) {
+    return '$origin 使用明文连接。网络上的其他人可能读取或篡改 Bridge 凭据、配对码和截图。仅在可信网络或加密 VPN 中继续。';
+  }
+
+  @override
+  String get mobileAdbHttpAllow => '本次使用 HTTP';
+
+  @override
+  String get mobileAdbOpenSettings => '打开开发者选项';
+
+  @override
+  String get mobileAdbPairSteps =>
+      '1. 点「打开开发者选项」。如果没有自动分屏，先打开最近任务，点系统设置卡片上方的图标，选「分屏」，再选 Omni Code。\n2. 在「无线调试」详情中点「使用配对码配对设备」，保持弹窗打开。\n3. 在下方填入弹窗中地址冒号后的端口和六位配对码，点「配对」。配对成功后，继续填写连接端口。';
+
+  @override
+  String get mobileAdbConnectSteps =>
+      '首次使用这台 Bridge，请先打开上方「首次配对」。\n已配对时，从「无线调试」主页的「IP 地址和端口」读取冒号后的数字，填在下方，再点「开始远程调试」。Bridge 随后可操作本机，离开本页即结束。';
+
+  @override
+  String get mobileAdbSettingsFallback =>
+      '请在系统设置中搜索「开发者选项」。若尚未启用，可在「关于手机」中连续点击「版本号」七次。';
+
+  @override
+  String get mobileAdbAuthDenied =>
+      'Bridge 拒绝了连接。直连时，请先在首页点「授权当前设备」，由 Bridge 主机批准后再试。使用 Relay 时，请检查此设备的 Relay 授权。';
+
+  @override
+  String get mobileAdbTitle => 'Android 远程调试';
+
+  @override
+  String get mobileAdbInstructions =>
+      '请连接 Wi‑Fi。点下方按钮，在开发者选项中找到「无线调试」，打开开关，再点「无线调试」文字进入详情。';
+
+  @override
+  String get mobileAdbPairNew => '首次配对';
+
+  @override
+  String get mobileAdbPairPort => '配对弹窗中的端口';
+
+  @override
+  String get mobileAdbConnectPort => '无线调试主页上的连接端口';
+
+  @override
+  String get mobileAdbCode => '六位配对码';
+
+  @override
+  String get mobileAdbStop => '停止';
+
+  @override
+  String get mobileAdbPair => '配对';
+
+  @override
+  String get mobileAdbStart => '开始远程调试';
+
+  @override
+  String get mobileAdbCapture => '截取设备屏幕';
+
+  @override
+  String get mobileAdbInvalid => '请检查端口和配对码';
+
+  @override
+  String get mobileAdbOpening => '正在连接…';
+
+  @override
+  String get mobileAdbPaired => '配对成功。请输入无线调试主页上的连接端口。';
+
+  @override
+  String get mobileAdbClosed => '连接已关闭';
+
+  @override
+  String get mobileAdbStopped => '已停止';
+
+  @override
+  String mobileAdbConnected(String device) {
+    return 'Bridge 已连接设备 $device';
+  }
+
+  @override
+  String mobileAdbFailed(String error) {
+    return '连接失败：$error';
+  }
+
+  @override
+  String get deviceAccessBackgroundRelayRequest =>
+      '有待处理的 Relay 访问申请。打开 Omni Code 查看。';
+
+  @override
+  String get deviceAccessBackgroundRequest => '有一条待处理的直连申请。打开 Omni Code 核对详情。';
+
+  @override
+  String get directScanAmbiguous => '检测到多个 Bridge 地址。请只对准要连接的设备二维码。';
+
+  @override
+  String get deviceAccessAllowDirect => '允许直连';
+
+  @override
+  String get deviceAccessAllowRelay => '允许 Relay 访问';
+
+  @override
+  String get deviceAccessRejectRequest => '拒绝申请';
+
+  @override
+  String get deviceAccessNotProvided => '未提供';
+
+  @override
+  String deviceAccessNewRelayRequest(String device, String service) {
+    return '$device 申请通过 Relay 访问 $service。';
+  }
+
+  @override
+  String deviceAccessNewRequest(String device) {
+    return '$device 申请直连访问这台设备。';
+  }
+
+  @override
+  String get deviceAccessRequestMissing => '这台设备已没有该申请的记录。';
+
+  @override
+  String get directCodeNetworkError => '未能读取本机网络地址。可以重试，或在申请设备上手填 Bridge 地址。';
+
+  @override
+  String get directReapply => '再次申请访问';
+
+  @override
+  String get deviceAccessRemoved => '已移除授权';
+
+  @override
+  String get deviceAccessLocalSection => '本机访问';
+
+  @override
+  String get deviceAccessOsUser => '使用当前系统用户的权限，无需设备配对。';
+
+  @override
+  String get deviceAccessLegacyDirect => '此客户端的旧版直连授权';
+
+  @override
+  String get deviceAccessOtherSection => '远程授权';
+
+  @override
+  String get deviceAccessRevokeAll => '撤销全部远程授权';
+
+  @override
+  String deviceAccessBulkWarning(int count) {
+    return '撤销 $count 条远程直连和 Relay 授权？本机访问不受影响。待处理申请和设备封禁不受影响。';
+  }
+
+  @override
+  String deviceAccessBulkResult(int confirmed, int remaining) {
+    return '已确认撤销 $confirmed 条，尚未确认 $remaining 条。';
+  }
+
+  @override
+  String deviceAccessApprovedResult(String device, String target) {
+    return '已允许 $device 的访问申请（$target）。';
+  }
+
+  @override
+  String deviceAccessRejectedResult(String device, String target) {
+    return '已拒绝 $device 的访问申请（$target）。';
+  }
+
+  @override
+  String get deviceAccessIdentifier => '设备标识';
+
+  @override
+  String get deviceAccessTargetLabel => '访问目标';
+
+  @override
+  String get deviceAccessThisDevice => '这台设备';
+
+  @override
+  String get deviceAccessScopeTitle => '允许后的访问范围';
+
+  @override
+  String deviceAccessQueueDeadline(String time) {
+    return '$time 到期';
+  }
+
+  @override
+  String deviceAccessRelayAllow(String device, String service) {
+    return '允许『$device』通过 Relay 访问『$service』吗？';
+  }
+
+  @override
+  String get directSubmitRequest => '向这台 Bridge 申请访问';
+
+  @override
+  String get directSwitchSeparate => '请先保存或放弃审批设置，再切换 Bridge。';
+
+  @override
+  String get directScanTitle => '扫描连接二维码';
+
+  @override
+  String get directScanGuide => '扫描目标电脑显示的连接码。扫码只回填 Bridge 地址，不会提交访问申请。';
+
+  @override
+  String get directScanInvalid => '这不是 Bridge 连接地址。请扫描连接二维码或手填地址。';
+
+  @override
+  String get directScanManual => '手动输入地址';
+
+  @override
+  String get directScanDenied => '未获得相机权限，仍可手动输入 Bridge 地址。';
+
+  @override
+  String get directScanUnavailable => '相机不可用，请手动输入 Bridge 地址。';
+
+  @override
+  String get directCodePortError => '请输入 1 至 65535 之间的端口。';
+
+  @override
+  String get directConnectionCode => '显示连接二维码';
+
+  @override
+  String get directConnectHere => '连接这台设备';
+
+  @override
+  String get directCodeGuide =>
+      '选择申请设备可达的地址，并核对 Bridge 端口。在另一台设备扫码或手填下方地址；扫码不会授予权限，也不会提交申请。';
+
+  @override
+  String get directCodeNetwork => '网络地址';
+
+  @override
+  String get directCodePort => 'Bridge 端口';
+
+  @override
+  String get directCodeNoNetwork =>
+      '没有可用的本机 IPv4 地址。请连接网络后重试，也可在申请设备上手填 Bridge 地址。';
+
+  @override
+  String get deviceAccessRequestedAt => '申请时间';
+
+  @override
+  String get deviceAccessEnable => '启用直连';
+
+  @override
+  String get deviceAccessDisable => '禁用直连';
+
+  @override
+  String get deviceAccessRemove => '移除授权';
+
+  @override
+  String get deviceAccessDisabled => '已禁用';
+
+  @override
+  String get deviceAccessEnabled => '已启用';
+
+  @override
+  String deviceAccessGrantTarget(String device) {
+    return '$device · 直连 → 这台电脑';
+  }
+
+  @override
+  String get deviceAccessRemoveHint => '移除后需要重新申请。其他连接方式、项目和已受理的任务不受影响。';
+
+  @override
+  String get deviceAccessTitle => '设备访问';
+
+  @override
+  String get deviceAccessLocal => '管理这台电脑及其 Relay 服务的访问权限';
+
+  @override
+  String get deviceAccessRelayUnavailable => '未能更新 Relay 记录，请刷新核对服务状态。';
+
+  @override
+  String get deviceAccessRelayScope =>
+      '允许后，这台设备可以查看该服务下当前及以后对该身份开放的项目、阅读会话并发起任务。不授予直连访问或设备授权管理权。';
+
+  @override
+  String get deviceAccessPending => '待处理';
+
+  @override
+  String get deviceAccessRecords => '授权记录';
+
+  @override
+  String get deviceAccessNoPending => '没有待处理申请';
+
+  @override
+  String get deviceAccessNoPendingHint => '新的设备访问申请会显示在这里。';
+
+  @override
+  String get deviceAccessNoGrants => '暂无已授权设备';
+
+  @override
+  String get deviceAccessDirect => '直连';
+
+  @override
+  String get deviceAccessUnknownDevice => '未知设备';
+
+  @override
+  String get deviceAccessScope =>
+      '允许后，这台设备可以查看这台电脑上当前及以后对该身份开放的项目、阅读会话并发起任务。不授予设备授权管理权。';
+
+  @override
+  String deviceAccessAllowPrompt(String device) {
+    return '允许『$device』直连访问这台设备吗？';
+  }
+
+  @override
+  String get directRequestTitle => '直连访问申请';
+
+  @override
+  String get directRequestPending => '待批准';
+
+  @override
+  String get directRequestApproved => '已允许';
+
+  @override
+  String get directRequestRejected => '已拒绝';
+
+  @override
+  String get directRequestExpired => '已过期';
+
+  @override
+  String get directRequestWithdrawn => '已撤回';
+
+  @override
+  String get directRequestWithdraw => '撤回申请';
+
+  @override
+  String get directRequestUnknown => '状态尚未确认，请刷新核对。';
+
+  @override
+  String get directRequestDeadline => '到期时间';
+
+  @override
   String get approvalMode => '审批模式';
 
   @override
@@ -68,6 +491,200 @@ class AppLocalizationsZh extends AppLocalizations {
   String get appTitle => 'Omni Code';
 
   @override
+  String get settingsConnectionCategory => '连接与设备';
+
+  @override
+  String get settingsConnectionCategoryDescription => '直连、Relay、设备授权';
+
+  @override
+  String get settingsPreferencesCategory => '客户端偏好';
+
+  @override
+  String get settingsPreferencesCategoryDescription => '语言、外观、通知和回复';
+
+  @override
+  String get settingsToolsCategory => 'Agent 与工具';
+
+  @override
+  String get settingsToolsCategoryDescription => '模型、扩展、审批和任务分析';
+
+  @override
+  String get settingsSpeechCategory => '语音与验收';
+
+  @override
+  String get settingsSpeechCategoryDescription => '语音服务与应用验收';
+
+  @override
+  String get settingsDiagnosticsCategory => '版本与诊断';
+
+  @override
+  String get settingsDiagnosticsCategoryDescription => '应用更新、诊断和隐私';
+
+  @override
+  String get settingsPreferencesScope => '仅在此客户端生效，偏好更改后自动保存。';
+
+  @override
+  String get settingsBridgeConnected => '已连接';
+
+  @override
+  String get settingsBridgeUnverified => '连接未确认';
+
+  @override
+  String get settingsApprovalPending => 'Bridge 未确认写入。重试前先向原 Bridge 核对实际生效值。';
+
+  @override
+  String get settingsApprovalCheck => '核对保存结果';
+
+  @override
+  String get settingsApprovalRetry => '重试审批设置';
+
+  @override
+  String get settingsApprovalDraftTargetChanged =>
+      '草稿属于之前的 Bridge 连接。请重新加载审批设置后再编辑。';
+
+  @override
+  String get settingsApprovalReload => '重新加载审批设置';
+
+  @override
+  String get settingsApprovalPolicyUnavailable =>
+      '无法核对当前 Bridge 的审批策略，请重新加载后再编辑。';
+
+  @override
+  String get settingsApprovalLocalCopyFailed => 'Bridge 已保存审批设置，客户端副本保存失败。';
+
+  @override
+  String get settingsApprovalRetryLocal => '重试保存本机副本';
+
+  @override
+  String get settingsDiagnosticDetails => '诊断与错误详情';
+
+  @override
+  String get settingsDiagnosticRecheck => '重新检查 Bridge 连接';
+
+  @override
+  String get settingsLastError => '最近的设置错误时间（UTC）';
+
+  @override
+  String get settingsDiagnosticCopy => '复制诊断摘要';
+
+  @override
+  String get settingsDiagnosticConnectionMode => '连接方式';
+
+  @override
+  String get settingsDiagnosticReachable => '可读取状态';
+
+  @override
+  String get settingsDiagnosticUnavailable => '无法读取状态';
+
+  @override
+  String get settingsDiagnosticUnchecked => '尚未检查';
+
+  @override
+  String get settingsDiagnosticDirect => '直连';
+
+  @override
+  String get settingsDiagnosticBridgeVersion => 'Bridge 版本';
+
+  @override
+  String get settingsDiagnosticConnectionError =>
+      '连接 Bridge 失败。请确认 Bridge 在线，并检查地址和访问状态。';
+
+  @override
+  String get settingsDiagnosticUpdateError => '未能完成更新。请检查发布渠道后重试。';
+
+  @override
+  String get settingsDiagnosticSaveError => '设置操作失败。请检查对应设置后重试。';
+
+  @override
+  String get settingsRecoveryTitle => '恢复客户端设置';
+
+  @override
+  String get settingsRecoveryDescription =>
+      '无法读取本机保存的设置。可以恢复上一份备份，或将此客户端的设置恢复为默认值。';
+
+  @override
+  String get settingsRecoveryRestore => '恢复备份';
+
+  @override
+  String get settingsRecoveryReset => '恢复本机默认值';
+
+  @override
+  String get settingsRecoveryUnavailable => '没有可读取的备份。';
+
+  @override
+  String get settingsRecoveryFailed => '无法恢复客户端设置，请重试。';
+
+  @override
+  String get settingsCompatibilityTitle => 'Bridge 版本不兼容';
+
+  @override
+  String get settingsCompatibilityDetails =>
+      '可继续查看诊断。更新前暂停对当前 Bridge 的配置、设备授权变更和任务操作。';
+
+  @override
+  String get settingsCompatibilityUpdate => '查看更新选项';
+
+  @override
+  String get settingsDirectAddress => '直连地址';
+
+  @override
+  String get settingsRegenerateClientId => '重新生成客户端 ID';
+
+  @override
+  String get settingsRegenerateClientIdWarning => '此客户端将获得新标识。远程直连可能需要重新授权。';
+
+  @override
+  String get settingsNotifications => '通知';
+
+  @override
+  String get settingsNotificationsSummary => '选择要接收的会话和设备提醒。';
+
+  @override
+  String get settingsNotificationInput => '需要输入';
+
+  @override
+  String get settingsNotificationReplies => '回复和完成';
+
+  @override
+  String get settingsNotificationFailures => '任务失败';
+
+  @override
+  String get settingsNotificationDeviceAccess => '设备访问申请';
+
+  @override
+  String get settingsNotificationSyncPending => '已在此客户端保存，推送设置仍需同步到当前 Bridge。';
+
+  @override
+  String get settingsNotificationTargetUnavailable =>
+      '当前 Bridge 无法打开此会话，请检查连接与访问权限。';
+
+  @override
+  String get settingsDefaultSessionOptions => '默认 Agent 与模型';
+
+  @override
+  String get settingsUseSessionOptions => '使用此组合';
+
+  @override
+  String get settingsConfirmSessionOptions => '请确认本次会话使用的推荐 Agent 和模型。';
+
+  @override
+  String get settingsSessionOptionsUnavailable =>
+      '已保存的 Agent 或模型不可用。请选择替代组合，草稿会保留。';
+
+  @override
+  String get settingsNoAvailableAgent => '请先为此 Bridge 配置可用 Agent。';
+
+  @override
+  String get settingsDefaultSessionOptionsScope => '仅对当前 Bridge 上的新会话生效。';
+
+  @override
+  String get settingsDefaultSessionOptionsUnset => '选择 Agent 与模型';
+
+  @override
+  String get settingsDefaultSessionOptionsTargetChanged =>
+      'Bridge 已切换。请重新打开设置，为当前 Bridge 选择默认组合。';
+
+  @override
   String get settingsTitle => '设置';
 
   @override
@@ -77,7 +694,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get automaticTaskAnalysis => '自动分析任务';
 
   @override
-  String get automaticTaskAnalysisHelp => '自动从会话中识别任务并更新进度。关闭后展示关联会话，并隐藏任务列表。';
+  String get automaticTaskAnalysisHelp =>
+      '回复完成后，Bridge 在后台识别任务，关闭客户端后仍会运行。关闭此设置也会隐藏任务列表。';
 
   @override
   String get taskAnalysisPrompt => '任务分析提示词';
@@ -105,7 +723,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get systemSection => '系统';
 
   @override
-  String get languageSection => '语言';
+  String get languageSection => '语言与外观';
 
   @override
   String get languageLabel => '应用语言';
@@ -283,6 +901,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get speechPlaybackPrompt => '为语音播报优化回复';
 
   @override
+  String get trimAsrSilence => '上传前裁剪静音';
+
+  @override
+  String get trimAsrSilenceHelp => '实时识别和录音转写会先在本地检测人声。短停顿照常保留，长停顿只上传约 1 秒静音。';
+
+  @override
   String get speechPlaybackPromptSubtitle =>
       '当回复会被朗读时，提醒 Agent 避免返回不适合朗读的内容；如果你明确要求，仍会返回。';
 
@@ -296,10 +920,21 @@ class AppLocalizationsZh extends AppLocalizations {
   String get compressReplyMaxChars => '压缩回复最大字数';
 
   @override
+  String settingsReplyLimitValue(int count) {
+    return '$count 字符';
+  }
+
+  @override
+  String get settingsReplyLimitInvalid => '请输入正整数。';
+
+  @override
   String get settingsSaved => '设置已保存';
 
   @override
   String get connectingBridge => '连接中...';
+
+  @override
+  String get settingsReconnectBridge => '重新连接 Bridge';
 
   @override
   String get settingsSavedBridgeConnected => '设置已保存，已连接 Bridge。';
@@ -634,6 +1269,23 @@ class AppLocalizationsZh extends AppLocalizations {
       '当前 Bridge 版本与客户端不兼容。请升级到兼容版本，或通过 Agent 继续处理。';
 
   @override
+  String localBridgeNoCompatibleRelease(String version) {
+    return 'GitHub 上没有找到满足最低版本要求（$version）的 Bridge 发行版。';
+  }
+
+  @override
+  String get localBridgeVersionCheckFailed => '无法通过 --version 读取本机 Bridge 的版本。';
+
+  @override
+  String localBridgeVersionTooOld(String version) {
+    return '本机 Bridge 版本低于 $version。请升级 Bridge 后重试。';
+  }
+
+  @override
+  String get localBridgeWorkspaceAgentUnavailable =>
+      '正在运行的 Bridge 不支持 /workspace-agent 接口。如果已经升级，请重启 Bridge 服务。';
+
+  @override
   String get localBridgeDownloadError =>
       '未能下载适合此电脑的 Bridge 安装包。请检查 GitHub 网络连接后重试。';
 
@@ -763,6 +1415,41 @@ class AppLocalizationsZh extends AppLocalizations {
   String get stopReply => '停止回答';
 
   @override
+  String get sessionStopPending => '正在确认是否已停止';
+
+  @override
+  String get sessionStopRejected => '未能停止这一轮';
+
+  @override
+  String get sessionReplyRecordIncomplete => '执行记录可能不完整';
+
+  @override
+  String get openVisualization => '打开可视化';
+
+  @override
+  String get sessionCompletedWithoutFinalReply => '已完成，本轮没有最终答复';
+
+  @override
+  String get sessionAnswerPending => '正在确认是否已收到答复';
+
+  @override
+  String get sessionAnswerRejected => '答复尚未被接收';
+
+  @override
+  String get sessionTerminalBusy => '终端正在使用此会话';
+
+  @override
+  String get sessionTerminalBusyDetail => '终端退出此会话后，输入框会自动恢复。';
+
+  @override
+  String get sessionFork => 'Fork';
+
+  @override
+  String sessionForkFailed(String error) {
+    return '无法 Fork 此会话：$error';
+  }
+
+  @override
   String get messageInputHint => '输入任务，例如：帮我检查最近一次构建失败原因';
 
   @override
@@ -885,7 +1572,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '通话模式需要 Omni Bridge Local 或实时 ASR 插件。';
 
   @override
-  String get callModeSection => '通话模式';
+  String get callModeSection => '通话设置';
 
   @override
   String get callModeAllowInterruptionsLabel => '允许说话打断回复';
@@ -1040,6 +1727,21 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
+  String get ttsAudioLinkUnavailable => '语音服务没有返回可用的音频链接，请重新生成。';
+
+  @override
+  String get ttsAudioDataMissing => '语音服务没有返回音频，请重新合成。';
+
+  @override
+  String get doubaoTtsVoiceResourceMismatch =>
+      '音色 ID 与所选播报模型不匹配。请在豆包语音设置中填写该模型支持的音色 ID。';
+
+  @override
+  String ttsAudioDownloadFailed(int statusCode) {
+    return '下载生成的音频失败（HTTP $statusCode），请重新生成。';
+  }
+
+  @override
   String ttsInitFailed(Object error) {
     return 'TTS 初始化超时或失败：$error';
   }
@@ -1072,6 +1774,30 @@ class AppLocalizationsZh extends AppLocalizations {
   @override
   String voiceTranscriptionFailed(Object error) {
     return '语音转写失败：$error';
+  }
+
+  @override
+  String get voiceTokenPlanStreamingUnsupported =>
+      'Token 套餐暂不支持流式语音识别，请在千问语音设置中改用非实时转写。';
+
+  @override
+  String get voiceHarnessMcpStreamingUnsupported =>
+      'Harness MCP 赠送额度仅支持语音合成，实时识别请改用 Token 套餐或业务空间 API。';
+
+  @override
+  String get voiceHarnessMcpAsrUnsupported =>
+      'Harness MCP 赠送额度仅支持语音合成，录音转写请改用 Token 套餐或业务空间 API。';
+
+  @override
+  String get voiceHarnessMcpKeyRequired =>
+      'Harness MCP 需要使用 sk- 开头的 API Key，不能使用 sk-sp- Key。';
+
+  @override
+  String get voiceMcpApiKeyRequired => '请先在千问语音插件中填写 sk- 开头的百炼 API Key。';
+
+  @override
+  String voiceMcpFailed(Object error) {
+    return 'MCP 语音请求失败：$error';
   }
 
   @override
@@ -1224,7 +1950,19 @@ class AppLocalizationsZh extends AppLocalizations {
   String get draftPending => '待同步';
 
   @override
-  String get draftQueued => '排队中';
+  String get draftQueued => '队列中';
+
+  @override
+  String get sendToCurrentTurn => '补充当前轮';
+
+  @override
+  String get steeringAwaitingConfirmation => '正在核对补充内容';
+
+  @override
+  String get steeringNotAccepted => '补充内容尚未送达';
+
+  @override
+  String get steeringQueueInstead => '作为下一轮';
 
   @override
   String get draftQueuedDescription => '等待 agent 接收这条消息';
@@ -1266,12 +2004,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get apkUrlInvalid => 'APK 下载地址无效';
 
   @override
+  String get apkDownloadIncomplete => '更新包下载不完整，请重新下载。';
+
+  @override
+  String get apkInstallerOpened => '下载完成，请在 Android 系统安装器中完成安装。';
+
+  @override
   String apkDownloadHttpFailed(Object statusCode) {
     return 'APK 下载失败：HTTP $statusCode';
   }
 
   @override
   String get cannotOpenInstaller => '无法打开系统安装器';
+
+  @override
+  String get apkInstallPermissionRequired =>
+      '请在 Android 设置中允许 Omni Code 安装应用，再用已下载的更新包重试。';
+
+  @override
+  String get apkInvalidPackage => '下载的安装包无法读取，或属于其他应用。';
 
   @override
   String get updateManifestMissingVersionName => '更新清单缺少 version_name';
@@ -1618,10 +2369,25 @@ class AppLocalizationsZh extends AppLocalizations {
   String get providerApiKey => 'API 密钥';
 
   @override
-  String get providerModel => '模型（可选）';
+  String get providerModel => '模型（必填）';
 
   @override
-  String get providerModelHint => '留空使用默认值';
+  String get providerModelHint => '输入模型 ID';
+
+  @override
+  String get providerSelectModel => '从接口选择模型';
+
+  @override
+  String get providerSearchModels => '搜索模型 ID';
+
+  @override
+  String get providerModelsEmpty => '供应商未返回模型，可手动填写模型 ID。';
+
+  @override
+  String get providerModelsLoadFailed => '读取模型失败。请检查供应商配置，或手动填写模型 ID。';
+
+  @override
+  String get providerModelsNoMatches => '没有匹配的模型';
 
   @override
   String get providerFormat => 'API 格式';
@@ -1847,7 +2613,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get clientId => '客户端 ID';
 
   @override
-  String get replyBehaviorSection => '回复行为';
+  String get replyBehaviorSection => '通知与回复';
 
   @override
   String get currentVersionLabel => '当前版本';
@@ -1987,7 +2753,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get playbackStartedSuccessfully => '播放已成功开始。';
 
   @override
-  String get testTts => '测试 TTS';
+  String get testTts => '测试语音播报';
 
   @override
   String get systemDefaultTtsCannotBeTested => '当前平台无法测试系统默认 TTS。';
@@ -2023,6 +2789,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get microphonePermissionRequired => '需要麦克风权限。';
 
   @override
+  String linuxRecordingToolsMissing(String tools, String installCommand) {
+    return 'Linux 录音环境缺少可用的工具（$tools）。\nDebian 或 Ubuntu 可运行 $installCommand。NixOS 请使用 Nix 安装包，或通过 nix develop 启动。准备好后重启应用再试。';
+  }
+
+  @override
   String get recordingStartedSpeakThenStop => '录音已开始。说一句短句后停止。';
 
   @override
@@ -2037,7 +2808,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get testBatchAsr => '测试批量 ASR';
+  String get testBatchAsr => '测试录音转写';
 
   @override
   String get batchAsrTestDescription => '批量 ASR 测试会录制一小段音频，再用当前已保存的语音配置进行转写。';
@@ -2339,6 +3110,138 @@ class AppLocalizationsZh extends AppLocalizations {
       '在程序发生错误时上传匿名诊断信息，帮助我们定位问题并改进稳定性。不会上传对话内容、输入文本或凭据。';
 
   @override
+  String agentPluginsTitle(String agent) {
+    return '$agent 插件市场';
+  }
+
+  @override
+  String get agentPluginsEmpty => '暂无已安装插件。';
+
+  @override
+  String get agentPluginsEmptyBody => '可从插件市场选择并安装插件。';
+
+  @override
+  String get agentPluginsUnsupported => '更新 Bridge 后可管理这组插件。';
+
+  @override
+  String get agentPluginsPartial => '部分插件市场暂时无法读取。';
+
+  @override
+  String get agentPluginsBrowse => '插件市场';
+
+  @override
+  String get agentPluginsSearch => '搜索插件';
+
+  @override
+  String get agentPluginsMarketSearch => '搜索名称或来源';
+
+  @override
+  String get agentPluginsNoAvailable => '没有匹配的市场插件。';
+
+  @override
+  String get agentPluginsMarketEmpty => '暂无可安装的插件';
+
+  @override
+  String agentPluginConfirm(String plugin, String agent) {
+    return '将在当前连接电脑的 $agent 用户配置中操作 $plugin。';
+  }
+
+  @override
+  String agentPluginNeedsAuth(String agent) {
+    return '请在 $agent 中完成此插件的授权。';
+  }
+
+  @override
+  String agentPluginNativeManagement(String agent) {
+    return '由 $agent 管理';
+  }
+
+  @override
+  String agentPluginRequestFailed(String detail) {
+    return '插件操作失败。$detail';
+  }
+
+  @override
+  String get agentPluginEnable => '启用';
+
+  @override
+  String get agentPluginDisable => '停用';
+
+  @override
+  String get agentPluginUpdate => '更新';
+
+  @override
+  String get agentPluginUserScope => '用户级';
+
+  @override
+  String get agentPluginProjectScope => '项目级';
+
+  @override
+  String get agentPluginLocalScope => '项目本地';
+
+  @override
+  String get agentPluginManagedScope => '托管';
+
+  @override
+  String get pluginCenterTitle => '插件';
+
+  @override
+  String get pluginCenterAll => '全部';
+
+  @override
+  String get pluginCenterVoice => '语音';
+
+  @override
+  String get pluginCenterDirectory => '插件目录';
+
+  @override
+  String get pluginCenterBack => '返回插件';
+
+  @override
+  String pluginCenterViewAll(int count) {
+    return '查看全部 $count 个';
+  }
+
+  @override
+  String pluginCenterInstalledCount(int count) {
+    return '已安装 $count';
+  }
+
+  @override
+  String pluginCenterResultCount(int count) {
+    return '$count 个结果';
+  }
+
+  @override
+  String get pluginCenterSearchEmptyBody => '试试更短的关键词，或按插件名称、来源搜索。';
+
+  @override
+  String pluginCenterSearchIncomplete(String sources) {
+    return '部分插件暂时无法搜索（$sources）。';
+  }
+
+  @override
+  String get speechPluginsTitle => '语音插件';
+
+  @override
+  String get speechPluginConfigurationTitle => '语音插件配置';
+
+  @override
+  String get speechPluginUseFor => '用于哪项语音功能';
+
+  @override
+  String get speechPluginCatalogFailed => '无法读取语音插件目录。';
+
+  @override
+  String get speechPluginInstallFailed => '无法安装语音插件。';
+
+  @override
+  String get pluginUnavailable => '此插件已不可用。';
+
+  @override
+  String get pluginDisabled => '已停用';
+
+  @override
   String get piPluginsTitle => 'Pi 插件';
 
   @override
@@ -2346,6 +3249,9 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get piPluginEmpty => '尚未安装 Pi 插件';
+
+  @override
+  String get piPluginEmptyBody => '可从软件包、链接或文件安装扩展。';
 
   @override
   String get piPluginAdd => '安装插件';
@@ -2379,6 +3285,21 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get piPluginGlobal => '所有项目';
+
+  @override
+  String get piPluginSelectProject => '请至少选择一个项目。';
+
+  @override
+  String get piPluginInvalidConfig => '配置须为有效的 JSON 对象。';
+
+  @override
+  String get piPluginMissingSource => '请输入来源或上传文件。';
+
+  @override
+  String get piPluginTargetChanged => 'Bridge 已切换。请核对当前 Bridge 的插件后重试。';
+
+  @override
+  String get piPluginAlreadyInstalled => '原安装已成功。请关闭此表单，再编辑已安装的插件以应用修改。';
 
   @override
   String get piPluginSelectedProjects => '指定项目';
@@ -2771,13 +3692,17 @@ class AppLocalizationsZh extends AppLocalizations {
   String get acceptanceEnvironmentRequired => '请填写镜像名称或 Dockerfile。';
 
   @override
+  String get acceptanceEnvironmentTargetChanged =>
+      'Bridge 已切换。请在当前 Bridge 上重新打开项目环境后继续。';
+
+  @override
   String get acceptanceFullscreen => '全屏桌面';
 
   @override
   String get acceptanceExitFullscreen => '退出全屏';
 
   @override
-  String get acceptanceIntro => '从需求到结果，验证每一次交付';
+  String get acceptanceIntro => '验收流程';
 
   @override
   String get acceptanceIntroHint => '确认测试用例，查看应用运行过程，再决定是否通过。';
@@ -2862,7 +3787,10 @@ class AppLocalizationsZh extends AppLocalizations {
   String get executionLongWait => '长时间没有新进展';
 
   @override
-  String get executionCheck => '重新检查';
+  String get executionStatusTitle => '执行状态';
+
+  @override
+  String get executionCheck => '检查状态';
 
   @override
   String get executionChecking => '正在检查状态';
@@ -2908,6 +3836,18 @@ class AppLocalizationsZh extends AppLocalizations {
   String get relayTitle => 'Relay 远程连接';
 
   @override
+  String get relayConnectionTitle => '远程连接';
+
+  @override
+  String get relayConnectionOptions => '连接选项';
+
+  @override
+  String get relayConnectComputer => '连接远程电脑';
+
+  @override
+  String get relayUseDirect => '切回直连';
+
+  @override
   String get relayUse => '使用 Relay 连接';
 
   @override
@@ -2947,7 +3887,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get relayRequestAccess => '申请访问';
 
   @override
-  String get relayHost => '电脑端远程访问';
+  String get relayHost => '让其他设备访问这台电脑';
 
   @override
   String get relayHostHint =>
@@ -2966,7 +3906,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get relayLoginEnable => '登录并开启远程访问';
 
   @override
-  String get relayEnable => '开启远程访问';
+  String get relayEnable => '开启本机远程访问';
 
   @override
   String get relayDisable => '关闭远程访问';
@@ -2999,7 +3939,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get relayUnban => '解除封禁';
 
   @override
-  String get relayLoginRequired => 'Relay 登录已失效，请在设置中重新登录。';
+  String get relayLoginRequired => 'Relay 登录已失效，请重新登录。';
 
   @override
   String relayFailure(String error) {
@@ -3103,6 +4043,12 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get shortcutToggleNavigation => '展开或收起导航栏';
+
+  @override
+  String get shortcutEnterZenMode => '进入禅模式';
+
+  @override
+  String get shortcutExitZenMode => '退出禅模式';
 
   @override
   String get shortcutGoBack => '返回上一页';
@@ -3266,6 +4212,15 @@ class AppLocalizationsZh extends AppLocalizations {
   String get projectRuntimeTargetRequired => '请填写此项。';
 
   @override
+  String get projectRuntimeTargetRestoreDefaults => '恢复项目识别值';
+
+  @override
+  String get projectRuntimeTargetDefaultsRestored => '已填入程序识别值，保存后生效。';
+
+  @override
+  String get projectRuntimeTargetNoDefaults => '程序未识别到此子项目的默认配置，当前表单内容已保留。';
+
+  @override
   String projectRuntimeDeleteTargetConfirm(String name) {
     return '删除“$name”？';
   }
@@ -3275,7 +4230,45 @@ class AppLocalizationsZh extends AppLocalizations {
       '将移除运行配置并从自动识别中排除，源码文件会保留。可通过手动添加重新加入。';
 
   @override
-  String get projectRuntimeAutoConfigure => '一键自动配置所有环境';
+  String get projectRuntimeAutoConfigure => '识别启动命令';
+
+  @override
+  String projectRuntimeCommandSummary(int ready, int total) {
+    return '$total 个子项目中有 $ready 个已配置启动命令';
+  }
+
+  @override
+  String get projectRuntimeAgentDetect => 'Agent 识别';
+
+  @override
+  String get projectRuntimeAgentDiscuss => '与 Agent 讨论命令';
+
+  @override
+  String get projectRuntimeAgentTitle => '运行命令';
+
+  @override
+  String get projectRuntimeAgentGuide => '告诉 Agent 要检查哪个子项目或命令。确认建议后即可应用。';
+
+  @override
+  String get projectRuntimeAgentPrompt => '例如：用 make dev 启动 API';
+
+  @override
+  String get projectRuntimeAgentSend => '发送给 Agent';
+
+  @override
+  String get projectRuntimeAgentApply => '应用修改';
+
+  @override
+  String get projectRuntimeAgentNoChanges => 'Agent 没有建议修改命令。';
+
+  @override
+  String get projectRuntimeAgentReconnect => 'Bridge 连接已切换，请重新打开讨论。';
+
+  @override
+  String get projectRuntimeDetectOrStart => '识别或启动';
+
+  @override
+  String get projectRuntimeStatusStale => '运行状态更新失败';
 
   @override
   String get projectRuntimeAutoConfiguring =>
@@ -3287,7 +4280,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get projectRuntimeStartRequired => '尚未配置启动命令，请编辑配置或使用一键自动配置。';
+  String get projectRuntimeStartRequired => '尚未配置启动命令，可识别或手动填写。';
 
   @override
   String get projectRuntimeConfigHint =>
@@ -3342,7 +4335,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get projectRuntimeDesktop => '查看 Docker 桌面';
 
   @override
-  String get projectRuntimeEmpty => '尚无子项目，可手动添加或使用一键自动配置。';
+  String get projectRuntimeEmpty => '尚无子项目，可识别或手动添加。';
 
   @override
   String get projectRuntimeAvailable => '空闲，Agent 可申请使用';
@@ -3403,4 +4396,95 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get acceptanceAnalysisNoSession => '此验收未关联来源会话，可以新建会话分析。';
+
+  @override
+  String get sessionReplyUnavailable => '暂时无法获取回复';
+
+  @override
+  String get sessionFetchingReply => '正在重新获取…';
+
+  @override
+  String sessionReplyRetryCountdown(int seconds) {
+    return '自动重试中 · $seconds 秒后再试';
+  }
+
+  @override
+  String get sessionRetryFetchNow => '立即重试';
+
+  @override
+  String get sessionRemoveAttachment => '移除附件';
+
+  @override
+  String get sessionReplyFailed => '回复失败';
+
+  @override
+  String get sessionRetryReply => '重试回复';
+
+  @override
+  String get sessionOutboxDeliveryUnconfirmed => '无法确认送达，请先核对原任务。';
+
+  @override
+  String sessionOutboxAttachmentFailures(int count) {
+    return '$count 个附件失败';
+  }
+
+  @override
+  String get callMute => '静音麦克风';
+
+  @override
+  String get callUnmute => '取消静音';
+
+  @override
+  String get callMuted => '麦克风已静音';
+
+  @override
+  String get callReceived => '收到。';
+
+  @override
+  String get callDetailsInChat => '详细信息已经发到对话里。';
+
+  @override
+  String get callConnectionFailed => '通话已结束。请检查麦克风和语音设置，也可以继续输入文字。';
+
+  @override
+  String get callReplyFrequency => '播报频率';
+
+  @override
+  String get callReplyAll => '播报所有回复';
+
+  @override
+  String get callReplyResults => '仅播报收到和结果';
+
+  @override
+  String get callReplyFrequencyHelp => '中间进展仍可在对话中查看。';
+
+  @override
+  String get callRealtimeModel => '实时语音模型';
+
+  @override
+  String get callRealtimeModelHelp => '麦克风音频和简短播报内容将发送给配置的服务商。支持桌面端和移动端。';
+
+  @override
+  String get callRealtimeEndpoint => '实时 WebSocket 地址';
+
+  @override
+  String get callRealtimeModelName => '模型';
+
+  @override
+  String get callRealtimeVoiceName => '音色';
+
+  @override
+  String get callRealtimeApiKey => 'API 密钥';
+
+  @override
+  String get callRealtimeInvalid => '请填写安全的 WebSocket 地址、模型、音色和 API 密钥。';
+
+  @override
+  String get callRealtimeTest => '测试连接';
+
+  @override
+  String get callRealtimeTestSucceeded => '已连接实时语音模型。';
+
+  @override
+  String get callRealtimeTestFailed => '连接实时语音模型失败，请核对地址和凭据。';
 }

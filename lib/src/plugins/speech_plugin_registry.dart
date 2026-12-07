@@ -50,29 +50,20 @@ class SpeechPluginRegistry {
   }
 
   Future<SpeechPluginManifest> fetchManifest(String manifestUrl) async {
+    return SpeechPluginManifest.fromJson(await readManifest(manifestUrl));
+  }
+
+  Future<Map<String, dynamic>> readManifest(String manifestUrl) async {
     final url = manifestUrl.trim();
     if (url.isEmpty) {
-      throw Exception('Speech plugin manifest URL is empty.');
+      throw Exception('Plugin manifest URL is empty.');
     }
-    final body = await _loadText(url, resourceLabel: 'speech plugin manifest');
-    return SpeechPluginManifest.fromJson(
-      jsonDecode(body) as Map<String, dynamic>,
-    );
+    final body = await _loadText(url, resourceLabel: 'plugin manifest');
+    return jsonDecode(body) as Map<String, dynamic>;
   }
 
   Future<List<InstalledSpeechPlugin>> listInstalled() async {
-    final raw = appSettingsController.settings.installedSpeechPlugins;
-    return raw
-        .map((item) {
-          try {
-            return InstalledSpeechPlugin.fromJson(item);
-          } catch (_) {
-            return null;
-          }
-        })
-        .whereType<InstalledSpeechPlugin>()
-        .where((item) => item.manifest.id.isNotEmpty)
-        .toList(growable: false);
+    return listInstalledSync();
   }
 
   InstalledSpeechPlugin? findInstalledById(String pluginId) {
@@ -102,7 +93,14 @@ class SpeechPluginRegistry {
     return raw
         .map((item) {
           try {
-            return InstalledSpeechPlugin.fromJson(item);
+            final plugin = InstalledSpeechPlugin.fromJson(item);
+            final manifest = preferredSpeechPluginManifest(plugin.manifest);
+            return identical(manifest, plugin.manifest)
+                ? plugin
+                : InstalledSpeechPlugin(
+                    installedAt: plugin.installedAt,
+                    manifest: manifest,
+                  );
           } catch (_) {
             return null;
           }
@@ -115,6 +113,9 @@ class SpeechPluginRegistry {
   Future<void> installFromRepositoryEntry(
     SpeechPluginRepositoryEntry entry,
   ) async {
+    if (entry.type != 'speech') {
+      throw ArgumentError.value(entry.type, 'type', 'Expected a speech plugin');
+    }
     final builtInManifest = entry.builtInManifest;
     if (builtInManifest != null) {
       return installManifest(builtInManifest);

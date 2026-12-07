@@ -27,6 +27,7 @@
 .env.*.local
 *.env
 !.env.example
+/.direnv/
 .claude/
 .codex
 .codex/

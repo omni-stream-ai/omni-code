@@ -4,7 +4,8 @@ import 'dart:html' as html;
 import 'app_settings_store.dart';
 
 class WebAppSettingsStore implements AppSettingsStore {
-  static const _storageKey = 'omni-code-settings';
+  WebAppSettingsStore([this._storageKey = 'omni-code-settings']);
+  final String _storageKey;
 
   @override
   Future<String?> read() async {
@@ -17,4 +18,4 @@ class WebAppSettingsStore implements AppSettingsStore {
   }
 }
 
-AppSettingsStore createPlatformAppSettingsStore() => WebAppSettingsStore();
+AppSettingsStore createPlatformAppSettingsStore(String name) => WebAppSettingsStore(name);

@@ -80,7 +80,7 @@ void main() {
     expect(
         tester
             .widget<FilledButton>(
-                find.widgetWithText(FilledButton, l10n.authorizeThisDevice))
+                find.widgetWithText(FilledButton, l10n.relayConnect))
             .onPressed,
         isNull);
     await tester.tap(button);
@@ -124,11 +124,12 @@ void main() {
       (tester) async {
     final setup = _FakeSetup(
         handler: (_) async => throw const LocalBridgeSetupException(
-            LocalBridgeSetupFailure.incompatibleVersion));
+            LocalBridgeSetupFailure.workspaceAgentUnavailable));
     await _pumpHome(tester, setup);
     await tester.tap(find.byKey(const Key('install-local-bridge')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('当前 Bridge 版本与客户端不兼容'), findsOneWidget);
+    expect(find.textContaining('正在运行的 Bridge 不支持 /workspace-agent 接口'),
+        findsOneWidget);
     expect(find.byKey(const Key('continue-bridge-with-agent')), findsOneWidget);
     expect(appSettingsController.settings.bridgeToken, isEmpty);
   });

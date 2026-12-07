@@ -67,6 +67,10 @@ X11/Wayland desktop and graphics drivers. GTK, WebKit helpers, audio libraries
 and GStreamer plugins are included in both formats. The host's glibc, standard
 C/C++ runtime and graphics drivers are not bundled.
 
+Microphone recording from the AppImage or archive uses the host's `parecord`,
+`pactl` and `ffmpeg`. On Debian or Ubuntu, install `pulseaudio-utils` and `ffmpeg`.
+A PulseAudio-compatible server such as PipeWire's `pipewire-pulse` provides the audio devices.
+
 For AppImage, make the download executable and run it. On systems without FUSE,
 use `./omni-code-linux-x86_64.AppImage --appimage-extract-and-run`. For the archive,
 extract it and run `./omni-code-linux-x86_64/AppRun`. Keep the complete directory.
@@ -119,9 +123,14 @@ On Nix / NixOS, use the development shell to include the native Linux dependenci
 nix develop --command flutter run -d linux
 ```
 
+With direnv enabled in your shell, run `direnv allow` once at the project root.
+When you enter the project, direnv loads the same environment for `flutter run -d linux`.
+
 `nix develop --command flutter build linux --release` fixes the native libraries
 in the installed bundle too, so the result can run outside the development shell
 on NixOS. This is a Nix build, not a portable release for other distributions.
+For microphone recording outside the development shell, use the Nix package
+launcher, which also supplies the recording tools.
 
 To produce both portable formats on the Ubuntu 22.04 build baseline:
 

@@ -1,9 +1,12 @@
+import 'omni_plugin_models.dart';
+
 enum ApiFormat {
   openaiCompatible('open-ai-compatible', 'OpenAI Compatible',
       ['openai', 'openai-compatible']),
   anthropicMessages(
       'anthropic-messages', 'Anthropic', ['anthropic', 'anthropic-messages']),
-  codex('codex', 'Codex', ['codex']);
+  codex('codex', 'Codex', ['codex']),
+  acp('acp', 'ACP');
 
   const ApiFormat(this.id, this.label, [this.aliases = const []]);
 
@@ -188,7 +191,7 @@ enum SessionStatus {
 
 enum MessageRole { user, assistant, system }
 
-enum DomainSessionStatus { idle, running, awaitingApproval, failed }
+enum DomainSessionStatus { idle, running, awaitingApproval, interrupted, failed }
 
 enum DomainTurnStatus {
   accepted,
@@ -214,13 +217,14 @@ enum DomainEntityState {
   failed,
 }
 
-enum DomainActivityKind { reasoning, progress, toolCall, toolResult, approval }
+enum DomainActivityKind { reasoning, progress, toolCall, toolResult, approval, question }
 
 enum DomainArtifactKind { turnCumulativeDiff, generatedFile, otherResult }
 
 DomainSessionStatus parseDomainSessionStatus(String value) => switch (value) {
       'running' => DomainSessionStatus.running,
       'awaiting_approval' => DomainSessionStatus.awaitingApproval,
+      'interrupted' => DomainSessionStatus.interrupted,
       'failed' => DomainSessionStatus.failed,
       _ => DomainSessionStatus.idle,
     };
@@ -254,6 +258,7 @@ DomainActivityKind parseDomainActivityKind(String value) => switch (value) {
       'tool_call' => DomainActivityKind.toolCall,
       'tool_result' => DomainActivityKind.toolResult,
       'approval' => DomainActivityKind.approval,
+  'question' => DomainActivityKind.question,
       _ => DomainActivityKind.progress,
     };
 
@@ -263,6 +268,36 @@ DomainArtifactKind parseDomainArtifactKind(String value) => switch (value) {
       _ => DomainArtifactKind.otherResult,
     };
 
+sealed class MessageBodyPart {
+  const MessageBodyPart();
+
+  factory MessageBodyPart.fromJson(Map<String, dynamic> json) =>
+      switch (json['type']) {
+        'text' => MessageTextPart(json['text'] as String),
+        'attachment' => MessageAttachmentPart(json['attachment_id'] as String),
+        _ => throw FormatException('Unknown message body part: ${json['type']}'),
+      };
+
+  Map<String, dynamic> toJson();
+}
+
+final class MessageTextPart extends MessageBodyPart {
+  const MessageTextPart(this.text);
+  final String text;
+
+  @override
+  Map<String, dynamic> toJson() => {'type': 'text', 'text': text};
+}
+
+final class MessageAttachmentPart extends MessageBodyPart {
+  const MessageAttachmentPart(this.attachmentId);
+  final String attachmentId;
+
+  @override
+  Map<String, dynamic> toJson() =>
+      {'type': 'attachment', 'attachment_id': attachmentId};
+}
+
 class DomainAttachment {
   const DomainAttachment(
       {required this.id,
@@ -270,8 +305,11 @@ class DomainAttachment {
       required this.fileName,
       required this.contentType,
       required this.sizeBytes,
-      required this.url});
+      required this.url,
+      this.attachmentId,
+      this.label});
   final String id;
+  final String? attachmentId, label;
   final String kind;
   final String fileName;
   final String contentType;
@@ -279,7 +317,9 @@ class DomainAttachment {
   final String url;
   factory DomainAttachment.fromJson(Map<String, dynamic> json) =>
       DomainAttachment(
-        id: json['id'] as String,
+        id: (json['id'] ?? json['upload_id']) as String,
+        attachmentId: json['attachment_id'] as String?,
+        label: json['label'] as String?,
         kind: json['kind'] as String? ?? 'file',
         fileName: json['file_name'] as String? ?? '',
         contentType:
@@ -289,6 +329,8 @@ class DomainAttachment {
       );
   Map<String, dynamic> toJson() => {
         'id': id,
+        if (attachmentId != null) 'attachment_id': attachmentId,
+        if (label != null) 'label': label,
         'kind': kind,
         'file_name': fileName,
         'content_type': contentType,
@@ -308,12 +350,14 @@ class DomainMessage {
       required this.content,
       required this.attachments,
       required this.createdAt,
-      required this.updatedAt});
+      required this.updatedAt,
+      this.bodyParts});
   final String id, turnId, content;
   final int sequence, revision;
   final DomainMessagePurpose purpose;
   final DomainEntityState state;
   final List<DomainAttachment> attachments;
+  final List<MessageBodyPart>? bodyParts;
   final DateTime createdAt, updatedAt;
   factory DomainMessage.fromJson(Map<String, dynamic> json) => DomainMessage(
         id: json['id'] as String,
@@ -327,6 +371,9 @@ class DomainMessage {
         },
         state: parseDomainEntityState(json['state'] as String? ?? 'pending'),
         content: json['content'] as String? ?? '',
+        bodyParts: (json['body_parts'] as List<dynamic>?)
+            ?.map((part) => MessageBodyPart.fromJson(part as Map<String, dynamic>))
+            .toList(growable: false),
         attachments: (json['attachments'] as List<dynamic>? ?? const [])
             .whereType<Map<String, dynamic>>()
             .map(DomainAttachment.fromJson)
@@ -449,11 +496,15 @@ class ExecutionHealth {
       required this.lastProgressAt,
       this.lastCheckedAt,
       this.checkStartedAt,
-      this.checkError});
+      this.checkError,
+      this.cancelPending = false,
+      this.cancelError});
   final ExecutionPhase phase;
   final DateTime phaseStartedAt, lastProgressAt;
   final DateTime? lastCheckedAt, checkStartedAt;
   final String? checkError;
+  final bool cancelPending;
+  final String? cancelError;
 
   factory ExecutionHealth.fromJson(Map<String, dynamic> json) =>
       ExecutionHealth(
@@ -474,6 +525,8 @@ class ExecutionHealth {
         checkStartedAt:
             DateTime.tryParse(json['check_started_at'] as String? ?? ''),
         checkError: json['check_error'] as String?,
+        cancelPending: json['cancel_pending'] == true,
+        cancelError: json['cancel_error'] as String?,
       );
 
   bool needsAttention(DateTime now) {
@@ -565,6 +618,10 @@ class DomainTurn {
       required this.segments,
       required this.artifacts,
       this.finalAssistantMessageId,
+      this.retryOf,
+      this.replyToMessageId,
+      this.terminalError,
+      this.outputIncomplete = false,
       this.execution});
   final String id;
   final int sequence, version;
@@ -574,6 +631,8 @@ class DomainTurn {
   final List<DomainSegment> segments;
   final List<DomainArtifact> artifacts;
   final String? finalAssistantMessageId;
+  final String? retryOf, replyToMessageId, terminalError;
+  final bool outputIncomplete;
   final ExecutionHealth? execution;
   factory DomainTurn.fromJson(Map<String, dynamic> json) => DomainTurn(
         id: json['id'] as String,
@@ -592,6 +651,10 @@ class DomainTurn {
             .map(DomainArtifact.fromJson)
             .toList(growable: false),
         finalAssistantMessageId: json['final_assistant_message_id'] as String?,
+        retryOf: json['retry_of'] as String?,
+        replyToMessageId: json['reply_to_message_id'] as String?,
+        terminalError: json['terminal_error'] as String?,
+        outputIncomplete: json['output_incomplete'] == true,
         execution: json['execution'] is Map<String, dynamic>
             ? ExecutionHealth.fromJson(
                 json['execution'] as Map<String, dynamic>)
@@ -607,6 +670,7 @@ class DomainSession {
       required this.agentId,
       required this.status,
       required this.version,
+      this.terminalBusy = false,
       this.approvalMode = ApprovalMode.smart,
       this.activeTurnId,
       this.pendingApprovalId,
@@ -616,6 +680,7 @@ class DomainSession {
       required this.updatedAt});
   final String id, projectId, title, agentId;
   final DomainSessionStatus status;
+  final bool terminalBusy;
   final ApprovalMode approvalMode;
   final int version, unreadCount;
   final String? activeTurnId, pendingApprovalId, lastMessagePreview;
@@ -627,6 +692,7 @@ class DomainSession {
         agentId: json['agent'] as String,
         status: parseDomainSessionStatus(json['status'] as String? ?? 'idle'),
         version: (json['version'] as num?)?.toInt() ?? 0,
+        terminalBusy: json['terminal_busy'] == true,
         approvalMode: ApprovalMode.fromJson(
             (json['config'] as Map<String, dynamic>?)?['approval_mode']),
         activeTurnId: json['active_turn_id'] as String?,
@@ -638,16 +704,64 @@ class DomainSession {
       );
 }
 
+class DomainQueuedTurn {
+  const DomainQueuedTurn({
+    required this.queueId,
+    required this.messageId,
+    required this.content,
+    required this.inputMode,
+    required this.createdAt,
+    required this.attachments,
+    this.bodyParts,
+  });
+
+  final String queueId, messageId, content, inputMode;
+  final DateTime createdAt;
+  final List<DomainAttachment> attachments;
+  final List<MessageBodyPart>? bodyParts;
+
+  factory DomainQueuedTurn.fromJson(Map<String, dynamic> json) => DomainQueuedTurn(
+        queueId: json['queue_id'] as String,
+        messageId: json['message_id'] as String,
+        content: json['content'] as String,
+        inputMode: json['input_mode'] as String? ?? 'text',
+        createdAt: DateTime.parse(json['created_at'] as String),
+        attachments: (json['attachments'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(DomainAttachment.fromJson)
+            .toList(growable: false),
+        bodyParts: (json['body_parts'] as List<dynamic>?)
+            ?.map((part) => MessageBodyPart.fromJson(part as Map<String, dynamic>))
+            .toList(growable: false),
+      );
+}
+
 class DomainSessionState {
   const DomainSessionState(
       {required this.session,
       required this.turns,
       required this.cursor,
       this.hasMoreTurns = false,
-      this.nextBeforeSequence});
+      this.nextBeforeSequence,
+      this.queued,
+      this.agUiCursor,
+      this.hasDurableSessionEvents = false,
+      this.supportsDurableSteering = false,
+      this.supportsDurableCancellation = false,
+      this.supportsDurableApproval = false,
+      this.supportsDurableAnswer = false,
+      this.supportsCodexFork = false});
   final DomainSession session;
   final List<DomainTurn> turns;
   final int cursor;
+  final String? agUiCursor;
+  final bool hasDurableSessionEvents;
+  final bool supportsDurableSteering;
+  final bool supportsDurableCancellation;
+  final bool supportsDurableApproval;
+  final bool supportsDurableAnswer;
+  final bool supportsCodexFork;
+  final List<DomainQueuedTurn>? queued;
   final bool hasMoreTurns;
   final int? nextBeforeSequence;
   factory DomainSessionState.fromJson(Map<String, dynamic> json) =>
@@ -658,7 +772,37 @@ class DomainSessionState {
             .whereType<Map<String, dynamic>>()
             .map(DomainTurn.fromJson)
             .toList(growable: false),
-        cursor: (json['cursor'] as num?)?.toInt() ?? 0,
+        queued: (json['queued'] as List<dynamic>?)
+            ?.map((entry) => DomainQueuedTurn.fromJson(entry as Map<String, dynamic>))
+            .toList(growable: false),
+        cursor: switch (json['cursor']) { final num value => value.toInt(), _ => 0 },
+        agUiCursor: json['format'] == 'ag-ui-v1'
+            ? json['cursor'] as String
+            : json['ag_ui_cursor'] as String?,
+        hasDurableSessionEvents: switch (json['capabilities']) {
+          {'durable_commands': true, 'ag_ui_events_v1': true} => true,
+          _ => false,
+        },
+        supportsDurableSteering: switch (json['capabilities']) {
+          {'durable_steer': true} => true,
+          _ => false,
+        },
+        supportsDurableCancellation: switch (json['capabilities']) {
+          {'durable_cancel': true} => true,
+          _ => false,
+        },
+        supportsDurableApproval: switch (json['capabilities']) {
+          {'durable_approval': true} => true,
+          _ => false,
+        },
+        supportsDurableAnswer: switch (json['capabilities']) {
+          {'durable_answer': true} => true,
+          _ => false,
+        },
+        supportsCodexFork: switch (json['capabilities']) {
+          {'codex_fork': true} => true,
+          _ => false,
+        },
         hasMoreTurns: json['has_more_turns'] as bool? ?? false,
         nextBeforeSequence: (json['next_before_sequence'] as num?)?.toInt(),
       );
@@ -703,6 +847,7 @@ class AgentDescriptor {
   const AgentDescriptor({
     required this.id,
     required this.label,
+    this.runtimeKind,
     this.aliases = const [],
     this.selectable = true,
     this.defaultSelected = false,
@@ -711,6 +856,12 @@ class AgentDescriptor {
 
   final String id;
   final String label;
+  final String? runtimeKind;
+  String get engineId => runtimeKind ?? id;
+  String? get runtimePluginId =>
+      runtimeKind != null && id.startsWith('plugin:')
+          ? id.substring('plugin:'.length)
+          : null;
   final List<String> aliases;
   final bool selectable;
   final bool defaultSelected;
@@ -724,6 +875,7 @@ class AgentDescriptor {
     return {
       'id': id,
       'label': label,
+      if (runtimeKind != null) 'kind': runtimeKind,
       'aliases': aliases,
       'selectable': selectable,
       'default_selected': defaultSelected,
@@ -743,6 +895,7 @@ class AgentDescriptor {
     final trimmedLabel = (json['label'] as String?)?.trim();
     return AgentDescriptor(
       id: resolvedId.isNotEmpty ? resolvedId : 'unknown',
+      runtimeKind: legacyKind,
       label: trimmedLabel?.isNotEmpty == true
           ? trimmedLabel!
           : (resolvedId.isNotEmpty ? resolvedId : 'Agent'),
@@ -867,11 +1020,16 @@ class ClientAuthRequest {
     required this.requestId,
     required this.status,
     this.token,
+    this.createdAt,
+    this.serverDeadline,
   });
 
   final String requestId;
   final String status;
   final String? token;
+  final DateTime? createdAt;
+  final DateTime? serverDeadline;
+  DateTime? get expiresAt => serverDeadline ?? createdAt?.add(const Duration(minutes: 15));
 
   bool get isPending => status == 'pending';
   bool get isApproved => token != null && token!.isNotEmpty;
@@ -881,6 +1039,8 @@ class ClientAuthRequest {
       requestId: (json['request_id'] as String?) ?? '',
       status: (json['status'] as String?) ?? 'pending',
       token: json['token'] as String?,
+      createdAt: DateTime.tryParse(json['created_at'] as String? ?? ''),
+      serverDeadline: DateTime.tryParse(json['expires_at'] as String? ?? ''),
     );
   }
 }
@@ -1145,6 +1305,7 @@ ApprovalChoice parseApprovalChoice(String value) {
 class SessionSummary {
   const SessionSummary({
     required this.id,
+    this.appCreated,
     required this.projectId,
     required this.title,
     required this.agentId,
@@ -1166,6 +1327,7 @@ class SessionSummary {
   });
 
   final String id;
+  final bool? appCreated;
   final String projectId;
   final String title;
   final String agentId;
@@ -1186,6 +1348,7 @@ class SessionSummary {
   final String? profileName;
 
   SessionSummary copyWith({
+    bool? appCreated,
     String? id,
     String? projectId,
     String? title,
@@ -1214,6 +1377,7 @@ class SessionSummary {
     String? profileName,
   }) {
     return SessionSummary(
+      appCreated: appCreated ?? this.appCreated,
       id: id ?? this.id,
       projectId: projectId ?? this.projectId,
       title: title ?? this.title,
@@ -1245,6 +1409,7 @@ class SessionSummary {
 
   factory SessionSummary.fromJson(Map<String, dynamic> json) {
     return SessionSummary(
+      appCreated: json['app_created'] as bool?,
       id: json['id'] as String,
       projectId: json['project_id'] as String,
       title: json['title'] as String,
@@ -1299,6 +1464,53 @@ class SessionDetail {
   }
 }
 
+class SessionInformation {
+  const SessionInformation({
+    required this.repositories,
+    required this.changedFiles,
+    this.overviewSections = const [],
+  });
+
+  final List<SessionRepository>? repositories;
+  final List<String> changedFiles;
+  final List<SessionPluginOverview> overviewSections;
+
+  factory SessionInformation.fromJson(Map<String, dynamic> json) =>
+      SessionInformation(
+        repositories: (json['repositories'] as List?)
+            ?.whereType<Map<String, dynamic>>()
+            .map(SessionRepository.fromJson)
+            .toList(growable: false),
+        changedFiles: (json['changed_files'] as List? ?? const [])
+            .whereType<String>()
+            .toList(growable: false),
+        overviewSections: (json['overview_sections'] as List? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(SessionPluginOverview.fromJson)
+            .toList(growable: false),
+      );
+}
+
+class SessionRepository {
+  const SessionRepository({
+    required this.name,
+    required this.path,
+    this.status,
+  });
+
+  final String name, path;
+  final GitStatusDetail? status;
+
+  factory SessionRepository.fromJson(Map<String, dynamic> json) =>
+      SessionRepository(
+        name: json['name'] as String,
+        path: json['path'] as String,
+        status: json['status'] is Map<String, dynamic>
+            ? GitStatusDetail.fromJson(json['status'] as Map<String, dynamic>)
+            : null,
+      );
+}
+
 class GitStatusDetail {
   const GitStatusDetail({
     required this.dirty,
@@ -1310,6 +1522,7 @@ class GitStatusDetail {
     this.untrackedCount,
     this.changedCount,
     this.ahead,
+    this.branch,
     this.behind,
   });
 
@@ -1322,6 +1535,7 @@ class GitStatusDetail {
   final int? untrackedCount;
   final int? changedCount;
   final int? ahead;
+  final String? branch;
   final int? behind;
 
   String get label {
@@ -1354,6 +1568,7 @@ class GitStatusDetail {
       untrackedCount: _readOptionalInt(json['untracked_count']),
       changedCount: _readOptionalInt(json['changed_count']),
       ahead: _readOptionalInt(json['ahead']),
+      branch: json['branch'] as String?,
       behind: _readOptionalInt(json['behind']),
     );
   }
@@ -1377,6 +1592,8 @@ class ChatMessage {
     required this.content,
     required this.createdAt,
     this.activityPayload,
+    this.replyToMessageId,
+    this.failedTurnId,
   });
 
   final String id;
@@ -1388,6 +1605,7 @@ class ChatMessage {
   /// Provider activity data kept on local/domain-projected system messages.
   /// Compatibility API messages do not include this field.
   final Map<String, dynamic>? activityPayload;
+  final String? replyToMessageId, failedTurnId;
 
   ChatMessage copyWith({
     String? id,
@@ -1396,6 +1614,8 @@ class ChatMessage {
     String? content,
     DateTime? createdAt,
     Map<String, dynamic>? activityPayload,
+    String? replyToMessageId,
+    String? failedTurnId,
   }) {
     return ChatMessage(
       id: id ?? this.id,
@@ -1404,6 +1624,8 @@ class ChatMessage {
       content: content ?? this.content,
       createdAt: createdAt ?? this.createdAt,
       activityPayload: activityPayload ?? this.activityPayload,
+      replyToMessageId: replyToMessageId ?? this.replyToMessageId,
+      failedTurnId: failedTurnId ?? this.failedTurnId,
     );
   }
 

@@ -37,7 +37,18 @@ class _ProjectRuntimeTargetDialogState
           text: widget.target?.configuration.values[key] ?? '')
   };
   bool saving = false;
+  bool detecting = false;
+  bool restored = false;
+  late final int connectionRevision;
   Object? error;
+
+  bool get busy => saving || detecting;
+
+  @override
+  void initState() {
+    super.initState();
+    connectionRevision = widget.client.connectionRevision;
+  }
 
   @override
   void dispose() {
@@ -49,25 +60,78 @@ class _ProjectRuntimeTargetDialogState
     super.dispose();
   }
 
+  void checkConnection() {
+    if (connectionRevision != widget.client.connectionRevision) {
+      throw Exception(context.l10n.acceptanceEnvironmentTargetChanged);
+    }
+  }
+
+  Future<void> restoreDetectedValues() async {
+    final target = widget.target;
+    if (target == null || widget.renameOnly || busy) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      detecting = true;
+      error = null;
+    });
+    try {
+      checkConnection();
+      final result = await widget.client.detectAcceptanceBuild(
+        widget.projectId,
+        generalPurpose: true,
+      );
+      if (!mounted) return;
+      checkConnection();
+      final detected = result.candidates
+          .where((item) => item.directory == target.directory)
+          .firstOrNull
+          ?.detection;
+      final values = detected?.configuration.values;
+      if (detected == null ||
+          detected.evidence.isEmpty ||
+          values == null ||
+          values.values.every((value) => value.trim().isEmpty)) {
+        setState(() => error = context.l10n.projectRuntimeTargetNoDefaults);
+        return;
+      }
+      for (final field in fields.entries) {
+        field.value.text = values[field.key] ?? '';
+      }
+      setState(() => restored = true);
+    } catch (e) {
+      if (mounted) setState(() => error = e);
+    } finally {
+      if (mounted) setState(() => detecting = false);
+    }
+  }
+
   Future<void> save() async {
-    if (saving || !form.currentState!.validate()) return;
+    if (busy || !form.currentState!.validate()) return;
     setState(() {
       saving = true;
       error = null;
     });
     try {
+      checkConnection();
       if (widget.renameOnly) {
         await widget.client.renameProjectRuntimeTarget(
             widget.projectId, widget.target!.directory, name.text.trim());
       } else {
         final target = widget.target ??
             AcceptanceBuildTarget(directory: directory.text.trim());
+        final configuration = AcceptanceBuildConfiguration(values: {
+          for (final field in fields.entries)
+            field.key: field.value.text.trim(),
+        });
         await widget.client.saveProjectRuntimeTarget(
             widget.projectId,
-            target.withConfiguration(AcceptanceBuildConfiguration(values: {
-              for (final field in fields.entries)
-                field.key: field.value.text.trim()
-            })),
+            restored
+                ? AcceptanceBuildTarget(
+                    directory: target.directory,
+                    role: target.role,
+                    configuration: configuration,
+                  )
+                : target.withConfiguration(configuration),
             name.text.trim(),
             create: widget.target == null);
       }
@@ -118,7 +182,7 @@ class _ProjectRuntimeTargetDialogState
                     key: const Key('runtime-target-name'),
                     controller: name,
                     autofocus: true,
-                    enabled: !saving,
+                    enabled: !busy,
                     maxLength: 100,
                     validator: (value) => (value ?? '').trim().isEmpty
                         ? l.projectRuntimeTargetRequired
@@ -134,7 +198,7 @@ class _ProjectRuntimeTargetDialogState
                     TextFormField(
                       key: const Key('runtime-target-directory'),
                       controller: directory,
-                      enabled: !saving,
+                      enabled: !busy,
                       readOnly: widget.target != null,
                       autocorrect: false,
                       validator: (value) => (value ?? '').trim().isEmpty
@@ -148,12 +212,32 @@ class _ProjectRuntimeTargetDialogState
                     ),
                     const SizedBox(height: 16),
                     Text(l.projectRuntimeTargetCommandsHint),
+                    if (widget.target != null) ...[
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: OutlinedButton.icon(
+                          key: const Key('runtime-target-restore-defaults'),
+                          onPressed: busy ? null : restoreDetectedValues,
+                          icon: const Icon(Icons.restore_rounded),
+                          label: Text(l.projectRuntimeTargetRestoreDefaults),
+                        ),
+                      ),
+                      if (detecting) const LinearProgressIndicator(),
+                      if (restored && !detecting && error == null) ...[
+                        const SizedBox(height: 8),
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(l.projectRuntimeTargetDefaultsRestored),
+                        ),
+                      ],
+                    ],
                     for (final key in AcceptanceBuildConfiguration.fields) ...[
                       const SizedBox(height: 16),
                       TextField(
                         key: Key('runtime-target-$key'),
                         controller: fields[key],
-                        enabled: !saving,
+                        enabled: !busy,
                         minLines: 1,
                         maxLines: key.endsWith('command') ? 4 : 1,
                         autocorrect: false,
@@ -179,7 +263,7 @@ class _ProjectRuntimeTargetDialogState
               child: Text(l.cancel)),
           FilledButton(
               key: const Key('runtime-target-save'),
-              onPressed: saving ? null : save,
+              onPressed: busy ? null : save,
               child: Text(l.save)),
         ],
       ),

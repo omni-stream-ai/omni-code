@@ -161,7 +161,7 @@ Latin 使用 Roboto，中文预览使用 Noto Sans CJK SC，代码预览使用 D
 
 ## 9. 资产与设计源维护
 
-规范入口为本文件；颜色数值来源为 `tokens.json`；可编辑画稿为 `main.op`；功能条件以 Flutter 源码为准，设计映射在 `coverage.json` 和 `states.json`。规范描述预期，画稿与实现是否符合需由验收记录确认。
+本文件记录历史提案的设计规范。`tokens.json` 保留当时的配色，设计映射保留在 `coverage.json` 和 `states.json`。历史画板可通过静态图册查阅。[历史设计总览](redesign-proposal.html)规范描述预期，画稿与实现是否符合需由验收记录确认。
 
 复用 `assets/logo.svg` 与 `assets/icons/`。图标源为 24 × 24、2px 描边，默认显示 20 × 20；不混用 Emoji 或不同粗细的图标。中文不用拉丁字体强制替代。
 

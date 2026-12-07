@@ -1,4 +1,3 @@
-import '../widgets/acceptance_ui.dart';
 import 'acceptance_screen.dart';
 import 'dart:async';
 
@@ -11,21 +10,20 @@ import '../shortcuts/desktop_shortcut_scope.dart';
 import '../app_routes.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../message_file_citation.dart';
 import '../models.dart';
 import '../responsive/app_responsive_layout.dart';
 import '../settings/app_settings.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_theme.dart';
-import '../widgets/app_back_header.dart';
+import '../widgets/app_page_header.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_navigation_scaffold.dart';
 import '../widgets/app_skeleton.dart';
-import '../widgets/create_session_dialog.dart';
 import '../widgets/copyable_message.dart';
 import '../widgets/new_session_flow.dart';
-import '../widgets/session_cache_scope.dart';
-import 'session_detail_screen.dart';
+import '../widgets/project_runtime_status_strip.dart';
 import 'project_ai_approval_prompt_screen.dart';
 import 'project_runtime_screen.dart';
 
@@ -43,7 +41,6 @@ class ProjectDetailScreen extends StatefulWidget {
 
 class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     with WidgetsBindingObserver {
-  static const double _desktopRailWidth = 304;
   static const _pageSize = 7;
   static const _autoRefreshInterval = Duration(seconds: 5);
   static const _searchDebounceDuration = Duration(milliseconds: 300);
@@ -196,15 +193,13 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     return _loadSessions(forceRefresh: true);
   }
 
-  Widget _buildRuntimeEntry(BuildContext context) => Padding(
-      padding: const EdgeInsets.only(top: 16),
-      child: AcceptanceIntro(
-          title: context.l10n.projectRuntimeTitle,
-          subtitle: context.l10n.projectRuntimeEntryHint,
-          icon: Icons.terminal,
-          onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => ProjectRuntimeScreen(
-                  client: _client, projectId: _project.id)))));
+  Widget _buildRuntimeEntry(BuildContext context) => ProjectRuntimeStatusStrip(
+        client: _client,
+        projectId: _project.id,
+        showWhenEmpty: true,
+        flat: true,
+        openProject: (id) => ProjectRuntimeScreen.open(context, _client, id),
+      );
 
   Widget _buildGitInfoRow(
     String branch,
@@ -272,30 +267,29 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
         '${pad(local.hour)}:${pad(local.minute)}';
   }
 
-  int _statusCount(List<SessionSummary> sessions, SessionStatus status) {
-    return sessions.where((session) => session.status == status).length;
-  }
-
   @override
   Widget build(BuildContext context) {
-    SessionCacheScope.watch(context);
+    if (ModalRoute.isCurrentOf(context) == true) {
+      _client.recordProjectVisit(_project.id);
+    }
     final theme = Theme.of(context);
     final brightness = theme.brightness;
-    final sessions = _sessions ?? const <SessionSummary>[];
+    final sessions = (_sessions ?? const <SessionSummary>[]).map((session) {
+      final current = _client.peekSessionById(session.id);
+      return current == null || current.title == session.title
+          ? session
+          : session.copyWith(title: current.title);
+    }).toList();
     final filteredSessions = _filteredSessions(sessions);
     final visibleSessions = _visibleSessions(filteredSessions);
-    final recentProjects = _client.peekProjects() ?? const <ProjectSummary>[];
-    final recentSessions =
-        _client.peekRecentSessions() ?? const <SessionSummary>[];
     final desktopSidebarCollapsed =
         appSettingsController.settings.desktopNavigationCollapsed;
     return DesktopRouteShortcuts(
       actions: {DesktopShortcutAction.newSession: _createSession},
       child: AppNavigationScaffold(
+        client: _client,
         backgroundColor: AppColors.boardFor(brightness),
         activeRoute: AppRouteKind.project,
-        recentProjects: recentProjects,
-        recentSessions: recentSessions,
         activeProjectId: _project.id,
         desktopBreakpoint: AppResponsiveLayout.desktopBreakpoint,
         desktopSidebarWidth: AppResponsiveLayout.desktopSidebarWidth,
@@ -331,46 +325,55 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
         onNewSessionForSession: _createSessionForRecentSession,
         agentLabelFor: _client.agentLabelFor,
         bodyBuilder: (context, useDesktop, constraints) {
-          return Stack(
+          final header = appPageHeader(
+            context,
+            title: Text(_project.name,
+                maxLines: 1, overflow: TextOverflow.ellipsis),
+            primary: false,
+            actions: [
+              OpenNavigationButton(onPressed: Scaffold.of(context).openDrawer),
+            ],
+          );
+          return Column(
             children: [
-              RefreshIndicator(
-                onRefresh: _reloadSessions,
-                child: SingleChildScrollView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.screenX,
-                    AppSpacing.card,
-                    AppSpacing.screenX,
-                    AppSpacing.block,
-                  ),
-                  child: useDesktop
-                      ? _buildDesktopContent(
+              if (!useDesktop)
+                SizedBox(height: header.preferredSize.height, child: header),
+              Expanded(
+                child: Stack(
+                  children: [
+                    RefreshIndicator(
+                      onRefresh: _reloadSessions,
+                      child: SingleChildScrollView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: EdgeInsets.fromLTRB(
+                          useDesktop ? 32 : 20,
+                          useDesktop ? 32 : 20,
+                          useDesktop ? 32 : 20,
+                          AppSpacing.section,
+                        ),
+                        child: _buildProjectContent(
                           context,
-                          constraints: constraints,
-                          sessions: sessions,
-                          filteredSessions: filteredSessions,
-                          visibleSessions: visibleSessions,
-                        )
-                      : _buildMobileContent(
-                          context,
-                          constraints: constraints,
+                          desktop: useDesktop,
                           sessions: sessions,
                           filteredSessions: filteredSessions,
                           visibleSessions: visibleSessions,
                         ),
+                      ),
+                    ),
+                    if (_isRefreshing)
+                      const Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        child: IgnorePointer(
+                          child: LinearProgressIndicator(
+                            minHeight: _progressMinHeight,
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-              if (_isRefreshing)
-                const Positioned(
-                  top: 0,
-                  left: 0,
-                  right: 0,
-                  child: IgnorePointer(
-                    child: LinearProgressIndicator(
-                      minHeight: _progressMinHeight,
-                    ),
-                  ),
-                ),
             ],
           );
         },
@@ -386,99 +389,91 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     setState(() {});
   }
 
-  Widget _buildMobileContent(
+  Widget _buildProjectContent(
     BuildContext context, {
-    required BoxConstraints constraints,
+    required bool desktop,
     required List<SessionSummary> sessions,
     required List<SessionSummary> filteredSessions,
     required List<SessionSummary> visibleSessions,
   }) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: constraints.maxHeight),
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: AppSpacing.contentMaxWidth,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _buildHeader(context),
-              const SizedBox(height: AppSpacing.card),
-              _buildProjectSummaryCard(context),
-              _buildRuntimeEntry(context),
-              Padding(
-                  padding: const EdgeInsets.only(top: 16),
-                  child: AcceptanceIntro(
-                      title: context.l10n.acceptanceTitle,
-                      subtitle: context.l10n.acceptanceEntryHint,
-                      onTap: _openAcceptance)),
-              const SizedBox(height: AppSpacing.card),
-              _buildAiApprovalSettingsCard(context),
-              const SizedBox(height: AppSpacing.card),
-              _buildSearchSection(context),
-              const SizedBox(height: AppSpacing.tileY),
-              _buildSessionsSection(
-                context,
-                sessions: sessions,
-                filteredSessions: filteredSessions,
-                visibleSessions: visibleSessions,
-              ),
-            ],
-          ),
-        ),
+    final theme = Theme.of(context);
+    final l10n = context.l10n;
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
+    final newSession = FilledButton.icon(
+      onPressed: _createSession,
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.assistantActionFor(theme.brightness),
+        foregroundColor: theme.brightness == Brightness.dark
+            ? AppColors.desktopContentFor(theme.brightness)
+            : Colors.white,
       ),
+      icon: const Icon(Icons.add_rounded, size: 18),
+      label: Text(l10n.newSession),
     );
-  }
-
-  Widget _buildDesktopContent(
-    BuildContext context, {
-    required BoxConstraints constraints,
-    required List<SessionSummary> sessions,
-    required List<SessionSummary> filteredSessions,
-    required List<SessionSummary> visibleSessions,
-  }) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(minHeight: constraints.maxHeight),
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1240),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _buildDesktopHero(context, sessions),
-                    _buildRuntimeEntry(context),
-                    Padding(
-                        padding: const EdgeInsets.only(top: 16),
-                        child: AcceptanceIntro(
-                            title: context.l10n.acceptanceTitle,
-                            subtitle: context.l10n.acceptanceEntryHint,
-                            onTap: _openAcceptance)),
-                    const SizedBox(height: AppSpacing.card),
-                    _buildSearchSection(context),
-                    const SizedBox(height: AppSpacing.card),
-                    _buildSessionsCard(
-                      context,
-                      sessions: sessions,
-                      filteredSessions: filteredSessions,
-                      visibleSessions: visibleSessions,
-                    ),
-                  ],
-                ),
+    final projectLocation = Wrap(
+      spacing: AppSpacing.compact,
+      runSpacing: AppSpacing.micro,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(_project.rootPath, style: theme.textTheme.bodyMedium),
+        if (_project.gitBranch case final branch?)
+          _buildGitInfoRow(branch, _project.gitStatus, theme.brightness),
+      ],
+    );
+    return Center(
+      child: ConstrainedBox(
+        constraints:
+            const BoxConstraints(maxWidth: AppSpacing.workspaceContentMaxWidth),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (desktop)
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: zenMode
+                        ? const SizedBox.shrink()
+                        : Text(_project.name,
+                            style: theme.textTheme.headlineMedium),
+                  ),
+                  const SizedBox(width: AppSpacing.block),
+                  newSession,
+                ],
               ),
-              const SizedBox(width: AppSpacing.card),
-              SizedBox(
-                width: _desktopRailWidth,
-                child: _buildDesktopRail(context, sessions),
-              ),
+            if (!zenMode) projectLocation,
+            if (!desktop) ...[
+              const SizedBox(height: AppSpacing.stack),
+              Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: newSession),
             ],
-          ),
+            const SizedBox(height: AppSpacing.section),
+            Text(l10n.projectDesk, style: theme.textTheme.titleLarge),
+            const SizedBox(height: AppSpacing.micro),
+            _buildRuntimeEntry(context),
+            const Divider(height: 1),
+            ListTile(
+              minTileHeight: 52,
+              contentPadding: EdgeInsets.zero,
+              title: Text(l10n.acceptanceTitle),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+              onTap: _openAcceptance,
+            ),
+            const Divider(height: 1),
+            _buildAiApprovalSettingsRow(context),
+            const SizedBox(height: AppSpacing.section),
+            Text(l10n.recentSessionsTitle, style: theme.textTheme.titleLarge),
+            const SizedBox(height: AppSpacing.stack),
+            _buildSearchSection(context),
+            const SizedBox(height: AppSpacing.compact),
+            _buildSessionsSection(
+              context,
+              sessions: sessions,
+              filteredSessions: filteredSessions,
+              visibleSessions: visibleSessions,
+            ),
+          ],
         ),
       ),
     );
@@ -488,197 +483,6 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => AcceptanceScreen(
             client: _client, projectId: widget.project.id, automatic: false)));
-  }
-
-  Widget _buildHeader(BuildContext context) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final useDesktop =
-        AppResponsiveLayout.isDesktopWidth(MediaQuery.sizeOf(context).width);
-    final titleStyle = theme.textTheme.headlineMedium?.copyWith(
-      fontSize: 24,
-      fontWeight: FontWeight.w800,
-      height: 1.1,
-      letterSpacing: 0.6,
-    );
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.center,
-      children: [
-        if (!useDesktop) ...[
-          Builder(
-            builder: (context) => SizedBox(
-              width: 34,
-              height: 34,
-              child: IconButton(
-                style: IconButton.styleFrom(
-                  backgroundColor: AppColors.panelDeepFor(brightness),
-                  side: BorderSide.none,
-                  minimumSize: const Size.square(34),
-                  padding: EdgeInsets.zero,
-                  shape: const CircleBorder(),
-                ),
-                onPressed: () => Scaffold.of(context).openDrawer(),
-                tooltip: context.l10n.openNavigation,
-                icon: const Icon(Icons.menu_rounded, size: 18),
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.compact),
-        ],
-        Expanded(
-          child: AppBackHeader(
-            title: context.l10n.sessionsTitle.toUpperCase(),
-            titleStyle: titleStyle,
-          ),
-        ),
-        SizedBox(
-          width: 34,
-          height: 34,
-          child: IconButton(
-            style: IconButton.styleFrom(
-              backgroundColor: theme.colorScheme.primary,
-              foregroundColor: theme.colorScheme.onPrimary,
-              side: BorderSide.none,
-              minimumSize: const Size.square(34),
-              padding: EdgeInsets.zero,
-              shape: const CircleBorder(),
-            ),
-            onPressed: _createSession,
-            tooltip: context.l10n.newSession,
-            icon: const Icon(Icons.add_rounded, size: 18),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildDesktopHero(
-      BuildContext context, List<SessionSummary> sessions) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final activeCount = _statusCount(sessions, SessionStatus.running) +
-        _statusCount(sessions, SessionStatus.waiting) +
-        _statusCount(sessions, SessionStatus.awaitingApproval);
-    return AppCard(
-      padding: AppSpacing.blockPadding,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusHero),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      context.l10n.projectDesk.toUpperCase(),
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        letterSpacing: 0.8,
-                        fontWeight: FontWeight.w800,
-                        color: AppColors.mutedSoftFor(brightness),
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.compact),
-                    Text(
-                      _project.name,
-                      style: theme.textTheme.headlineMedium?.copyWith(
-                        fontSize: 30,
-                        height: 1.04,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.compact),
-                    Text(
-                      _project.rootPath,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontFamily: AppTheme.bodyFontFamily,
-                        fontFamilyFallback: AppTheme.monoFontFamilyFallback,
-                        color: AppColors.mutedFor(brightness),
-                        height: 1.45,
-                      ),
-                    ),
-                    if (_project.gitBranch != null) ...[
-                      const SizedBox(height: AppSpacing.stack),
-                      _buildGitInfoRow(
-                        _project.gitBranch!,
-                        _project.gitStatus,
-                        brightness,
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(width: AppSpacing.block),
-              FilledButton.icon(
-                onPressed: _createSession,
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: Text(context.l10n.newSession),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.block),
-          Wrap(
-            spacing: AppSpacing.compact,
-            runSpacing: AppSpacing.compact,
-            children: [
-              _DesktopProjectMetricChip(
-                label: context.l10n.allSessions,
-                value: '${sessions.length}',
-              ),
-              _DesktopProjectMetricChip(
-                label: context.l10n.inMotion,
-                value: '$activeCount',
-              ),
-              _DesktopProjectMetricChip(
-                label: context.l10n.sessionStatusAwaitingApproval,
-                value:
-                    '${_statusCount(sessions, SessionStatus.awaitingApproval)}',
-              ),
-              _DesktopProjectMetricChip(
-                label: context.l10n.sessionStatusIdle,
-                value: '${_statusCount(sessions, SessionStatus.idle)}',
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildProjectSummaryCard(BuildContext context) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    return AppCard(
-      padding: AppSpacing.cardPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _project.name,
-            style: theme.textTheme.titleLarge?.copyWith(fontSize: 14),
-          ),
-          const SizedBox(height: AppSpacing.compact),
-          Text(
-            _project.rootPath,
-            style: theme.textTheme.bodySmall?.copyWith(
-              fontFamily: AppTheme.bodyFontFamily,
-              fontFamilyFallback: AppTheme.monoFontFamilyFallback,
-              color: AppColors.mutedFor(brightness),
-            ),
-          ),
-          if (_project.gitBranch != null) ...[
-            const SizedBox(height: AppSpacing.compact),
-            _buildGitInfoRow(
-              _project.gitBranch!,
-              _project.gitStatus,
-              brightness,
-            ),
-          ],
-        ],
-      ),
-    );
   }
 
   Widget _buildSearchSection(BuildContext context) {
@@ -692,69 +496,6 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
         _scheduleSearchQueryUpdate(value);
       },
       onClear: _clearSearchQuery,
-    );
-  }
-
-  Widget _buildSessionsCard(
-    BuildContext context, {
-    required List<SessionSummary> sessions,
-    required List<SessionSummary> filteredSessions,
-    required List<SessionSummary> visibleSessions,
-  }) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    return AppCard(
-      padding: AppSpacing.cardPadding,
-      borderRadius: BorderRadius.circular(AppSpacing.radiusHero),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Recent sessions',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.textTight),
-                    Text(
-                      _searchQuery.isEmpty
-                          ? '${sessions.length} sessions in this project'
-                          : '${filteredSessions.length} matching results',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: AppColors.mutedFor(brightness),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (_searchQuery.isNotEmpty)
-                TextButton(
-                  onPressed: () {
-                    _searchController.clear();
-                    setState(() {
-                      _searchQuery = '';
-                      _visibleCount = _pageSize;
-                    });
-                  },
-                  child: Text(context.l10n.clearSearch),
-                ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.card),
-          _buildSessionsSection(
-            context,
-            sessions: sessions,
-            filteredSessions: filteredSessions,
-            visibleSessions: visibleSessions,
-          ),
-        ],
-      ),
     );
   }
 
@@ -792,31 +533,34 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         ...visibleSessions.map(
-          (session) => Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.compact),
-            child: _SessionSummaryCard(
-              key: ValueKey(session.id),
-              autofocus: session.id == visibleSessions.first.id,
-              session: session,
-              statusLabel: _statusLabel(session.status),
-              statusColor: _statusColor(session.status, brightness),
-              forkSourceLabel: _forkSourceLabel(session, sessions),
-              updatedAtLabel: _formatSessionUpdatedAt(session.updatedAt),
-              onTap: () async {
-                debugPrint(
-                  '[nav] project list open session id=${session.id} '
-                  'project=${session.projectId} title=${session.title}',
-                );
-                await Navigator.of(context).pushNamed(
-                  AppRoutes.session(_project.id, session.id),
-                  arguments: session,
-                );
-                if (!mounted) {
-                  return;
-                }
-                unawaited(_reloadSessions());
-              },
-            ),
+          (session) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (session != visibleSessions.first) const Divider(height: 1),
+              _SessionSummaryCard(
+                key: ValueKey(session.id),
+                autofocus: session.id == visibleSessions.first.id,
+                session: session,
+                statusLabel: _statusLabel(session.status),
+                statusColor: _statusColor(session.status, brightness),
+                forkSourceLabel: _forkSourceLabel(session, sessions),
+                updatedAtLabel: _formatSessionUpdatedAt(session.updatedAt),
+                onTap: () async {
+                  debugPrint(
+                    '[nav] project list open session id=${session.id} '
+                    'project=${session.projectId} title=${session.title}',
+                  );
+                  await Navigator.of(context).pushNamed(
+                    AppRoutes.session(_project.id, session.id),
+                    arguments: session,
+                  );
+                  if (!mounted) {
+                    return;
+                  }
+                  unawaited(_reloadSessions());
+                },
+              ),
+            ],
           ),
         ),
         if (_shouldShowLoadMore(filteredSessions))
@@ -838,115 +582,18 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     );
   }
 
-  Widget _buildDesktopRail(
-      BuildContext context, List<SessionSummary> sessions) {
-    final runningCount = _statusCount(sessions, SessionStatus.running);
-    final waitingCount = _statusCount(sessions, SessionStatus.waiting);
-    final approvalCount =
-        _statusCount(sessions, SessionStatus.awaitingApproval);
-    final failedCount = _statusCount(sessions, SessionStatus.failed);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _DesktopProjectRailCard(
-          title: context.l10n.projectContext,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _DesktopProjectRailRow(
-                label: context.l10n.rootPath,
-                value: _project.rootPath,
-                mono: true,
-              ),
-              if (_project.gitBranch != null) ...[
-                const SizedBox(height: AppSpacing.stack),
-                _DesktopProjectRailRow(
-                  label: context.l10n.branch,
-                  value: _project.gitBranch!,
-                ),
-              ],
-              if (_project.gitStatus != null) ...[
-                const SizedBox(height: AppSpacing.stack),
-                _DesktopProjectRailRow(
-                  label: context.l10n.gitState,
-                  value: _project.gitStatus == ProjectGitStatus.dirty
-                      ? context.l10n.gitDirty
-                      : context.l10n.gitClean,
-                ),
-              ],
-            ],
-          ),
+  Widget _buildAiApprovalSettingsRow(BuildContext context) => ListTile(
+        key: const Key('project-ai-approval-prompt-entry'),
+        minTileHeight: 52,
+        contentPadding: EdgeInsets.zero,
+        title: Text(context.l10n.projectAiApprovalPrompt),
+        trailing: const Icon(Icons.chevron_right_rounded, size: 18),
+        onTap: () => showProjectAiApprovalPromptDialog(
+          context,
+          client: _client,
+          projectId: _project.id,
         ),
-        const SizedBox(height: AppSpacing.card),
-        _buildAiApprovalSettingsCard(context),
-        const SizedBox(height: AppSpacing.card),
-        _DesktopProjectRailCard(
-          title: context.l10n.statusMix,
-          child: Wrap(
-            spacing: AppSpacing.compact,
-            runSpacing: AppSpacing.compact,
-            children: [
-              _DesktopProjectMetricChip(
-                  label: context.l10n.sessionStatusRunning,
-                  value: '$runningCount'),
-              _DesktopProjectMetricChip(
-                  label: context.l10n.sessionStatusWaiting,
-                  value: '$waitingCount'),
-              _DesktopProjectMetricChip(
-                label: context.l10n.approvals,
-                value: '$approvalCount',
-              ),
-              _DesktopProjectMetricChip(
-                label: context.l10n.sessionStatusFailed,
-                value: '$failedCount',
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.card),
-        _DesktopProjectRailCard(
-          title: context.l10n.notes,
-          child: Text(
-            sessions.isEmpty
-                ? context.l10n.projectNotesNoActiveSessions
-                : approvalCount > 0
-                    ? context.l10n.projectNotesWaitingApproval
-                    : runningCount > 0 || waitingCount > 0
-                        ? context.l10n.projectNotesActiveWork
-                        : context.l10n.projectNotesQuiet,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(height: 1.5),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildAiApprovalSettingsCard(BuildContext context) {
-    return AppCard(
-      key: const Key('project-ai-approval-prompt-entry'),
-      onTap: () => showProjectAiApprovalPromptDialog(
-        context,
-        client: _client,
-        projectId: _project.id,
-      ),
-      padding: AppSpacing.tilePadding,
-      child: Row(
-        children: [
-          const Icon(Icons.rule_folder_outlined),
-          const SizedBox(width: AppSpacing.compact),
-          Expanded(
-            child: Text(
-              context.l10n.projectAiApprovalPrompt,
-              style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                    fontWeight: FontWeight.w800,
-                  ),
-            ),
-          ),
-          const Icon(Icons.chevron_right_rounded),
-        ],
-      ),
-    );
-  }
+      );
 
   Widget _buildSearchBar(
     BuildContext context, {
@@ -959,8 +606,8 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     return AppCard(
+      flat: true,
       color: AppColors.panelDeepFor(brightness),
-      borderSide: BorderSide(color: AppColors.outlineFor(brightness)),
       padding: EdgeInsets.zero,
       borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
       child: SizedBox(
@@ -1033,78 +680,12 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     );
   }
 
-  Future<void> _createSession() async {
-    final l10n = context.l10n;
-    final navigator = Navigator.of(context);
-    final result = await showDialog<CreateSessionDialogResult>(
-      context: context,
-      builder: (context) => CreateSessionDialog(
+  Future<void> _createSession() => startNewSessionFlow(
+        context,
         client: _client,
-        initialProviderId: appSettingsController
-            .settings.lastSelectedProviderByProject[_project.id],
-        initialModel: appSettingsController
-            .settings.lastSelectedModelByProject[_project.id],
-      ),
-    );
-    if (result == null) {
-      return;
-    }
-
-    final savedProviderSelections = Map<String, String?>.from(
-      appSettingsController.settings.lastSelectedProviderByProject,
-    )..[_project.id] = result.$3;
-    unawaited(
-      appSettingsController.save(
-        appSettingsController.settings.copyWith(
-          lastSelectedAgent: result.$2,
-          lastSelectedProviderByProject: savedProviderSelections,
-          lastSelectedModelByProject: {
-            ...appSettingsController.settings.lastSelectedModelByProject,
-            _project.id: result.$4,
-          },
-        ),
-      ),
-    );
-
-    final initialTitle = result.$1?.trim();
-    final clientSessionId = BridgeClient.newClientSessionId();
-    final placeholderSession = SessionSummary(
-      id: clientSessionId,
-      projectId: _project.id,
-      title: (initialTitle != null && initialTitle.isNotEmpty)
-          ? initialTitle
-          : l10n.newSession,
-      agentId: result.$2,
-      briefReplyMode: appSettingsController.settings.compressAssistantReplies,
-      status: SessionStatus.idle,
-      updatedAt: DateTime.now(),
-      unreadCount: 0,
-      providerId: result.$3,
-      model: result.$4,
-    );
-    final sessionFuture = _client.createSession(
-      projectId: _project.id,
-      title: result.$1,
-      agent: result.$2,
-      clientSessionId: clientSessionId,
-      briefReplyMode: appSettingsController.settings.compressAssistantReplies,
-      providerId: result.$3,
-      model: result.$4,
-    );
-
-    await navigator.push(
-      MaterialPageRoute<void>(
-        builder: (_) => SessionDetailScreen(
-          session: placeholderSession,
-          sessionInitializer: sessionFuture,
-        ),
-      ),
-    );
-    if (!mounted) {
-      return;
-    }
-    unawaited(_reloadSessions());
-  }
+        projectId: _project.id,
+        onSessionClosed: _reloadSessions,
+      );
 
   Future<void> _createSessionForRecentProject(ProjectSummary project) async {
     if (project.id == _project.id) {
@@ -1114,20 +695,15 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProject: project,
+      projectId: project.id,
     );
   }
 
   Future<void> _createSessionForRecentSession(SessionSummary session) async {
-    if (session.projectId == _project.id) {
-      await _createSession();
-      return;
-    }
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProjects: _client.peekProjects(),
-      initialProject: _client.peekProject(session.projectId),
+      projectId: session.projectId,
     );
   }
 
@@ -1216,121 +792,6 @@ class _ProjectDetailScreenState extends State<ProjectDetailScreen>
   }
 }
 
-class _DesktopProjectMetricChip extends StatelessWidget {
-  const _DesktopProjectMetricChip({
-    required this.label,
-    required this.value,
-  });
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.tileX,
-        vertical: AppSpacing.compact,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.panelDeepFor(brightness),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusCapsule),
-        border: Border.all(color: AppColors.outlineFor(brightness)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-          ),
-          const SizedBox(height: AppSpacing.textTight),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.mutedSoftFor(brightness),
-                  fontWeight: FontWeight.w700,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DesktopProjectRailCard extends StatelessWidget {
-  const _DesktopProjectRailCard({
-    required this.title,
-    required this.child,
-  });
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AppCard(
-      padding: AppSpacing.cardPadding,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-          ),
-          const SizedBox(height: AppSpacing.stack),
-          child,
-        ],
-      ),
-    );
-  }
-}
-
-class _DesktopProjectRailRow extends StatelessWidget {
-  const _DesktopProjectRailRow({
-    required this.label,
-    required this.value,
-    this.mono = false,
-  });
-
-  final String label;
-  final String value;
-  final bool mono;
-
-  @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                fontWeight: FontWeight.w700,
-                color: AppColors.mutedSoftFor(brightness),
-              ),
-        ),
-        const SizedBox(height: AppSpacing.textTight),
-        Text(
-          value,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                height: 1.45,
-                fontFamily: mono ? AppTheme.bodyFontFamily : null,
-                fontFamilyFallback:
-                    mono ? AppTheme.monoFontFamilyFallback : null,
-              ),
-        ),
-      ],
-    );
-  }
-}
-
 class _SessionSummaryCard extends StatelessWidget {
   const _SessionSummaryCard({
     super.key,
@@ -1393,22 +854,12 @@ class _SessionSummaryCard extends StatelessWidget {
       },
       child: AppCard(
         autofocus: autofocus,
-        padding: AppSpacing.tilePadding,
-        borderRadius: BorderRadius.circular(AppSpacing.radiusTile),
+        flat: true,
+        padding: const EdgeInsets.symmetric(vertical: AppSpacing.tileY),
         onTap: onTap,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
-              width: AppSpacing.stackTight,
-              height: AppSpacing.section,
-              margin: const EdgeInsets.only(top: AppSpacing.textStack),
-              decoration: BoxDecoration(
-                color: statusColor,
-                borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-              ),
-            ),
-            const SizedBox(width: AppSpacing.tileY),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1416,20 +867,19 @@ class _SessionSummaryCard extends StatelessWidget {
                   Row(
                     children: [
                       Expanded(
+                        flex: 3,
                         child: Text(
                           session.title,
-                          style: textTheme.labelMedium?.copyWith(
-                            fontSize: 11,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: textTheme.bodyLarge,
                         ),
                       ),
-                      Text(
-                        statusLabel,
-                        style: textTheme.labelSmall?.copyWith(
-                          fontSize: 9,
-                          fontWeight: FontWeight.w600,
-                          color: statusColor,
+                      const SizedBox(width: AppSpacing.compact),
+                      Expanded(
+                        child: Text(
+                          statusLabel,
+                          textAlign: TextAlign.end,
+                          style:
+                              textTheme.bodySmall?.copyWith(color: statusColor),
                         ),
                       ),
                       if (session.status == SessionStatus.awaitingApproval ||
@@ -1452,17 +902,14 @@ class _SessionSummaryCard extends StatelessWidget {
                   const SizedBox(height: AppSpacing.textTight),
                   Text(
                     '${bridgeClient.agentLabelFor(session.agentId)} · $updatedAtLabel',
-                    style: textTheme.labelSmall?.copyWith(
-                      fontSize: 9,
-                      fontWeight: FontWeight.w600,
-                      color: AppColors.mutedFor(theme.brightness),
-                    ),
+                    style: textTheme.bodySmall,
                   ),
                   if (session.lastMessagePreview?.trim().isNotEmpty ==
                       true) ...[
                     const SizedBox(height: AppSpacing.textTight),
                     Text(
-                      session.lastMessagePreview!,
+                      CodexFileCitationSyntax.plainText(
+                          session.lastMessagePreview!),
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: textTheme.bodySmall?.copyWith(fontSize: 10),
@@ -1475,6 +922,8 @@ class _SessionSummaryCard extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(width: AppSpacing.compact),
+            const Icon(Icons.chevron_right_rounded, size: 18),
           ],
         ),
       ),

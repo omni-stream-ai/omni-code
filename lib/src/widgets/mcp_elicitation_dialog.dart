@@ -140,8 +140,13 @@ Future<Map<String, dynamic>?> showMcpElicitation(
         builder: (_) => McpElicitationDialog(params: params));
 
 class McpElicitationDialog extends StatefulWidget {
-  const McpElicitationDialog({super.key, required this.params});
+  const McpElicitationDialog({
+    super.key,
+    required this.params,
+    this.source = 'MCP',
+  });
   final Map<String, dynamic> params;
+  final String source;
   @override
   State<McpElicitationDialog> createState() => _McpElicitationDialogState();
 }
@@ -239,9 +244,11 @@ class _McpElicitationDialogState extends State<McpElicitationDialog> {
     final mode = '${widget.params['mode'] ?? 'form'}';
     final isForm = ['form', 'openai/form', 'openaiForm'].contains(mode);
     final url = Uri.tryParse('${widget.params['url'] ?? ''}');
+    final name = widget.params['serverName'] ?? widget.params['title'];
     return AlertDialog(
-      title: Text(
-          'MCP · ${widget.params['serverName'] ?? widget.params['title'] ?? ''}'),
+      title: Text(name is String && name.isNotEmpty
+          ? '${widget.source} · $name'
+          : widget.source),
       content: SizedBox(
           width: 480,
           child: SingleChildScrollView(

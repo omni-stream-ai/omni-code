@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/app_routes.dart';
 import 'package:omni_code/src/bridge_client.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
@@ -27,6 +28,16 @@ Map<String, dynamic> execution(String id, {String status = 'running'}) => {
       'updated_at': '2026-11-16T09:00:00Z',
     };
 
+Map<String, dynamic> executionSession(String id, String title) => {
+      'id': 'session-$id',
+      'project_id': 'project',
+      'title': title,
+      'agent': 'pi',
+      'status': 'running',
+      'updated_at': '2026-11-16T09:00:00Z',
+      'unread_count': 0,
+    };
+
 Finder taskMenu(String id) =>
     find.byKey(ValueKey(('main-agent-task-actions', id)));
 Finder pinnedTasks() => find.byKey(const Key('home-main-agent-linked-tasks'));
@@ -36,7 +47,119 @@ void main() {
     appSettingsController.debugReplaceSettings(AppSettings.defaults());
   });
 
-  for (final surface in ['home', 'inline', 'page']) {
+  for (final analysisEnabled in [true, false]) {
+    testWidgets(
+        'home opens the latest history and its execution (analysis: $analysisEnabled)',
+        (tester) async {
+      appSettingsController.debugReplaceSettings(AppSettings.defaults()
+          .copyWith(autoTaskAnalysisEnabled: analysisEnabled));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 1000);
+      addTearDown(tester.view.reset);
+      var analyses = 0;
+      var sends = 0;
+      var nextHistory = false;
+      String? route;
+      final client = BridgeClient(httpClient: MockClient((request) async {
+        if (request.url.path.endsWith('/conversations')) {
+          return fixtures.ok([
+            if (nextHistory)
+              {'id': 'no-work', 'title': 'New discussion without execution'},
+            {'id': 'latest', 'title': 'Latest assistant plan'},
+            {'id': 'older', 'title': 'Older assistant plan'},
+          ]);
+        }
+        if (request.url.path == '/v2/sessions') {
+          return fixtures.ok([
+            executionSession('1', 'Earlier execution'),
+            executionSession('2', 'Latest plan execution'),
+            executionSession('4', 'Execution of the older plan'),
+          ]);
+        }
+        if (request.url.path == '/v2/sessions/session-2') {
+          return fixtures.ok({
+            'session': executionSession('2', 'Latest plan execution'),
+          });
+        }
+        if (request.url.path.endsWith('/analyze')) analyses++;
+        if (request.url.path.endsWith('/chat')) sends++;
+        return fixtures.ok({
+          ...fixtures.snapshot(chat: [
+            if (request.headers['x-omni-code-conversation-id'] == 'latest')
+              {
+                'id': 'answer',
+                'role': 'assistant',
+                'content': 'The latest plan is ready.',
+              }
+          ]),
+          'dispatch_tasks': [
+            {...execution('1'), 'conversation_id': 'latest'},
+            {...execution('2'), 'conversation_id': 'latest'},
+            {...execution('3', status: 'queued'), 'conversation_id': 'latest'},
+            {...execution('4'), 'conversation_id': 'older'},
+            {
+              ...execution('5', status: 'cancelled'),
+              'conversation_id': 'latest',
+            },
+          ],
+        });
+      }));
+      await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+              body: SingleChildScrollView(
+                  child: WorkspaceAgentPanel(
+                      client: client, homeSurface: true, homeDashboard: true))),
+          onGenerateRoute: (settings) {
+            route = settings.name;
+            return MaterialPageRoute<void>(
+                builder: (_) => Scaffold(
+                    appBar: AppBar(),
+                    body: const Text('Execution destination')));
+          }));
+      await tester.pumpAndSettle();
+      expect(find.text('Latest assistant plan'), findsOneWidget);
+      expect(find.text('Latest plan execution'), findsOneWidget);
+      expect(find.text('Older assistant plan'), findsNothing);
+      expect(find.text('Earlier execution'), findsNothing);
+      expect(find.text('Execution of the older plan'), findsNothing);
+      expect(find.text('Execute task 3'), findsNothing);
+      expect(find.text('Execute task 5'), findsNothing);
+
+      final executionSummary = client.peekSessionById('session-2')!;
+      client.syncSessionSummary(
+          executionSummary.copyWith(title: 'Updated execution title'),
+          authoritative: true);
+      await tester.pump();
+      expect(find.text('Latest plan execution'), findsNothing);
+      await tester.tap(find.text('Updated execution title'));
+      await tester.pumpAndSettle();
+      expect(route, AppRoutes.session('project', 'session-2'));
+      expect(find.text('Execution destination'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Latest assistant plan'));
+      await tester.pumpAndSettle();
+      expect(client.workspaceConversationId, 'latest');
+      expect(find.text('The latest plan is ready.'), findsOneWidget);
+      expect(sends, 0);
+      nextHistory = true;
+      await tester.tap(find.byKey(const Key('main-agent-conversation-back')));
+      await tester.pumpAndSettle();
+      expect(find.text('New discussion without execution'), findsOneWidget);
+      expect(find.text('Latest assistant plan'), findsNothing);
+      expect(find.text('Updated execution title'), findsNothing);
+      expect(find.text('Latest execution session'), findsNothing);
+      if (!analysisEnabled) expect(analyses, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+      client.dispose();
+    });
+  }
+
+  for (final surface in ['inline', 'page']) {
     testWidgets('disabled analysis opens linked conversations from $surface',
         (tester) async {
       appSettingsController.debugReplaceSettings(
@@ -86,13 +209,10 @@ void main() {
         });
       }));
       client.syncSessionSummary((await client.getSession('session-2')).session);
-      final Widget content = surface == 'home'
-          ? WorkspaceAgentPanel(
-              client: client, homeSurface: true, homeDashboard: true)
-          : WorkspaceAgentChat(
-              client: client,
-              inline: surface == 'inline',
-              fullPage: surface == 'page');
+      final content = WorkspaceAgentChat(
+          client: client,
+          inline: surface == 'inline',
+          fullPage: surface == 'page');
       await tester.pumpWidget(MaterialApp(
           home: surface == 'page'
               ? content
@@ -165,6 +285,17 @@ void main() {
       if (request.url.path.endsWith('/dispatch/settings')) {
         return fixtures.ok({'agent': 'codex'});
       }
+      if (request.url.path.endsWith('/conversations')) {
+        return fixtures.ok([
+          {'id': 'recent', 'title': 'Recent assistant plan'}
+        ]);
+      }
+      if (request.url.path == '/v2/sessions') {
+        return fixtures.ok([
+          executionSession('2', 'Execute task 2'),
+          executionSession('3', 'Execute task 3'),
+        ]);
+      }
       if (request.url.path.endsWith('/chat')) {
         sent.add(jsonDecode(request.body) as Map<String, dynamic>);
         projects.add(request.url.queryParameters['project_id']);
@@ -172,7 +303,10 @@ void main() {
       }
       return fixtures.ok({
         ...fixtures.snapshot(chat: chat),
-        'dispatch_tasks': [execution('1'), execution('2'), execution('3')]
+        'dispatch_tasks': [
+          for (final id in ['1', '2', '3'])
+            {...execution(id), 'conversation_id': 'recent'}
+        ]
       });
     }));
     await tester.pumpWidget(MaterialApp(
@@ -188,8 +322,9 @@ void main() {
     expect(find.text('A previous answer belongs in conversation details.'),
         findsNothing);
     expect(find.text('Execute task 1'), findsNothing);
-    expect(find.text('Execute task 2'), findsOneWidget);
+    expect(find.text('Execute task 2'), findsNothing);
     expect(find.text('Execute task 3'), findsOneWidget);
+    expect(find.text('Recent assistant plan'), findsOneWidget);
     expect(
         tester
             .getSize(find.byKey(const Key('home-main-agent-conversation')))
@@ -209,7 +344,8 @@ void main() {
     expect(projects.single, isNull);
     expect(sent.single['configuration'], {
       'selection': {'provider_id': 'service', 'model': 'chosen-model'},
-      'agent': 'codex'
+      'agent': 'codex',
+      'approval_mode': 'smart',
     });
     chat = [
       {'id': 'user', 'role': 'user', 'content': 'Implement the dashboard'},
@@ -277,6 +413,11 @@ void main() {
         findsOneWidget);
     expect(find.text('Execute task 1'), findsNothing);
     expect(find.byKey(const Key('home-recent-tracking')), findsNothing);
+    final review = find.byKey(const ValueKey(('main-agent-task', '3')));
+    expect(
+        find.descendant(
+            of: review, matching: find.text('Ready for review')),
+        findsOneWidget);
     expect(find.text('Verifying the requested result'), findsOneWidget);
     final pinnedPosition = tester.getTopLeft(pinnedTasks());
     final composer = find.byKey(const Key('home-agent-composer-surface'));

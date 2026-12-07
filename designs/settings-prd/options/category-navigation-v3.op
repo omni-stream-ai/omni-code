@@ -1,0 +1,3583 @@
+{
+  "version": "0.8.5",
+  "name": "Omni Code · 分类导航评审",
+  "themes": {
+    "Mode": [
+      "Light",
+      "Dark"
+    ],
+    "mode": [
+      "dark",
+      "light"
+    ]
+  },
+  "variables": {
+    "--accent": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F3F4F6",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#475569",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--accent-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--background": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F8FAFC",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--border": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#E2E8F0",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--card": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#1E293B",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--card-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--chart-1": {
+      "type": "color",
+      "value": "#3B82F6"
+    },
+    "--chart-2": {
+      "type": "color",
+      "value": "#8B5CF6"
+    },
+    "--chart-3": {
+      "type": "color",
+      "value": "#EC4899"
+    },
+    "--chart-4": {
+      "type": "color",
+      "value": "#14B8A6"
+    },
+    "--chart-5": {
+      "type": "color",
+      "value": "#F59E0B"
+    },
+    "--chart-6": {
+      "type": "color",
+      "value": "#F97316"
+    },
+    "--color-error": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#EF4444",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F87171",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-error-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-info": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#3B82F6",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#60A5FA",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-info-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-success": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#10B981",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#34D399",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-success-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-warning": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F59E0B",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#FBBF24",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--color-warning-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--destructive": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#EF4444",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F87171",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--destructive-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--font-primary": {
+      "type": "string",
+      "value": "Inter"
+    },
+    "--font-secondary": {
+      "type": "string",
+      "value": "Space Grotesk"
+    },
+    "--foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--input": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#E2E8F0",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--muted": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--muted-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#64748B",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#94A3B8",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--popover": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#1E293B",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--popover-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--primary": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#2563EB",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#60A5FA",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--primary-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--radius-l": {
+      "type": "number",
+      "value": 12
+    },
+    "--radius-m": {
+      "type": "number",
+      "value": 8
+    },
+    "--radius-none": {
+      "type": "number",
+      "value": 0
+    },
+    "--radius-pill": {
+      "type": "number",
+      "value": 999
+    },
+    "--radius-xs": {
+      "type": "number",
+      "value": 4
+    },
+    "--ring": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#2563EB",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#60A5FA",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--scrim": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#00000080",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#00000099",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--secondary": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--secondary-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#1E293B",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-accent": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-accent-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-border": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#E2E8F0",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#334155",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#F1F5F9",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-primary": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#2563EB",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#60A5FA",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-primary-foreground": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#0F172A",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "--sidebar-ring": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#2563EB",
+          "theme": {
+            "Mode": "Light"
+          }
+        },
+        {
+          "value": "#60A5FA",
+          "theme": {
+            "Mode": "Dark"
+          }
+        }
+      ]
+    },
+    "accent": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#C7F18B",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#C6EB91",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "accent-ink": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#20311C",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#24391C",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "amber": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#edc37a",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#946722",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "amber-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#f9f2e3",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#f9f2e3",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "amber-line": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#48422b",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#eadcbb",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F7F8F5",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#F7F8F5",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#192123",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#EEF2ED",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-add": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#AED29D",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#49713A",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-add-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#E7EFDF",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#E7EFDF",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-del": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#DBAAA0",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#98665D",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-del-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#F5E8E3",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#F5E8E3",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-keyword": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#A8C9D9",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#426D87",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "code-string": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#DDC396",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#87652F",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "dark-accent": {
+      "type": "color",
+      "value": "#C7F18B"
+    },
+    "dark-accent-ink": {
+      "type": "color",
+      "value": "#20311C"
+    },
+    "dark-amber": {
+      "type": "color",
+      "value": "#edc37a"
+    },
+    "dark-amber-bg": {
+      "type": "color",
+      "value": "#29271e"
+    },
+    "dark-amber-line": {
+      "type": "color",
+      "value": "#48422b"
+    },
+    "dark-bg": {
+      "type": "color",
+      "value": "#121617"
+    },
+    "dark-code": {
+      "type": "color",
+      "value": "#192123"
+    },
+    "dark-code-add": {
+      "type": "color",
+      "value": "#AED29D"
+    },
+    "dark-code-add-bg": {
+      "type": "color",
+      "value": "#223220"
+    },
+    "dark-code-del": {
+      "type": "color",
+      "value": "#DBAAA0"
+    },
+    "dark-code-del-bg": {
+      "type": "color",
+      "value": "#352622"
+    },
+    "dark-code-keyword": {
+      "type": "color",
+      "value": "#A8C9D9"
+    },
+    "dark-code-string": {
+      "type": "color",
+      "value": "#DDC396"
+    },
+    "dark-green": {
+      "type": "color",
+      "value": "#C0E89A"
+    },
+    "dark-green-bg": {
+      "type": "color",
+      "value": "#2B3B30"
+    },
+    "dark-line": {
+      "type": "color",
+      "value": "#34413D"
+    },
+    "dark-link": {
+      "type": "color",
+      "value": "#C0E89A"
+    },
+    "dark-muted": {
+      "type": "color",
+      "value": "#9BAEA6"
+    },
+    "dark-nav": {
+      "type": "color",
+      "value": "#121617"
+    },
+    "dark-panel": {
+      "type": "color",
+      "value": "#222A2B"
+    },
+    "dark-panel-soft": {
+      "type": "color",
+      "value": "#1A2122"
+    },
+    "dark-quote-bg": {
+      "type": "color",
+      "value": "#202D27"
+    },
+    "dark-secondary": {
+      "type": "color",
+      "value": "#C0CCC7"
+    },
+    "dark-text": {
+      "type": "color",
+      "value": "#F0F4EF"
+    },
+    "font-cjk": {
+      "type": "string",
+      "value": "Noto Sans CJK SC"
+    },
+    "font-code": {
+      "type": "string",
+      "value": "DejaVu Sans Mono"
+    },
+    "font-latin": {
+      "type": "string",
+      "value": "Roboto"
+    },
+    "green": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#C0E89A",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#446B32",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "green-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#EAF2DF",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#EAF2DF",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "light-accent": {
+      "type": "color",
+      "value": "#C6EB91"
+    },
+    "light-accent-ink": {
+      "type": "color",
+      "value": "#24391C"
+    },
+    "light-amber": {
+      "type": "color",
+      "value": "#946722"
+    },
+    "light-amber-bg": {
+      "type": "color",
+      "value": "#f9f2e3"
+    },
+    "light-amber-line": {
+      "type": "color",
+      "value": "#eadcbb"
+    },
+    "light-bg": {
+      "type": "color",
+      "value": "#F7F8F5"
+    },
+    "light-code": {
+      "type": "color",
+      "value": "#EEF2ED"
+    },
+    "light-code-add": {
+      "type": "color",
+      "value": "#49713A"
+    },
+    "light-code-add-bg": {
+      "type": "color",
+      "value": "#E7EFDF"
+    },
+    "light-code-del": {
+      "type": "color",
+      "value": "#98665D"
+    },
+    "light-code-del-bg": {
+      "type": "color",
+      "value": "#F5E8E3"
+    },
+    "light-code-keyword": {
+      "type": "color",
+      "value": "#426D87"
+    },
+    "light-code-string": {
+      "type": "color",
+      "value": "#87652F"
+    },
+    "light-green": {
+      "type": "color",
+      "value": "#446B32"
+    },
+    "light-green-bg": {
+      "type": "color",
+      "value": "#EAF2DF"
+    },
+    "light-line": {
+      "type": "color",
+      "value": "#DBE3DC"
+    },
+    "light-link": {
+      "type": "color",
+      "value": "#446B32"
+    },
+    "light-muted": {
+      "type": "color",
+      "value": "#63766C"
+    },
+    "light-nav": {
+      "type": "color",
+      "value": "#F7F8F5"
+    },
+    "light-panel": {
+      "type": "color",
+      "value": "#FFFFFF"
+    },
+    "light-panel-soft": {
+      "type": "color",
+      "value": "#FFFFFF"
+    },
+    "light-quote-bg": {
+      "type": "color",
+      "value": "#EEF3E8"
+    },
+    "light-secondary": {
+      "type": "color",
+      "value": "#485A55"
+    },
+    "light-text": {
+      "type": "color",
+      "value": "#202A29"
+    },
+    "line": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#34413D",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#DBE3DC",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "link": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#C0E89A",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#446B32",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "muted": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#9BAEA6",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#63766C",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "nav": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#121617",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#F7F8F5",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "panel": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "panel-soft": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#FFFFFF",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "quote-bg": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#EEF3E8",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#EEF3E8",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "radius-card": {
+      "type": "number",
+      "value": 16
+    },
+    "radius-control": {
+      "type": "number",
+      "value": 12
+    },
+    "secondary": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#C0CCC7",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#485A55",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "space-page": {
+      "type": "number",
+      "value": 20
+    },
+    "spacing-1": {
+      "type": "number",
+      "value": 4
+    },
+    "spacing-2": {
+      "type": "number",
+      "value": 8
+    },
+    "spacing-3": {
+      "type": "number",
+      "value": 12
+    },
+    "spacing-4": {
+      "type": "number",
+      "value": 16
+    },
+    "spacing-5": {
+      "type": "number",
+      "value": 24
+    },
+    "text": {
+      "type": "color",
+      "value": [
+        {
+          "value": "#202A29",
+          "theme": {
+            "mode": "dark"
+          }
+        },
+        {
+          "value": "#202A29",
+          "theme": {
+            "mode": "light"
+          }
+        }
+      ]
+    },
+    "type-body-line-height": {
+      "type": "number",
+      "value": 1.5
+    },
+    "type-body-size": {
+      "type": "number",
+      "value": 14
+    },
+    "type-body-weight": {
+      "type": "number",
+      "value": 400
+    },
+    "type-caption-line-height": {
+      "type": "number",
+      "value": 1.4
+    },
+    "type-caption-size": {
+      "type": "number",
+      "value": 12
+    },
+    "type-caption-weight": {
+      "type": "number",
+      "value": 400
+    },
+    "type-display-letter-spacing": {
+      "type": "number",
+      "value": -0.5
+    },
+    "type-display-line-height": {
+      "type": "number",
+      "value": 1
+    },
+    "type-display-size": {
+      "type": "number",
+      "value": 64
+    },
+    "type-display-weight": {
+      "type": "number",
+      "value": 700
+    },
+    "type-h1-line-height": {
+      "type": "number",
+      "value": 1.2
+    },
+    "type-h1-size": {
+      "type": "number",
+      "value": 24
+    },
+    "type-h1-weight": {
+      "type": "number",
+      "value": 600
+    },
+    "type-h2-line-height": {
+      "type": "number",
+      "value": 1.25
+    },
+    "type-h2-size": {
+      "type": "number",
+      "value": 20
+    },
+    "type-h2-weight": {
+      "type": "number",
+      "value": 600
+    },
+    "type-h3-line-height": {
+      "type": "number",
+      "value": 1.3
+    },
+    "type-h3-size": {
+      "type": "number",
+      "value": 16
+    },
+    "type-h3-weight": {
+      "type": "number",
+      "value": 600
+    },
+    "type-uppercase-label-letter-spacing": {
+      "type": "number",
+      "value": 1.5
+    }
+  },
+  "pages": [
+    {
+      "id": "settings-v3",
+      "name": "设置 · 分类导航",
+      "children": [
+        {
+          "type": "frame",
+          "id": "n1",
+          "name": "方案一 · 共用导航与轻量分类",
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 840,
+          "layout": "none",
+          "cornerRadius": 0,
+          "fill": [
+            {
+              "type": "solid",
+              "color": "#FDFDFE"
+            }
+          ],
+          "children": [
+            {
+              "type": "group",
+              "id": "inner-nav-v1-recents",
+              "name": "最近会话与项目 · 滚动区",
+              "x": 0,
+              "y": 0,
+              "children": [
+                {
+                  "id": "inner-nav-expanded-layer-33",
+                  "type": "text",
+                  "name": "文档站",
+                  "x": 52,
+                  "y": 683,
+                  "content": "文档站",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-32",
+                  "type": "text",
+                  "name": "文",
+                  "x": 30,
+                  "y": 684,
+                  "content": "文",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#42625A"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-31",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 25,
+                  "y": 681,
+                  "width": 22,
+                  "height": 22,
+                  "cornerRadius": 5,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#E7EFF2"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-30",
+                  "type": "text",
+                  "name": "设计系统",
+                  "x": 52,
+                  "y": 648,
+                  "content": "设计系统",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-29",
+                  "type": "text",
+                  "name": "设",
+                  "x": 30,
+                  "y": 649,
+                  "content": "设",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#42625A"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-28",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 25,
+                  "y": 646,
+                  "width": 22,
+                  "height": 22,
+                  "cornerRadius": 5,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#EEEAF5"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-27",
+                  "type": "text",
+                  "name": "桌面客户端",
+                  "x": 52,
+                  "y": 613,
+                  "content": "桌面客户端",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-26",
+                  "type": "text",
+                  "name": "桌",
+                  "x": 30,
+                  "y": 614,
+                  "content": "桌",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#42625A"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-25",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 25,
+                  "y": 611,
+                  "width": 22,
+                  "height": 22,
+                  "cornerRadius": 5,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#F4EEE5"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-24",
+                  "type": "text",
+                  "name": "移动客户端",
+                  "x": 52,
+                  "y": 578,
+                  "content": "移动客户端",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-23",
+                  "type": "text",
+                  "name": "移",
+                  "x": 30,
+                  "y": 579,
+                  "content": "移",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#42625A"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-22",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 25,
+                  "y": 576,
+                  "width": 22,
+                  "height": 22,
+                  "cornerRadius": 5,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#EDF0F7"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-21",
+                  "type": "text",
+                  "name": "Omni Bridge",
+                  "x": 52,
+                  "y": 543,
+                  "content": "Omni Bridge",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-20",
+                  "type": "text",
+                  "name": "B",
+                  "x": 30,
+                  "y": 544,
+                  "content": "B",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 11,
+                  "fontWeight": 600,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#42625A"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-19",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 25,
+                  "y": 541,
+                  "width": 22,
+                  "height": 22,
+                  "cornerRadius": 5,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#E5EFEC"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-18",
+                  "type": "text",
+                  "name": "最近项目",
+                  "x": 26,
+                  "y": 507,
+                  "content": "最近项目",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 12,
+                  "fontWeight": 500,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#566764"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-16",
+                  "type": "text",
+                  "name": "更新桥接服务文档",
+                  "x": 26,
+                  "y": 456,
+                  "content": "更新桥接服务文档",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-14",
+                  "type": "ellipse",
+                  "name": "失败",
+                  "x": 176.5,
+                  "y": 426.5,
+                  "width": 7,
+                  "height": 7,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#C44646"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-13",
+                  "type": "text",
+                  "name": "检查桌面构建配置",
+                  "x": 26,
+                  "y": 421,
+                  "content": "检查桌面构建配置",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-11",
+                  "type": "ellipse",
+                  "name": "未读",
+                  "x": 176.5,
+                  "y": 391.5,
+                  "width": 7,
+                  "height": 7,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#006CFF"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-10",
+                  "type": "text",
+                  "name": "适配设置页深色模式",
+                  "x": 26,
+                  "y": 386,
+                  "content": "适配设置页深色模式",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-8",
+                  "type": "ellipse",
+                  "name": "待审批",
+                  "x": 176.5,
+                  "y": 356.5,
+                  "width": 7,
+                  "height": 7,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#B77917"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-7",
+                  "type": "text",
+                  "name": "运行登录页布局测试",
+                  "x": 26,
+                  "y": 351,
+                  "content": "运行登录页布局测试",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-5",
+                  "type": "ellipse",
+                  "name": "运行中",
+                  "x": 176.5,
+                  "y": 321.5,
+                  "width": 7,
+                  "height": 7,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#43A047"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-4",
+                  "type": "text",
+                  "name": "排查设备断线重连后的会话恢复问题",
+                  "x": 26,
+                  "y": 316,
+                  "content": "排查设备断线重连后的…",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#243632"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-2",
+                  "type": "path",
+                  "name": "会话范围",
+                  "x": 173,
+                  "y": 284,
+                  "width": 14,
+                  "height": 14,
+                  "d": "M0 4 H3 M7 4 H14 M0 10 H8 M12 10 H14 M7 4 A2 2 0 1 1 3 4 A2 2 0 1 1 7 4 Z M12 10 A2 2 0 1 1 8 10 A2 2 0 1 1 12 10 Z",
+                  "fill": [],
+                  "stroke": {
+                    "thickness": 1.35,
+                    "fill": [
+                      {
+                        "type": "solid",
+                        "color": "#61736F"
+                      }
+                    ]
+                  }
+                },
+                {
+                  "id": "inner-nav-expanded-layer-1",
+                  "type": "text",
+                  "name": "最近会话",
+                  "x": 26,
+                  "y": 282,
+                  "content": "最近会话",
+                  "fontFamily": "Noto Sans CJK SC",
+                  "fontSize": 12,
+                  "fontWeight": 500,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#566764"
+                    }
+                  ]
+                },
+                {
+                  "id": "inner-nav-expanded-layer-0",
+                  "type": "rectangle",
+                  "name": "表面",
+                  "x": 24,
+                  "y": 264,
+                  "width": 160,
+                  "height": 1,
+                  "cornerRadius": 0,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#E4E9E8"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n2",
+              "name": "设置",
+              "x": 258,
+              "y": 74,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "设置",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 30,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n3",
+              "name": "Bridge 连接",
+              "x": 995,
+              "y": 77,
+              "width": 234,
+              "height": 40,
+              "layout": "none",
+              "cornerRadius": 9,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#F1F5F4"
+                }
+              ],
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n4",
+                  "name": "link",
+                  "x": 12,
+                  "y": 11,
+                  "iconFontName": "link",
+                  "width": 17,
+                  "height": 17,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#17655F"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n5",
+                  "name": "工作室 Mac",
+                  "x": 38,
+                  "y": 9,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "工作室 Mac",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#111820"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n6",
+                  "name": "已连接",
+                  "x": 152,
+                  "y": 10,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "已连接",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 13,
+                  "fontWeight": 400,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#17655F"
+                    }
+                  ]
+                },
+                {
+                  "type": "icon_font",
+                  "id": "n7",
+                  "name": "chevron-right",
+                  "x": 209,
+                  "y": 12,
+                  "iconFontName": "chevron-right",
+                  "width": 14,
+                  "height": 14,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n8",
+              "name": "表面",
+              "x": 258,
+              "y": 134,
+              "width": 971,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "frame",
+              "id": "n9",
+              "name": "连接与设备",
+              "x": 252,
+              "y": 159,
+              "width": 163,
+              "height": 38,
+              "layout": "none",
+              "cornerRadius": 7,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n10",
+                  "name": "link",
+                  "x": 10,
+                  "y": 11,
+                  "iconFontName": "link",
+                  "width": 16,
+                  "height": 16,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n11",
+                  "name": "连接与设备",
+                  "x": 35,
+                  "y": 8,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "连接与设备",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n12",
+              "name": "客户端偏好",
+              "x": 252,
+              "y": 202,
+              "width": 163,
+              "height": 38,
+              "layout": "none",
+              "cornerRadius": 7,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E9F2F0"
+                }
+              ],
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n13",
+                  "name": "settings",
+                  "x": 10,
+                  "y": 11,
+                  "iconFontName": "settings",
+                  "width": 16,
+                  "height": 16,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#17655F"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n14",
+                  "name": "客户端偏好",
+                  "x": 35,
+                  "y": 8,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "客户端偏好",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#17655F"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n15",
+              "name": "Agent 与工具",
+              "x": 252,
+              "y": 245,
+              "width": 163,
+              "height": 38,
+              "layout": "none",
+              "cornerRadius": 7,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n16",
+                  "name": "box",
+                  "x": 10,
+                  "y": 11,
+                  "iconFontName": "box",
+                  "width": 16,
+                  "height": 16,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n17",
+                  "name": "Agent 与工具",
+                  "x": 35,
+                  "y": 8,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "Agent 与工具",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n18",
+              "name": "语音与验收",
+              "x": 252,
+              "y": 288,
+              "width": 163,
+              "height": 38,
+              "layout": "none",
+              "cornerRadius": 7,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n19",
+                  "name": "mic",
+                  "x": 10,
+                  "y": 11,
+                  "iconFontName": "mic",
+                  "width": 16,
+                  "height": 16,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n20",
+                  "name": "语音与验收",
+                  "x": 35,
+                  "y": 8,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "语音与验收",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n21",
+              "name": "版本与诊断",
+              "x": 252,
+              "y": 331,
+              "width": 163,
+              "height": 38,
+              "layout": "none",
+              "cornerRadius": 7,
+              "children": [
+                {
+                  "type": "icon_font",
+                  "id": "n22",
+                  "name": "shield",
+                  "x": 10,
+                  "y": 11,
+                  "iconFontName": "shield",
+                  "width": 16,
+                  "height": 16,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "id": "n23",
+                  "name": "版本与诊断",
+                  "x": 35,
+                  "y": 8,
+                  "width": "fit_content",
+                  "height": "fit_content",
+                  "content": "版本与诊断",
+                  "fontFamily": "Noto Sans SC",
+                  "fontSize": 14,
+                  "fontWeight": 500,
+                  "lineHeight": 1.4,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n24",
+              "name": "客户端偏好",
+              "x": 459,
+              "y": 157,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "客户端偏好",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 25,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n25",
+              "name": "仅在此客户端生效，更改后自动保存。",
+              "x": 459,
+              "y": 194,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "仅在此客户端生效，更改后自动保存。",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n26",
+              "name": "语言与外观",
+              "x": 459,
+              "y": 241,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "语言与外观",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 16,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n27",
+              "name": "表面",
+              "x": 459,
+              "y": 272,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n28",
+              "name": "语言",
+              "x": 459,
+              "y": 290,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "语言",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n29",
+              "name": "表面",
+              "x": 459,
+              "y": 329,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n30",
+              "name": "简体中文",
+              "x": 1126,
+              "y": 290,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "简体中文",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n31",
+              "name": "chevron-down",
+              "x": 1212,
+              "y": 293,
+              "iconFontName": "chevron-down",
+              "width": 15,
+              "height": 15,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n32",
+              "name": "主题",
+              "x": 459,
+              "y": 346,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "主题",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n33",
+              "name": "表面",
+              "x": 459,
+              "y": 385,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n34",
+              "name": "跟随系统",
+              "x": 1126,
+              "y": 346,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "跟随系统",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n35",
+              "name": "chevron-down",
+              "x": 1212,
+              "y": 349,
+              "iconFontName": "chevron-down",
+              "width": 15,
+              "height": 15,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n36",
+              "name": "通知与回复",
+              "x": 459,
+              "y": 413,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "通知与回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 16,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n37",
+              "name": "表面",
+              "x": 459,
+              "y": 444,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n38",
+              "name": "通知",
+              "x": 459,
+              "y": 453,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "通知",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n39",
+              "name": "表面",
+              "x": 459,
+              "y": 501,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n40",
+              "name": "管理审批、待输入、完成和失败提醒",
+              "x": 459,
+              "y": 476,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "管理审批、待输入、完成和失败提醒",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n41",
+              "name": "chevron-right",
+              "x": 1212,
+              "y": 465,
+              "iconFontName": "chevron-right",
+              "width": 15,
+              "height": 15,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n42",
+              "name": "通知音效",
+              "x": 459,
+              "y": 518,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "通知音效",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n43",
+              "name": "表面",
+              "x": 459,
+              "y": 557,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n44",
+              "name": "仅重要",
+              "x": 1126,
+              "y": 518,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "仅重要",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 14,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "icon_font",
+              "id": "n45",
+              "name": "chevron-down",
+              "x": 1212,
+              "y": 521,
+              "iconFontName": "chevron-down",
+              "width": 15,
+              "height": 15,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n46",
+              "name": "自动播报回复",
+              "x": 459,
+              "y": 565,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "自动播报回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n47",
+              "name": "表面",
+              "x": 459,
+              "y": 613,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n48",
+              "name": "收到回复后自动播放",
+              "x": 459,
+              "y": 588,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "收到回复后自动播放",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n49",
+              "name": "关闭",
+              "x": 1183,
+              "y": 572,
+              "width": 44,
+              "height": 26,
+              "layout": "none",
+              "cornerRadius": 13,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E5EBF2"
+                }
+              ],
+              "stroke": {
+                "thickness": 1,
+                "align": "inside",
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#CBD6E1"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n50",
+                  "name": "表面",
+                  "x": 4,
+                  "y": 4,
+                  "width": 18,
+                  "height": 18,
+                  "layout": "none",
+                  "cornerRadius": 9,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#536273"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n51",
+              "name": "压缩回复",
+              "x": 459,
+              "y": 621,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "压缩回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n52",
+              "name": "表面",
+              "x": 459,
+              "y": 669,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n53",
+              "name": "在会话中折叠较长回复",
+              "x": 459,
+              "y": 644,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "在会话中折叠较长回复",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 12,
+              "fontWeight": 400,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n54",
+              "name": "开启",
+              "x": 1183,
+              "y": 628,
+              "width": 44,
+              "height": 26,
+              "layout": "none",
+              "cornerRadius": 13,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#A6DACF"
+                }
+              ],
+              "stroke": {
+                "thickness": 1,
+                "align": "inside",
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#CBD6E1"
+                  }
+                ]
+              },
+              "children": [
+                {
+                  "type": "frame",
+                  "id": "n55",
+                  "name": "表面",
+                  "x": 22,
+                  "y": 4,
+                  "width": 18,
+                  "height": 18,
+                  "layout": "none",
+                  "cornerRadius": 9,
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#111820"
+                    }
+                  ],
+                  "children": []
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "n56",
+              "name": "快捷键",
+              "x": 459,
+              "y": 701,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "快捷键",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 16,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n57",
+              "name": "表面",
+              "x": 459,
+              "y": 732,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "text",
+              "id": "n58",
+              "name": "桌面快捷键",
+              "x": 459,
+              "y": 750,
+              "width": "fit_content",
+              "height": "fit_content",
+              "content": "桌面快捷键",
+              "fontFamily": "Noto Sans SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "lineHeight": 1.4,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#111820"
+                }
+              ]
+            },
+            {
+              "type": "frame",
+              "id": "n59",
+              "name": "表面",
+              "x": 459,
+              "y": 789,
+              "width": 770,
+              "height": 1,
+              "layout": "none",
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#E1E7EE"
+                }
+              ],
+              "children": []
+            },
+            {
+              "type": "icon_font",
+              "id": "n60",
+              "name": "chevron-right",
+              "x": 1212,
+              "y": 753,
+              "iconFontName": "chevron-right",
+              "width": 15,
+              "height": 15,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536273"
+                }
+              ]
+            },
+            {
+              "type": "ref",
+              "id": "inner-nav-v1-access-376-workspace-window-bar",
+              "name": "桌面 · 窗口标题栏",
+              "x": 0,
+              "y": 0,
+              "ref": "workspace-window-bar",
+              "descendants": {}
+            },
+            {
+              "type": "ref",
+              "id": "inner-nav-v1-access-376-workspace-expanded-navigation",
+              "name": "桌面 · 工作区导航",
+              "x": 0,
+              "y": 40,
+              "ref": "workspace-expanded-navigation",
+              "descendants": {
+                "workspace-expanded-navigation-chrome0-home": {
+                  "d": "M1 7.5L8.5 1L16 7.5V15H11V10H6V15H1Z",
+                  "fill": [],
+                  "stroke": {
+                    "thickness": 1.3,
+                    "fill": [
+                      {
+                        "type": "solid",
+                        "color": "#4C535A"
+                      }
+                    ]
+                  }
+                },
+                "workspace-expanded-navigation-chrome0-settings": {
+                  "stroke": {
+                    "thickness": 1.35,
+                    "fill": [
+                      {
+                        "type": "solid",
+                        "color": "#17655F"
+                      }
+                    ]
+                  }
+                },
+                "workspace-expanded-navigation-chrome0-settings-label": {
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#17655F"
+                    }
+                  ],
+                  "fontWeight": 600
+                },
+                "workspace-expanded-navigation-h1-2": {
+                  "y": 167
+                },
+                "workspace-expanded-navigation-h1-3": {
+                  "fill": [
+                    {
+                      "type": "solid",
+                      "color": "#4C535A"
+                    }
+                  ],
+                  "fontWeight": 400
+                }
+              }
+            },
+            {
+              "type": "rectangle",
+              "id": "settings-v3-rail",
+              "name": "表面",
+              "x": 0,
+              "y": 40,
+              "width": 208,
+              "height": 800,
+              "cornerRadius": 0,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#FFFFFF"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "workspace-components",
+      "name": "公共组件（来自 Omni Code 总稿）",
+      "children": [
+        {
+          "type": "frame",
+          "id": "workspace-window-bar",
+          "name": "桌面 · 窗口标题栏",
+          "x": 0,
+          "y": 0,
+          "width": 1280,
+          "height": 40,
+          "layout": "none",
+          "fill": [],
+          "children": [
+            {
+              "type": "text",
+              "id": "workspace-window-bar-home-0-menu0",
+              "name": "文件",
+              "x": 62,
+              "y": 9,
+              "content": "文件",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 12,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#454B50"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-home-0-menu1",
+              "name": "编辑",
+              "x": 108,
+              "y": 9,
+              "content": "编辑",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 12,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#454B50"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-home-0-menu2",
+              "name": "视图",
+              "x": 154,
+              "y": 9,
+              "content": "视图",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 12,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#454B50"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-home-0-menu3",
+              "name": "窗口",
+              "x": 200,
+              "y": 9,
+              "content": "窗口",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 12,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#454B50"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-home-0-menu4",
+              "name": "帮助",
+              "x": 246,
+              "y": 9,
+              "content": "帮助",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 12,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#454B50"
+                }
+              ]
+            },
+            {
+              "type": "path",
+              "id": "workspace-window-bar-chrome0-nav",
+              "name": "折叠导航",
+              "x": 23,
+              "y": 12,
+              "d": "M2.4 0H13.6Q16 0 16 2.4V9.6Q16 12 13.6 12H2.4Q0 12 0 9.6V2.4Q0 0 2.4 0Z M5 0.6V11.4",
+              "width": 16,
+              "height": 12,
+              "fill": [],
+              "stroke": {
+                "thickness": 1.2,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#536170"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "path",
+              "id": "workspace-window-bar-chrome0-search",
+              "name": "搜索",
+              "x": 469,
+              "y": 14,
+              "d": "M8.5 8.5L12 12 M9.6 4.8A4.8 4.8 0 1 1 0 4.8A4.8 4.8 0 1 1 9.6 4.8Z",
+              "width": 12,
+              "height": 12,
+              "fill": [],
+              "stroke": {
+                "thickness": 1.5,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#626368"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-chrome0-placeholder",
+              "name": "搜索任务、项目和会话…",
+              "x": 492,
+              "y": 10,
+              "content": "搜索任务、项目和会话…",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 13,
+              "fontWeight": 400,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#626368"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-chrome0-shortcut0",
+              "name": "Ctrl",
+              "x": 765,
+              "y": 11,
+              "content": "Ctrl",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 11,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#5D5E63"
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "id": "workspace-window-bar-chrome0-shortcutcap0",
+              "name": "键帽 Ctrl",
+              "x": 760,
+              "y": 12,
+              "width": 28,
+              "height": 16,
+              "cornerRadius": 3,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#FFFFFF"
+                }
+              ],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#C7C8CA"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "id": "workspace-window-bar-chrome0-shortcut1",
+              "name": "P",
+              "x": 797,
+              "y": 11,
+              "content": "P",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 11,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#5D5E63"
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "id": "workspace-window-bar-chrome0-shortcutcap1",
+              "name": "键帽 P",
+              "x": 791,
+              "y": 12,
+              "width": 18,
+              "height": 16,
+              "cornerRadius": 3,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#FFFFFF"
+                }
+              ],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#C7C8CA"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "rectangle",
+              "id": "workspace-window-bar-chrome0-field",
+              "name": "全局搜索框",
+              "x": 456,
+              "y": 8,
+              "width": 368,
+              "height": 24,
+              "cornerRadius": 6,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#F5F5F6"
+                }
+              ],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#D9DADC"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "path",
+              "id": "workspace-window-bar-最小化",
+              "name": "最小化",
+              "x": 1176,
+              "y": 13,
+              "d": "M0 6H14",
+              "width": 14,
+              "height": 12,
+              "fill": [],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#465963"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "path",
+              "id": "workspace-window-bar-最大化",
+              "name": "最大化",
+              "x": 1206,
+              "y": 13,
+              "d": "M0.5 0.5H10.5V11H0.5Z",
+              "width": 11,
+              "height": 12,
+              "fill": [],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#465963"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "path",
+              "id": "workspace-window-bar-关闭窗口",
+              "name": "关闭窗口",
+              "x": 1237,
+              "y": 13,
+              "d": "M0.5 1L8.5 9 M8.5 1L0.5 9",
+              "width": 9,
+              "height": 12,
+              "fill": [],
+              "stroke": {
+                "thickness": 1,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#465963"
+                  }
+                ]
+              }
+            }
+          ],
+          "reusable": true
+        },
+        {
+          "type": "frame",
+          "id": "workspace-expanded-navigation",
+          "name": "桌面 · 工作区导航",
+          "x": 1380,
+          "y": 0,
+          "width": 208,
+          "height": 220,
+          "layout": "none",
+          "fill": [],
+          "children": [
+            {
+              "type": "path",
+              "id": "workspace-expanded-navigation-chrome0-home",
+              "name": "首页",
+              "x": 29.5,
+              "y": 82.5,
+              "d": "M1 7.5 L8.5 1 L16 7.5 V15 H11 V10 H6 V15 H1 Z",
+              "width": 17,
+              "height": 16,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#187367"
+                }
+              ]
+            },
+            {
+              "type": "path",
+              "id": "workspace-expanded-navigation-chrome0-folder",
+              "name": "项目",
+              "x": 29.5,
+              "y": 132,
+              "d": "M1 4Q1 2.5 2.5 2.5H6.6L9 5H14.5Q16 5 16 6.5V13.5Q16 15 14.5 15H2.5Q1 15 1 13.5Z",
+              "width": 17,
+              "height": 14,
+              "fill": [],
+              "stroke": {
+                "thickness": 1.35,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#4C535A"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "path",
+              "id": "workspace-expanded-navigation-chrome0-settings",
+              "name": "设置",
+              "x": 29.5,
+              "y": 180.5,
+              "d": "M1 4H5 M9 4H16 M1 12H9 M13 12H16 M5 4a2 2 0 1 0 4 0a2 2 0 1 0-4 0 M9 12a2 2 0 1 0 4 0a2 2 0 1 0-4 0",
+              "width": 17,
+              "height": 13,
+              "fill": [],
+              "stroke": {
+                "thickness": 1.35,
+                "fill": [
+                  {
+                    "type": "solid",
+                    "color": "#4C535A"
+                  }
+                ]
+              }
+            },
+            {
+              "type": "text",
+              "id": "workspace-expanded-navigation-chrome0-settings-label",
+              "name": "设置",
+              "x": 60,
+              "y": 176,
+              "content": "设置",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 15,
+              "fontWeight": 500,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#4C535A"
+                }
+              ]
+            },
+            {
+              "type": "image",
+              "id": "workspace-expanded-navigation-brand-0",
+              "name": "Omni Code · 首页品牌标识",
+              "x": 24,
+              "y": 18,
+              "src": "op-image:cc56d5b067f0eeaa",
+              "width": 27,
+              "height": 27
+            },
+            {
+              "type": "text",
+              "id": "workspace-expanded-navigation-h1-4",
+              "name": "项目",
+              "x": 60,
+              "y": 128,
+              "content": "项目",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 15,
+              "fontWeight": 400,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#536770"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-expanded-navigation-h1-3",
+              "name": "首页",
+              "x": 60,
+              "y": 80,
+              "content": "首页",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 15,
+              "fontWeight": 600,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#17655F"
+                }
+              ]
+            },
+            {
+              "type": "rectangle",
+              "id": "workspace-expanded-navigation-h1-2",
+              "name": "表面",
+              "x": 16,
+              "y": 71,
+              "width": 176,
+              "height": 40,
+              "cornerRadius": 10,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#EBF4F2"
+                }
+              ]
+            },
+            {
+              "type": "text",
+              "id": "workspace-expanded-navigation-h1-1",
+              "name": "Omni Code",
+              "x": 62,
+              "y": 17,
+              "content": "Omni Code",
+              "fontFamily": "Noto Sans CJK SC",
+              "fontSize": 18,
+              "fontWeight": 700,
+              "fill": [
+                {
+                  "type": "solid",
+                  "color": "#16252C"
+                }
+              ]
+            }
+          ],
+          "reusable": true
+        }
+      ]
+    }
+  ],
+  "children": [],
+  "images": {
+    "a884a3518e29ad42": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAtAAAAHgCAIAAAADp837AAAQAElEQVR4nOzdB1wUZ/7H8WfpvShNQEVEsQOKvfcYWzS9ml4v7XJ3KZf/9ZS7XHLpiem51IsmJkZj772DvSEIiIIgvZf9/3DNuC5FQEYX9vN2X752ZmfbzLDPd37PFIe0jEQFAACgJzsFAACgMwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALpzUK2FUamqqsqKqorq/yvKq4xVCgCAlsbOYOfg4GhnZ+9g5yD/K2UwVDdxLV6LDxyVVZVl5SVlFWUKAICWTzaYy8pLzcc4Ozo7OjjbV4ePFqwFBw4pZhSVFBiNrSH3AQBQl9LyUrkZDAZ3F8+WGztaZOAgagAAbI20egXFeS03drSwnUaNyihpo7A4n7QBALBBptghTaGxpe3Y0ZICh1EZSstKJG0oAABsmDSF0iBKs6hajhbUpWIsLS8uLS9RAADYPFOD6OLkolpI7GgxFY6KqkpJcwoAAJwlmUMaR9VCtIzAIV1W9KQAAGChBe3U2CIChyG/OFcBAIAaWkoT2QICR0VVOcekAABQK2kiK6oqlNWz9sBhOFsvUgAAoA5FJQXK6ll74CivLFcAAKBuLaLIYe2Bo6yiVAEAgHqVWf1pI6w6cEh/SnkFFQ4AAC5CmksrPx2HVQeOSi4xDwBAw1h5o2nVgaNF7HYLAIA1sPJG06oDh7GKCgcAAA1i5Y2mVV9LpbyyiWEt4/SpY8lHCgqqj6f18PAM79AlwD+o1ilz87PTM9NKSorkvouLW6BfsLenb61TlpYVFRTnV549asbe3tHD1dPZyU0BAGAdKq27wmFIy0hU1iqvMKcJl989dfrkrt1bLUbG9BkQ5N/OYmRO3pnElMMWIzu17+rj1cZiZElZUU5+psVIH08/FzIHAMA62BnsPN28lbWy7i4V1ZQTjB5LOtLAkVLbaODIwuK8Bo4EAOCKqLLunUZb0OXpG6qwML+BI0tLixs4sqK2849VcFIyAAAapsVcnh4AALRcrTBwuLt7NnCks7NrA0c62Ds2cCQAAKipFQaO8LAuDRwZ6BfcwJHurl4NHAkAAGqy6qNUcguzVZNwWCwAwAZ5u/sqa9U6AwcAADbImgMHO40CAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3TkoK9Y5tLsCAAANk5l9SlkrKhwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcOyrYdPr47Ke1Q+pkThcX5Cg3j7uoZ2CYkLDiya8c+CgCABjCkZSQqa+XnG6R0k1+Ys2bHwtSMYwpNFRoQPrLfZE93HwUAsAKZ2aeUtbLdLpXlW+eRNi6RzMAVW39UAABcjI0GjoOJcelZqQqX7FRWisxMBQBAvWw0cCSk7ldoJsxMAMBF2ehOo5k56QrNhJkJALgoDosFAAC6s9HA4ecTqNBMmJkAgIuy0cDRI7yvQjNhZgIALspGA0enkG7tAzsrXLKw4EiZmQoAgHrZ7j4cQ6Im2NnZK1wCB3vHYdFXKQAALsZ2zzRqwqnNm4BTmwOAdbLmM43aeuAAAKDV4NTmAADAphE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANCdg4LVeObPz/yy+Bdt8ON3P+7fr79CqzNuyviM0+na4O4tuxUAtHYEjvM++PSDt99/22Lkgu8XdghtrwAAwCWgS+W8H3/+sebI+Qt+UgAA4NIQOM7Zf2Bf6onUmuN/JHAAAHDJCBznLFi8sNbx0te+K36XAgAAl4DAUa2ysvKXJb/U9eiCRQsUAAC4BOw0Wm3T1k1nss9ogyOGjtiyfUtpaalpcPGyxc/87hlHB0fVVGvWr1mzbs2JtBMpJ1LS09N9fHwCA4LCO3Xq2b3H5KumeHl6NerVfvz5x+27tqekpiSnJBcVFYWJDmHRfaKun3GDg0MtC3TF6hVHjyUcS0xIO5mWnX0mOyenpLQkJDikfUj7jh06Xj1xUq8evWs+Kyn5+LTrp2qDsTH9Pnn/05yc7Dk/zl21ZvWxpGNFRYVffPRFVO8obZqSkpIvv/3y0NFDKSkpx1OOOzk6hXUMk7cYOWzk2FFja77F3Hlz//by37TBB+954OH7H5FX/ua7b+QLJicnK4PasX6HqtvxlOSp103RBqdPnf735/+uDX742YdvvfeW6X5Yh47z5/ysPRS3O+6O++7QBu+7875HH3rU4sU3btm0fOUymc8pqcmnszJljnUI7dCxfYfrr71RXk3V8PSfnl60ZJE2+NE7Hw2IHSAr0px5c/bt23viZNqQQUPef+N9Va/ikuK7H7xn34G92hiZw7PffN/Nzd00ePTokU+/+uzgkUM51cvyjJurW9s2bfz9/Nu379CxQ1jvHr1i+8bW/5Hku//vh//FxcdlZ2d3iejSI7LHvXfdK69g8Umkh3HD5g1Jx5PklpF1OkfWm5xsDw8PWaAhISE9u/W87prrXFxc6v4qSqb/+ruvE5KOpaWdTE45LrE+wN8/uF2wrG9DBw+NiYqp+ZTGrtsAWhD+hqstXHJBf8rUSVPd3NwkZ5gG8wvyJTGMGzVONZ70yPzz1X8tW7XMfOTpzNNy27t/z/yF83t062neZtdPIssf//rHnXE7zUceOHhAbouWLvpmzrfP/f65Qf0HWTzruT8/J82YxUhTQ7Ju4zqJCBII/vDk0+1DQ1W9tu/c/ttnfpuTm1P7o7t2PP+X59JOndTGFKrC7Jxs6ZCSVkTa2md/95y01vW/xVf/++rfb/xbWibToKPjRUKevKBfW7/MrEzTYHx8nPmjcWaDkp/kw/j6+JoGd17YTRbbL9Z8sLCw8OXXXv7pwt13THNM7nw3b85vHvjN7TffbmdXX4Gwylj1h+f/oK1FDVFeXv6bJx8xTxv9+8a+8593tXb9xVde/Hbut+ZPkZVTbvLttu3cLoNdu0TO/XJOXa9fUVHxlxf/8sNPP2hj4vfEy2356hXvvPZ2t8hu5hMvW7X8P2+9ZvEKMg/lJpFl4aKFH3/+8cP3P3z9jOtrfS9Zt19981WZ2HykfE65SZLbe2CvRfZq2roNoAWhS0VJJWPZivOBwNnZeeTwkePHjjefxnwzseGOJhydfuM1FmmjyXbv3T39xukWv8jmpDm8/zf3r163WjWSxKnH//CY1szXShr1J/7wRF1p4+vvvrr7wbvM04aFjZs33njHjafST6m6bdqy6Z+v/bP+j1HTwAEDtfumVKEN7rhwXm0/2ySbxJkFDnt7+37R/bRB2S6/9paZP9W9s7CsMNKUPva7x1S93pn9TqPShnxxyXPbzD7k4AGD33vjfS1t/O/7/1mkjcb6x7/+YZ42NKczM2bdP6vWnabrkXUm6+8v/73W1ftP//jT83973iJt1EO/dRuA9aDCoZauWFpWVqYNjhoxSn7iRw0fJUVs6TUwjVy1dpXc18raDSFbq0//+RnZVjYfKR0TYR3DHRzst8ftkNp4o17t//7+f+afUyouUpf29vHeuGnjvJ/nae3031/+R9/ovjW7aaSO3a1rN+nH6dC+gzT80vouX7VcNnlNj0o2+uq7r+64+Y66PoC05TVHmt40MSnxtbf+o42UssTMaTOlsC8lcenNWbthrWm8zMC/vfS3d19/t663iN9ref6rqqoqdTGx0bGyta0NSkF+/OjqsHj4yCFt8ZlIyBg/5lyOlG10bbxUmJycnLTBl1572Tw5ubq4jhg+ol1gu8NHD0ts0sbL95o3f96MaTPq+mBSObAYU1VZ59cxGo3P/vlZSX7aGOnX+8+//mPekffTgvnafelJkUzcN6qvu7v7wUMHjiQc3bxts9YJWBdTpKjuFmkflpScaL5ySg3s3Q/fffEvL1o8RSYe0G9Al84RXSK6GquMx44f+2XxQunJ0iaQAt7QgUPM/zTkD8riCPM2vm36x/aXeSirmdSWLJbLpa/bAFoEAoey2F10wpgJ8r/80I8aMVI776c0zL8sWXTdjOtUg70z++0jRw5rg9Kk/f35v0+aOEkbcyzp2OxPZtvZGRryam++96a069rgn575k/Zh5Nd58KDBTz3zlGlQtlaXLF9iXuj+/RO/i+3bP6xjmPkL3jDzBunsuPuhu7Vf8x8X/FRP4DCZOH7i3bfdHd4pPCUlecPWTe2CgiUT/N/fn9daC2kIP//gs8iu54rz0h6//Oo/pf5hGly/ab18i05hnep5i8ceemzcmPFBAYEHDx/ctnObupgBsQPNB6VXxRQ4dtY4tmjX7nMJ4OixBPNSTX+znR4kIZlXsyR6fvjOh3169TENfv7V51Lb0B6V3p9hQ4bV3PtBI621LKmYqBhXV1fZfM/LzTWNNxiMFlNKU2peDhk7auwrL7xivteCJJJDRw5qg3948g8zp8803Z8wtnqNlbSxZfuW3F/foi5PPfbUrFtnme5/8sWnr799PikuWLTgrlvv7NKlq2mwX3Tft159a8jAIRYdW/ffdf/jv39cy5HSabh+0wbTZzAN/vXFv5pPL3Wal/72kmQO02B5RflPP/+0/+ABbYJLWbcBtCC23qUiPQWbtm7SBmVDTSocpvum5KFZtPQX1RhffPul+eBdt91pnjZEeFj4P//2z949+zTk1b7+7mvtvrRwFtFHmljzVsHiON7rZlxvkTZMpCHs1b2nNpicfFxaNVW3CeMmvPKPV7p36y69ThERXWbdcke7oKADh/bv3rtHm2bEsBFa2jCZNOEq88H6jzF+/unn773z3rAOHaWlj+4Tfd+d96mLaR8a6tfWTxuM23OudLFr97k3km1i0x35qKYaQFz8BaX7WLPzx3//4/fmD02fPF1LG+KOW+4w39MlvyBftuZV3f774RdXjb8qMCBQNsqlZjZtyvRaJ5NWf+6P53e8jRGrQgAAEABJREFUkFT37xf/bbGPpMFgkDCnDe6I21FUXGQ+gSwUKYpMvXpqPZ9HlriWNsTdt98lacB8guVrVmj35YuPHDay5m400gN10/U3mY9JTk3R7ksul9miDcof1D//8U8tbaizUV7W3j89+3/amEtZtwG0ILZe4fhl6S/mdXupamhF7OFDh5v3qkjnuvREBAUGNeRlJcdIodh8zF2336Wa6nTmafNXk8E+A+uLKbtrFPOlC1x+1iUZ5Obl5OblFhQU1HyWVCkyTmdI61jXyz76YC17LSQnp5gPymZ6/TsuxO+N1zbNLYS0C5a+GNV4gwcO/vmXc0eg7DtQnSqk9dV2IL1x5o179++Vbye1HOnmGBA7YOeFO3DE9Dl/uETqiQu+ztUTrzYflFZ/0virP/j0A7Pp69zvYfKkyRHhnWt9yGi8oKwllQbt/pRJU1748wvyRjWfJT1iUsMw3ZfvKzf58H2jYmKi+vaN6Sd36j9mRGg9ShoJiOaB22InG1nrFi5euGjpoozMjNyzpD5R82XNZ1pK6gUz8PprrvXx9lF1u/R1G0BLYesVDvOLpakLqxqSPMaOGmP+aMNPyJFs1sktgoPaNWr/DwuN3ZtPtji1/fUkTv3xr3+cdsO0b+d+u//gvhNpJ2pNGyZnzpyp6yGpItR6jElKWopqjD3799b1UK9evZt26GNszPk+EUkVu/fuTs9I1/bD6BvTV9sn1LQbqfkOHDF9os134Ei+sL0Mbhds8V4hwSHmg/UsGvMc00B2dnZS4Kk1bYinf/u0RaSQLys5WALQg489MGTskKeefWrPvvquA9cuqJ3FGIv+oHSzwCHhbNyUcX/6x58kkSQcS6jO0LWlDZGdfX7nUIvAEd6p9siluZR1G0DLYtOB41jSsf0H95uP+fSLT+9+8C7tZrE51fDA4ejYnKUj2ZBVjZSbl2e68+IrL2pb/5ciuF27Wsfb2zfum+bl5tX1UEhQsGoSKVqYD0qvyvYd5471kHwgNZvoX0/5EL8nTpor80bO4nq8FrO6ZtNvZ2jon0zN1v2iJB3e98j9kpZqfTSic8ScL+eOGTmm1kcrKiqWrVz2wGMPSpFA1aGuKKPRlqb8aTz8xMNNaNoveiRzjXds+roNoGWx6S6VmgEivt6CrfwKHzh4oHu37upiukZEmg/K1nZjD3IxZ1GZj4jo8sNX3zfkibJJOu/neeZj7rrtzoEDBkf37mP6MHc+cGc9xyKac3J0qnV8+IV7gN583c3P/v5Z1STmlYZGkVQhNynemAbj4uPSg8612dFR0ap6N45zgSNud/zmrZvNn9u/3wVhRRr1A2b7M0rjHeB/QR9TeuYFaaBzp3BVB2cnZ9Uw/fvGakfDns7MuP/R+z+b/Zl2yhBzUmR6/V+v5+TmHDx88NDhQ7Lsdu2OyzGLBVK++vKbL5589Le1vpF2whKNdKKZD4aGnLsw8pLlS813xYjs2u2W62/u0ztKFrekls3bNt//m/trfQtZV9dtXKcNHktMUPVq8roNoMWx6QrH/IWN3vRfuLhBRQ5nZ+fQkAvOo/WpWT99Y0k4aBd0ft+Ro0ePWFT+zRmNRu0QjCNHjph3kA8dNFSaoiEDB5vShmwTH004qi5NRHgX88G1G9ZY7LxiruQspQPzM3dJv0ncr8GxX1T1HqPRvaNNG/cS++b88J02pWyOR/eJNn8diyNoVq5eZfFGq9euMR+8aJdBrSyOUnnjlTfN3zcxKfG+39xf81xtGh9vn0H9B826ddYbr7yxdsmaT977xLwr6tDRw3U9cd2GdfWP6dD+XOA4cGHl7/mn/zhj2gxJV6bZKFlH1aHzhTNk7k/f13XuFpMmr9sm23ZsmztvrnY7eaq+E70AuLJsN3Bs37Uj43R6Y5+1YPHC+g/l0Fwz9RrzwU+//Ozzrz437wVPO5kmHeT1d7qbvdoF53v409//r+ZJF8rKyubMmzP9hmlLli8xjTGqC078cPLUSfMP/+Z7b+blX2p1un1oqPlhpSdOpr357hs1J5Nt67fee2v81PEygdJBbNT5zyCp4vCRcy1i9NkdKST/9eh27ngcWe7alJI2LPYamXHhfP7i2y+041AqKyv/89Zre/efPyRHGv6Rw0eqS+bh4TH7zdlt27TVxsjn/82Tj1hEt7fff3vlmpU181xs39g2vuefW1j3Pjpr1q/57MvPtMFPvvjUfI9RCROjR4w23bdYydNOnF9qUq774JMP6nqLkSNGmddmCgsLn/zDk0ePna9zSLeR9PG98K8XtDFNW7dNvp///d9e/pt2O3qsEee2AXCZ2W6XikWtop6+gDFXj9Fq0Weyz2zasmnIoCHqYu667a6fFvyYknpudwH5xXz1zVff//j9gbEDA/wD4vbEHTxUfVqFa6dfqxrgnjvumb9wvtZrILX0aTdMvW7G9bJBWVJcknj8WGJy0vYd282vCKOqNzcjpBXRGg/pEnrsd4+NHTVWOs6lv7+5ztv43B+ev+7Wa7XzeXz+9X9379szcdyE9qEdMjIykpKTZJNdZlpduxw2iyGDB9ccKVvP0kViuh8TFW1+ynCT2L79LcbI0hkzcoy066ZBqcf87rnfde0SGd07atXaVRa7Rzx0/0PeXt6q8SyOUhFBgUGz33x/1gN3aifj2nb2RPJSw9BOoL56/ZoPPv3A1cV1QOwAqYiEdQjz9fU9eOjA2g3rzaNzj+696nnr1956be68OYMHDtm4ZYO2cprIqqjtJCs9HeZnIXv5tZcTEhN6dO8h/3/+5efmvS0WZIY88cgTf37hz9qYHXE7Zt48o1tkt37R/VJPpO6K3yUx1/wvqGnrNoAWx0YDhzR+S5dfcAYFi3OZm5s4buJX//tKG1yweEFDAoeU659/+v8eePQB85HSnGiNWaM4OTn94ck/PP77x7UxUj3WrkxWFxcXl+lTppuf9rH6MnK/NiSeHp5+fn7m51xqGqm033rDLf/95gttjDQql/l8Cf5+AdKHZXHIg3npRYoZX154ZhRVY49Rk98/8fu1G9Zq52BVZ+sNWslEE94p/IYZN6jmI7HmrX+/df+j92tvLUtKamDyz3wy6WoxX4gWvDy9Zt02q6636BvdV5pz6bNITv2fxUOSYx689/y6es20mRIctU+SnZNtfjBwTFRMPctXOl+++2GORbyTeG1K2DU1bd0G0OLYaJfK6rWrzbfS/Nr69YvpV9fE48ZccNm2latXXvQc0iaDBwz++N2PtWL+JZJy9/tvzrY4rVZN0kdgfuaD3z3+u5B2tRz94e7u/tarbwX4Bajm8MRvnnz+6efNT8BVK4k4rhc7V0STmV8l1STa7HqkNbNF9Q4ctV02LyQ45OtPvo6te32QksPM6TNlyTbhCIv6yVd44U8vmI+RTf9au6hqJcv0tZdfC6776JiH7nuo1pOg+Pv5fzb7M/PdYzu27/D4I0/U+iISzR998FFVrw/f/uDeWfe4NHhZN23dBtCy2GiFw+JibPJ7V88Rg32j+ppfkrSouGj5yuWTJ01WDSDt3Leff7N0xdLNWzebLk+fdjJNurEjqi8L3r1n9x71n+fbwpCBgwcPGCQffuvOrSdOnEiVVzu7W4ZsI8oGd1SvKCm9DBowSLZWtafIJu8P386b/dH7azeuO5V+qqCgQNrLYYOHPfHw4/IZVDORluCGmTdMmTRl7o9z9x/cn5aWlpKaknUmS53d0SGsY5g0pcOHDI/qHVX/FVYvRWxMrMUlPPqaBQ5fH19pRM0vAiKLta7Tfkj9/5P3P5VeJ+kJSk5NTklNzszK0i5PP2P6tXWd0evSTZo4KfVkqvn2/UeffxwYGHTjtTe+9/q70q1z4NCBpKSkxOOJpi4GyXC+Pj5+fv7jRo+bOW1G/UdCGZThL8/95Zop19S4PP09/jWi56xb7ujdo9fsj2cnJSemZ2TIStsuKOj6GTfcM+uenfEXObLJw8PjsYcfv+n6m777fk5icqLp8vQS8eXj9enZu3fP3sOGDLN4ShPWbQAtiyEt41Ir6vrx823QaT0B1OrpPz1tnq0/eucji3OWAGhlMrOt91gtLk8PAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3HKUCAEArwVEqAADAphE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7B2Wr3vzwldNZGb996Dlfb1/TmNn/fSs1LfnBOx8LCWovg6cy0hYsnXcy46S9nV27wJDpk65v49NGxhcU5v/zrb+ZnuLp4d29S49JY6c6ODiaXnPYgJF9owbs3rdr+dpF8uLm7/jT4rnb47Zog44Ojn/63YvmE2ivbFAGPz///tGDBscON/+02pQRnbqOGjru028+ePbxPzs7uWjj3/r41b69+0f36vvym3996uE/+nj51Pqmq9YvS0o5dtfND5hGvvb+S77ebcwHxwydEN27n8Uc++GX79oFtNM+kpCvOefnr4cOGHHVmKmmMa/PfnnCqMk9InubBhOSjnz27Qdjhk8cPXRceUX5S2/85aYZt3cN76a9ws9L5uXl59x63V3arJORMuXCZT8eSzqSV5Dv5ekV0q79uBGT2vq21Z714RfvZGSeeuaxP9vbO7z36Rtp6akWHzWqV9+unbotX7f4tw8+axqz90D86o0rMs+cdnN1D+/YefpV1zo6OjXkK5hbvmbRmk0r773tkY6hYRedA6aHZIysG96eXkGBIaOHTQj0C7R4TdNkUT37Xjf1ZtOYI8cO/fe7j7p27nb79feo2hb9rBvvMyrjuk2r4/Zuz87NDgpo1yW825hh4+XRjNOnlq1ZJAvXyck5vGNE/5hBHULCap1v2khZRstWL8rKPl1VVRXgHxTVM2ZQv2GqAaurKCsvk7+RY8ePFBQUtG3j161Lj7HDr7Kzs2vCDD+emrhx2zqL15e/zfvveFT7czMZN+KqkUPGmj7ebdfdHRnRXUbm5ee+8s4/nv/t3z/5anat68N1U25WAK4o2w0cQn5e4/ZsH332lzonL6egME9+iA3G6oeyzmR+8MU7A/sOvvGa2ysqKtZvWf3ep68/dt9TkjBMzzUllaOJhxcsmyft9/hRVzfkHRvywyev7OnuEb9v189L53m6e/XqHmUaP2PS9ab2WGOabEDMYNOgNDaZWRkxvWONxqr637RTx87yjYxGo8FgkF9q+YJpp1K1weycM+FhERafSlq4o8cOjxk2wWK8i7PL5u0bhg4Y6enhpWrYuWebu5t8yB0SOKTF6tWtz64927XAUWWs2nswburEmRZvJO2incHu2qk3BweGyHJJTk3avW+naTGJMzlnkk8kSTO29+Buaacfuutx0/iv5n7q19Z/4ugppkFp2LTXjN+788dFc6ZOmNGjW5/snKz5S374+OvZD856tCFfwVz8vp3ydXbt2aYFjvqfLmuILM3y8rL0zNjfEFYAABAASURBVFO7du9495PXHrnrSVnrLpjIoHx92siKVFlZYcoB8i4yjYRObZKai37TtnWbtq+7avSULp0j00+fOnhkn4yUV/j02w86d+pyz60POTu7Hk7YX1hYoD3FYr6ZRu4/tOe7+V9LE94zsrerq+vJ9DRZQLIOeHlWr+f1r66mJeVg7yB/I4H+7TIz0/cf2ZeSdrxjaKcmzPBJY6fJTe5s2LpWwsoDv04sKVz9+udm8QHkdZavXWwKHJq61gcAV5xNd6nE9IrdfeBcs7Rz9zYZVNWtbvXg0tULIzt3k18r+U2U9kAaxdDgDivXL7N4BdncjOrZLyUtWTUr2SbuFzVAWjX5+a5nspg+/SUwaYPb4rZ06RTp5uqmLka2eiurqkwf+9jxox3bd/JrE3BuMOmo/LKb2htzkkhcXVykZHLBWIPUeLwiu/RYvWFFzXeRQsWBw/umXXWtJJjUs18kpnd/GVNaVmKa4ODhfbJVbVFL2LZrc0FhwT23PijtlmwT+7cNkFmhpQ0h7b18fqnixO3doRpAmuElq3+ZNG6qtNnSREmx6q6b7s/JPXMukdT7FczJjMovLJg84Zp9B3fLazZkDpjItwht12HqxBm9e0RL+aHmBNJmSw1g38E96uxMk/DRPaKHqtfxlMTe3aMlEEiA6NShs6mplpQszfM1V10XFBAsC3Fg36Hdu/bSnlJzvsnMX7j8p4mjrx42cKSs5C7OrvJSMyffWHPp12rbrk2FRYV33/JA++COTo5OwdWFqKtkqTXXDL8Io+oe2Vs+wN6D8QpAS2DTgUPK9c5OridOpajqn+OtfaMGag8dSTwsP+jmE/fpHiVFfotXqKgoT0pOaB/cQTU36WiQPp1Av6B6punbZ4CkBKkBqLPVgt37d0b36teA11ZS9A5tF5p4/Kjcl/J7WPvwju3DTIOJqcfam22+aw4fPSjpqtZXGz/y6h3xW/ILci3G79m3S9qw7l17SkljR/w2GdOpQ7hUZXbvizNNIC1fnx4xUswwf9bRY4dka9tUfq+VZKw+PWOkkCN9AabN3/plnE6Xz1adJn8l3Q1SGDiSdOiiX8GcVGuky0A+m52d/b5De8wfasjTRUTHrmnpJ2p9KKpXv/j9O+XO/oN7pLwkpQ6pH9TzUhIpZO6t2rA8KztLG+nt7ePq4vrND/89cHjv+Uj0q5rzTbpXpJgRa7baN4pUvGpdUs01wy/K3mA3augYKXIoAC2BTXepiKie0fF7d0ldw8PNS9t8l55pKYNLHDGf0tPTOyc3Rxt87b1z/dlSth068PaGvVt1bV9upvvBgaFa+dec9srSGEf3Pv+rPW/RHLmZ7g/pP1w2auUDh7XvtH3XpnEjJx0+ekA2WKV1b+CbSlUjKSVxpFLSYTEkdriXh9fWXZtlMCU1yXwvDc3RxEOja/SnmPi18evZrc+yNYtl49h8/K69O6QPRboG+vTsO3/x3CkTrpF2VL6RtJT9YwYVFRcdSjhw3+2PWLxaTn5OyK8BTgr+38z7r9wJ8At89N7fyZ3E5IS8gjzZTHd2cvFrG7Bzz/YRg0areuXkZUujaNEuyvdNTUu56FfQSOFh/6G910+7ReJRz8g+Mj9l6TT86SYeHp7SwNf6UNfO3X5aNLeouFBix6DYYSfMPpuqbdGPGjbOw91z/+G9azetlAw3sN+woQNGyDx58M4nNmxZLXWU7376KqxD+NQJM9uc3fel1vmWnXvBnHnnk/9IxpU7N06/zdSRV//qmpuXG1Jb1G6WGW5B+6MQt157Z7cu59bz2OhB6zavkm6gzmFdFADrZtuBwyiBo9/bH79aVVUZ3buvNlrqw7JNlldwwdZzfn6uj/f5DgVTp3JhUcGm7eu/nPPx/Xc82pA3bOA+HB5u7rv3x61Yt7S4pMjdzcM0vmZHvjrbK7RqwzIJHGdb9yjznQHrf9NOHSI2bd8gW7r5BfkB/kFeXj5zF3wrg6ezMsJr/HYXlxRnnjktDZjlS/+6ES4f4PXZL48YPFZ7ROouUju5+mypv0fXnvN++U46U6QZ6xc1cM2GFfLowSN7pYwvfQ0WL+np7lnw65yX3pa/P/PKzvitG7atNY2Rni+pl5j2k5UmP37vjosGDh8vX4mPEiKdzJpAaX29vLzr/wrm9uyPs7ezM+0uEN2730dfviOBqbr3qmFPN8nNy6mlt+LsK0gskxyzdeemk+lpXcIjLQJHzUUv00tok5skobi92+cv/qF9SAfpMWlztvtPnd2h56fFc+Vm2he41vkmkdp8zjxy95Pqwqa9/tXV28u7oKCWClOzzHALtezDcbbrU/LfmGETV65fEt4xwjRbFABrZeuHxUqb0S4weMfubb27x5iPjwjrsudAnPmY3Qfia7bEkgbk51v6NRpS22842TrsFzVAmpA1G1fWP2XvnjGFxUUHj+w7dPRAv6j+qsGkwlFZUbFp+zqpkaiz+9/5ePvKoGw3mx8PYnLoyH7pdnGwrzOeSmMgtfoV684Xt3fu3ir/v/vZ6//38u//8sqz0gKZdh2Qqox030g5PW7vLvOquyakXYf9h/dIX1XNh6Rxlb6Mg0f3y2vKbcXaxRmZ6dKyqnoF+Ad6eniZ7/AhbeGRhENdwiLr/wrm5OklpSV//ufT8r4ffvG2lMR2nP2CDXy6iXwvvzb+dT0qkVeyo3TkNarVdHRw7B89WMpsaacuODRDQuSAvkPSz86cuuabf9tAyQSyLFSTRIR3rXVJNcsMbzjpRpScLX/CCoB1s/UuFTFl/IzConyLfS3Hj5r87qf/WbJqwZD+IyoqKqRsm5p2/NopluVf6Wjfe3C35AM3V3fV3EYOGv3hl++OGjqunv1Apb3p0bXXj4vm+nr7hAZ3VA0mTwwOCt2yY5O8vmlMx5AwGZRWpObEhxMPRnSKrP8Fxwwb/+p7L5kODxa7dm8bP+pqrfwg1Y5Pv5ltqgpE94qVmn9RUeGt195R83VGDB4tPSkfffnepHHTQoJC7OzsT5w6t9/D3gPxEnr++MRftULOJ1+/Lz1B0llTzweTiSeOmizb+o72Dt0je5sOmvD1btOnZ0z9X0Ej9Rjpknj4zifaBYWYxqxcvyx+387hA0c15Om/HqWyXRrdWTfdV8fHVCFB7e+44d6ggHaqAdZtWe3l7tWzW28pUMknyc3N6RjaKSs7a0fc5qjesX6+bROSjm7dudGUJuuZb9Ovuu6HX76rqKzsFdlHCk4SRIpLSlTD9I8ZvG3Xlo+/en/y+GlBgSFFRQXymlKekU9yiTO8UQwGw9jhV0mfnTr796gAWCsCR/VBib5nT7BhTvqYH7zj0flLvn9917+klh4UEPzgrMdl61+bQKs8S5Hjuik3mc49YE46yGVrUht84oFn1IWd4uLZx/9aT5gIbtc+OChk/ZZVE0ZNVhd25Gv7NKjqQz9ipckZ2G9oXa9T15t2DO2YejI5rEMn03hpJ7bFbTY1UebkRzwpOdH0Gerh5enTP3rQlp0b5f7x1ERpCGVQe1QKJG3b+Elf+9ABI6Th+XnpvE4dO2vHGJuTpvGBWY8uXPbj9z9/nZuXKzM2PCzC1E0gG81RPfuadxvFRg+UKa8eP81iz1ML0jXg4Oi4av2yn5b8YDotxLQLj8Wt+RXMSXgKCgzW0oYYEDNozcblFsWVmk83rQPaeTikzyKw3jxR144INRe9o4PDlp0blqxeWFZWJivJLdfOahcYkl+QdzIj7cj8r6X/S7pLIjv3GDuierebeuabLAt3d49lqxet3bhCSjj+bQMG9h0c2eXcMTL1r65Sibnvtod/Xjbv2x+/yMvL8/DwOnualmGXPsNrMu/oGRAz2OJQ6t7do6Q4JJ9fAbBihrSMRGWt/HyDFK40SQ+/LJtf6/6tAACrkpl9SlkrKhy4uNHDxikAAC4BgQMXIV0tCgCAS8PF2wAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsHhV8ZjVXlFaVlFaWVVRVVVZVGZVSwbgZlsLOzt7dzcHJwdnRwNhj0CNDGyorKiqoKWT2qqmSVYK2wfrJWGOSfrBj2DvbVqwkAK0DgqFZlrCwpLSopL6I5aVkkFEo6lFtZRYm0Ky6Obi7ObnYGe9UcjEZjeUV5RUWZQgsj2dBYpWTNqFDlysHBydHB0WAgdgBXGIFDSVtVUJxL1Gj5jCXlhZIaPVy8nRxd1KWprJRiV4lCyyeRUW5OTi5S7lAArhxb34ejuLSgoDiHtNGKGAtKcorLCtQlKC8vI220MmVlJeUUq4AryqYDR2l58SW2TLBOkiNLqzvImqKiopyWqVWSHCkLVwG4Qmw3cJRXlBaW5Cq0UoUlebKIVSNJT0pZeaOfhZZCFq4sYgXgSrDdwCHlDYVWrQmLuILWqLVjEQNXio0GjqqqyrPHNaA1k0UsC7rh0xuNVWz+tnqyiGVBKwCXnY0GjvJKyuY2oVELurIx6QQtFwsauCJsNHCUllPesAmN2iGjooLyhk1gQQNXhI0Gjsoqdla3CRVVjTjepKqKSrtNYEHDXF5xlsJlYaNnwjEaOfGGTWjkgmatsBEsaJyTlLl72e7ZTo5u4QF9IwL7t/PpzLnw9cOp9wAAtujQyU2r9n8uAbS4LG9f6mq5uTv7dg7o2zkoNtArXKG5ETgAADZnR+LCbcfmW4wsLM3enbJCbp6ubTsH9IsI6O/n1UGhmRA4AAC2Zd2hb6SeUc8E+cVZcceXys3TpU3XdoOl7NHGI1Th0hA4AAA2ZNneDxPSt2uD9naOfdqPSc9LTMs+XHPi/JIzUguRm697UOfA/l0CB3q7+Ss0iSEtI1FZKz/fIKWPM/mnFGxDG8+GrkVFxVxYx1a4uXoo2J7yytJF8e+kZR/Sxjg5uE2JeSzAq5PcLyrNTcjYfjR9e3rusXpepK1n+4iA2IigAVL8UNYnM9t6WzcCB1o5AgdqInDYoJLyggW73sjMT9bGuDl7T435rZQuLKbML8mS2HE0fVtWfko9L+jvGRYRFBsRGOvu7KusBoGjiQgcuHQEDtRE4LA1BSXZP+96NbfotDZGekamxjzl4VJfVsgpSj96aqskD7lTz2RB3p07S/IIiHV18lJXGoGjiQgcuHQEDtRE4LAp2YWnft71mvSYaGP8PDtMiXncxbGhq4HURSR2JKRvzy85U/dUhmDfLp0DYzsH9Gv4Kzc7AkcTWWfgSEtP3bZ7U2Lqsazs0zkFOfkFuRUVFZ4eXl7uXtE9YmdOuNHZ2eWiL7Jo9fzP531oPua1P74XHMBe0M3vcgaOKmPVwtU/HEjYeyI95eTpE97N3g+yAAAQAElEQVSe3sEBHdoHdZgx/ua2Pn4KVoPAYTsy8hIX7HqzrKJIGxPsGzkp6hFHe2fVeOm5x46c2nosY2dRWW5d0xgMdqG+3SR5hAfEODm4qcuLwNFE1hk4bn9qRnnd12Lw9vR59PanekVG1/MKJzNOPP2vR8vKLzi9OoFDJ5ctcGTnZf3zg78cTNxb8yF3N4/Hbn9mYJ+hCtaBwGEjUs7sXxz/rvm1LCQEjOt1n53BXl0CozKmZR+SmsexjF2l5YV1TdY/fFq/TpPV5WXNgcNGr6Win9z8nNc+eel0Vp0dfpWVFW98/i+LtIGWrrik6Lcv3V9r2hCFRQUvzX5+zdZlCsDlcvTUtl/i3jJPG91Dhk3o/cAlpg1VffJzQ4hvt5Hdbp81/BUplnQJGuhoX0thW4ocCmY4D0cT+bcJ6NGld6eQzm18/I4kHlixaUlRybmSndz577yPnrr3j7U+ce7ib5JSq4+5srd3kPCh0Cr8tOK77LzznbtTR1/bq2u0dLrNXfLVmdxzl4b6asEnw/qNluWuAOhsb+qq9Ye+NR8TGz4ttrnrDZJdOvr1kZvEmqTM3Qnp249n7jFFHF+PYB+3QAUz/PY1WrfOvaaOmdmnW4w2ZkDU4LFDr3rmlcdLSs9d9f7Qsf21Pvfo8cM/Lpujqk81Y3/dVTf/b+EX2kMGrhjUYuUX5s5b/j9tcOzgSfdc9xvT/c4duj7973P3M7JOLVm/4OqR1ygAetqSMG9X0mLzMSO73dY9ZLjSjb2dY+eAfnIrryxJyog/nL4lyCdC4UIEjkb748N/rzkyyD84slP3+IO7TIN5hXll5WVOjk7m08iYNz9/xXT90huuvjUkqL35o0auYNli7dq/vbSsRBscETtGux/Zqaefb0BmdoZpcHP8OgIHoB/5IV21//PDJzdpY6QIMa7XveEBfdVlIX0rXdoNlJtCDezD0WzMSxSeHt4WaUN8Nvd92caVO93Ce0wbd51Ca5GedcFeWt3Ce5kPdunYTbufcYbjsdE6JWftLa8sVVfakvh3zdOGo73z5JjHL1vaQP2ocDSP9MxTuw/FaYPD+o2wmGDn/m0rN1fvM+ju6v74nU8bDHSgtB6nMk9o92XJOjtdsPuYh9v5AyJOZ6VLiYulj1bmeOaeRfHvuDl5DYqY0bXdIHUlOojLKkt+2fXmqdwEbYyrk+fUmCe46Jr1oMLRDPIL81/9+IUqY5VpMKBt0LVX3WIxwftfvm66/9CtT/p6W+MZ+NFk6Vkntfsebp4Wj7q7nh9TWVWZnnlSAa3ImYLUpXtmS29GUVnuyv2fzd36Uv1nBNdDcVnej9v/ZZ42PF3bzoh9lrRhVQgcl0pqG39+/ffJaUmmQdmc/cN9z5tv1Ir3vvpPXmGe3Bk5YExsb/r2WptGVSy0YAq0AgWl2T/vesP80NPM/ONztr6w+sB/i8vz1WWRV5z1w/aXzxScLzS28QiZGfuMl2tbBWtCl8ol2Xs4/j+fvFRYfO7EL0H+wX98+G/+bS44FGrn3q07922TO4F+QXdd+6BCq+Pve36JFxRZ/sgWFl8wJsivnQJahbKK4oW7XpfqQo1HjAfTNhzL2Nk/fGrv9mOVnjLzkhfGvWkeboK8O18d/ZvLf4pPXBSBo+mWrFv42fezTUediB5dej91z3PuNc5gmJufY7ojtZA7n76hrlf77QsPqer9DXv+5fGXFVqUwLbnM4SsD2XlpU6O58+arOVRdfb0LXZ2l3rSIcBKSE9KduH5/aDbeoZm5adqgxJHNhz+bv+JtcMibwnxjVQ6SMs+tCj+3fLK88eIhfn1Gd/7fns7RwXrQ+Boiqqqyk/mvL984/njvMcPnXTXdQ/QltimAL8Lzp6emHo0slNPbfDo8YPaffNoArRoy/Z+mHrmgDYYEdR/XM970/OOrT7wRXZBmja++sJpO18LD+g7pMv1Hi7NufuaVFCW7/2oylipjenabvDoHrM4p5HVInA0WvUuoh+9cPDYPtOgncHu3hsfHjN4ooKt6tu9v7OTi3YqjuWbFmmB40DCnowz589zPyhKx1MPAZfN9sSFCenbtcFgny5jetwldwK9wm8c+Kf9J9ZtTfippPz8xYkkHBw/vTu644S+na5ulvLDgRPr1hz8SpmdvkhefFDEtQpWjMDROFXGqmdfeTwz+7Q2pmun7plnMr4zO2eoyZghV/n5+sudjqHhMyfU0pOSlpG2OW69Njh+2NWebh4W+3+gRfD29J0+5rrvFn9pGly2YaGLk0uvrtGns9LnLPlKmyygTSBn/UIrkJCxY/ux+dqgt1vAVVGPmF2gxNAjZEREYOzmo/MkeWiZoNJYsSPpl0OnNg3ucn3ngH7qEuxIXLjN7AOIYZE39QodrWDduFps41RWVtz62xkNmfKvT/wrslP3eibYvmfzvz96QRvkarE6uTxXiy0sLnz4r7fn5mfXM82Ts54bOWC8ghXgarFNlp57bP6OVyU9mAZdHD1m9n+uruNBpG9lxf7PMvOPW4yXisjwbrf5ujfhF9645uCXB06c31QzGOzG9rhbOnQUzuJqsUAr5+7q/vpzH3br1Kv2R908nn3gH6QNtHR5xVnV11/9NW3YGxwmxzxaz9Gnvh7B1w14dnSPO12dvMzHp+Uc+W7LXzce/q7MbH/Pi6oyVi7dM9s8bUjvzNXRj5I2Wgq6VIDm4evV9sWn3li4+ocDCXvTMlLl5u3pHRzQoUNQh2vG39zWx08BLVn1QbBxr5dWFGljxvS6298z7GLPM0S2G9wpIGZ7wvw9qauMv56HRu7sTllxJH3boIiZkQ04OWl5Zemi+HfSsg9pY5wc3KbEPBbg1UmhhaBLBa3c5elSQctCl0pjSXVhwc7/SGVCGzOg8zV9wyapxsguPLXmwH/Nzwdq4ufZcXT329t6tq/riSXlBQt2vZGZn6yNcXP2nhrz2yZ1yrRy1tylQuBAK0fgQE0EjsZavu+jo6e2aYORwUNGd5+lmiQhffumI3MKSnMuHG3oHjxsYMQ1Lo6Wi6agJPvnXa/mFp3fVd/Tte30vr/3cPFVqMGaAwddKgCA+uxMWmSeNoJ9uozqdrtqqs6BsR39+uxIWhh/fJnZWTSMB9LWHcvY0b/ztJ6ho7RzaVSfxmPXa0WludrT23iETI15wmKnELQIVDjQylHhQE1UOBouIWPHsj0faIPSizEj9hknB1d1yXKLT6898OWJ7IMW4309gkd1vz3QKzwjL3HBrjfLzPYaqT5tecxjTvYuCnWgS6WJCBy4dAQO1ETgaCBp8n/a8ap2bTbp77h2wB89m/WEoYmn4zYc/lb6TSzGh/lHpWTtN78sXHhA3wm9H1CoF10qAIAW5uxBsG9rTb69nePk6MeaN22ITv7RctuR9Mu2hJ/Mxyedjjcf7B4ybOQl9OPAGhA4AACWyiqKF8W/ZX568nG97vH36qj00S/s6q5BAzcenpN4eletj/bvPF2hhePEXwCACxiNVYvj38kuPKmNGdTl2k7+MUpPni5tJ/Z5cFq/p7xcLzhpzbDIm0gbrQOBAwBwgdUHvzA/5UZk8JDoDhPUZRHs0/WmwX8bGDHT0d7ZYLAb1/NeLpLSatClAgA4Ly556aG0jdpg+7Y9m3zKjaaxM9jHdJwoPSy5xRmSPxRaCwIHAOCcpMzdm498rw36ugddqQND3J195KbQihA4AADVTucnmZ9yw83Je3L049K1oYDmQOAAAKiCkjMLd71lcRCsR3MfBAtbxk6jAGClJASoy6K8snRh3BtmB8Eaxve+v61nqAKaDxUOALBGxzJ2rtj3iZODS0TggK5BA/U7B4bRWLVk93vZhefPUDmk6/Vhfn0U0KwIHABgXYzKuPXovF3Hl8j94rLyPSkr5Obr3q5r0KCu7Qa6OzfzVVJXH/wi9cwBbbBnyMg+7ccqoLkROADAipRVFEu94UT2IYvx2YUntyTM25LwY4hv167tBocH9G2W3Tnjk5ebHwQb2qb7sG43K0AHBA4AsBZnCk8ujn87rziz7kmMkkXktvbgV50D+0UE9u/QtpdqqqTM3ZuOzNUG23iETuzzkHZpeKB5ETgAwCocz9y9fO/H5ZUl2hgvVz+JFMlZ+zPzj1tMXFlVfvjkZrm5OXt3CewfGTysjXs71RhZ+alnD4I1mgbdnLynRD/GQbDQD5enb5yKiopNO9YnJB1xdHC0t7cPadd+SOywlLTkjdvW3zLzDtV467aslv+HDxylrM+r77/01IPPqhbuMlyevrSsdPWmJUmpiU6OThVVFYNihvWObOarTrz0zv/97oH/c3RwUmgOVnh5+h2JC7cdm28+JsQ3UuoNTg6ucj+3KOPQyY1HTm3Jr/u4lbaeodU7eQQNdHXyUhdTUHLmh20vF5XlmgYd7J1m9Huaw1JaAS5P33r8smJ+QWHBzTNud3ZykcFDCQfKKyoUbNtPS7+rqKy458aHHRwc0zNPfTnvI4Oy6xUZpZrPTdNmOdg7KrRGFVVlK/Z+YnGV1OiOEwZFXKsNersFDOh8jdzScg4fObn1aPrW8spSi9eRisWm/LnSRdK+TY+IoAHS4eJgV3tCNR0Eq6UN2fKUZEPagN4IHI1wJjvraNKR+2592JQ2RGTn7qY7FZXlPy6em5ef6+zkfPXYaZ4e1VsYO+K37jm4W+74ePuMH36Vu7tHeXnZqo3LT5w8UVVV6eriesvM81coOHEqZfHKhfJcN1e3NZtX5ufnZeee6dU9atTgC3YX//d7L/br0z8t/URpacmgfsN6dK3uvp2/9IcTJ1OcnJyDA0PGDZ/o6OiUm5dj8SJJKcfk8xSVFGXnZE8aM6VLeGR2TtbqjSty8nINBkNs1IBe3aqPgtt3aM+WXRudHZ1DgzsoNEBW9umjxw8/eufvJW3IYKBf0PD+ozftXCOB41jykRUbF3u5exUUFdgZ7K4aNa1dQIhMszVuQ9z+Hap6xWhz9ahpHu5eqzYtOX3mdGlpcVlFeUDbwMmjr7Gzszd/l2/nfy4VDoPBbsX6X06dPplXkOvp7n3n9Q/k5J5ZvnFxfn5uVm5mdI/YcUMnLVr9UxvvtgNjhsmzlm9Y5OTgPGLgmDM5mcvX/ZKdly3LemDM0Kju/ao/RvzGQwn7ioqL8ovyHrjlcU/3i28Wo9nll2T9Ev92dkGaNsbeznFsz7vDA/rWOn2wT1e5DYu8MSlz95GTW5Kz9lYZKy2mSTmzX27rD30bHhgjNQ+plCiz3TKkL8biINjh3W6SjKIAnRE4GiEz+7SPl7enh2fNh87knJk87pq2vm2lb2XjtnUTR09OOH7kwJF9N0y7RQLE9vgtS9f8MuPqG9ZvXZudc+a2a2dJJsg8c1p7uqmZv27KTd5ePivWL2kXGDxtwkyj0VhQmF/zvdr4+o0eOj6/IP+/cz7qGBImOWZgzJDACUESYpatXbxl16ZhA0Zu373F4kXWbFp51egpgf5BZeXl5RVlMmbBfNLT2gAAEABJREFU8p9ievaTOFJYXPjtvC/82vp7uHksX7f4pum3y2SrNixXaIDTZ9J9vXzNW+sOwZ1WbFh87tGsjGsm3ODfJvBQ4oGfl8+9/5bHDycd3HMo7rYZ97i5um+JW//Lyh9vmFrdGZdXkHPbNfe6OLssWPH9viO7a+2USUg6JFFy1nXV17bIycuW/+UVQoPaD5p0iyzo/MK8uj7kD0u+7d97UFSP2MLigs/nzA5oG+Tr3Xbd1lVP3vusJKHCogInJzprroCTOUcWxb9bVlGkjfFw9pkc/bivR3D9T5RQ0jmgn9xKywuPpG+V5JGeZ9k5Xl5Zcihtk9w8XHy7BA6IDB7q4xYo41fs+8T8INioDuN6hoxSgP4IHM3Dz9dP0obc6RDacc2mFXIn8XhCUXHhj4uq9wCvNFbl5eXInaSUxDFDx0naqH5KG3/Tcw8dPWBv73DLjFnS2MhgSFD7zTs2lpSU+Hj69Oxey7l3ukVUl1Uk90gsSD2VIlWWkpLiZWuXZJ3JKC4p8fL0qvVF2gd3WLdlVVBAcGi79mHtw4tLitNPn9p9IF5u8mhpecmJk6nubu4hQaHysjJmQPSgnXu2KVwaP19/SRtyJ7JT93mLvikrL5PQICvGdwu+VNUrRmVObrZpyrDQzqYVwNvTNyMzXUXW8moBfkEZZ9KXr18k0bB39+pEEtoubMP21cUlRb5ebfv0qH2buLi46FRG2q59O+Smqpd1afLJ40H+wbKqLFr1k1RKukX0dHezun0aWr3dKcs3Hp5jPibYt+uE3g+4ODZiWTg7uvcKHS233KKMw6c2Hzm1peYRLgUl2buOL5Gbn2dHVyePlKx92kOd/KMHd7leAZcFgaMRpPGQDggpLdQscmgFcNlerKqqUtV7fht6de8zJHaExZT2DpbzvF1gSNqplJS04106VTcy3SJ6dAwNSz2ZEr9v5/ETSVPGX6PqJR09i1YtmDZxhl+bMYnJR3ft2V7ri4wZNkG6VyRVrFy/tF/UwO4RPeQz3zzjdqmxay918Oh+O7tzH8/O3l6hASRPSFeFVBe0IkdyWqKWJi2cXTcMUT36jhgwzuIhe7tz1xmQfpPKqspany5liQdvezIlLenwsQOfznn/wVuf6Nm1T3iHzslpSTv2bk1MPTpj4k12BkOVserc21VWyp+4LEpZ1rOuu998WYv7bno0LT01KTXh6x8/vnn6XYF+jTvGAZdi5f5PD5/cbD6md+iYoZE3qqbydgvoHz5Nbidzjh46ufFYxi7zwomJxaEu/p4dx/a6RwGXC9dSaYQ2vm0jwrr8uHhO2qkTpjGHEg6UlJbUOnHnsIj4/XFSUVdnj21JTk2SO2HtO23esb68vLpHo/TXJ8qG5o3X3CZdGNLey6Bsrbq6uEn4GBw7PC39RM1Xlg4a+V+2WdNOpUk5/UzuGV9v3+DAUCdHRymWmKap+SLVG8HebXp169O9Sy/TDh+B/oErNyyVUrw8KpvU0vMi5Q152dKy6g92NPGwQgO09fWP6NBl/rK5FRXVV706dTpt3bZVg/uOND16Oiv9WPIRubNt96Y2Pn5Sw+gSFrlz77b0zOoedHlKUkpCw9+ruKTQwd6hU/uIMUMnlpQUySKTMa4u7pHhPYf3HyPlLpmmjY9/Vk7muRdPPSZ3nJ2c2/kHL137s2lZyyeUeCS1FulZk9VmSL+R/m2DTmakKVwWhaXZ32990SJtjO4+61LShrl2PhGjut9x98j/XNXn4bp2BBGeLm0mRT9S116lgB6ocDTO1WOnbdoh/e7zHR0cnJ1cQoM7SASpdUrZ7hzcb+iilT/Lfel3j40a2CE0bNiAEWs2rfzy+0+rqozSjXLnjfeaJvby8L7pmtv+99NXcv94SuL+w3uDAtq5ubmPHT6x5iuXlpV9+u1saTzGjZjo7u4R5txJ+j4+/+5DqYp7e/pIuV6mWbtplcWLfD3vv0VFhcFBoY4OjsMHVjeHk8dNX7t51af/+7CyssLB3v7aKTfJxxg1ZMxPi7+XF3dzdVdomOkTb1y9acnH/3vXydFJekkmjJisHaIS4B+0cefapesWOjs6Tx1XfdBBRFjk8P6j5y+vrqXn5mUPjB4e1r5zA9/oSNLhn5fNlY4VH+82w2JH+3j5Lljx/Z6DcZIb3Nw8rho5Tabp1TVq25yNn815X8ZIRcT0xGsm3rBi45LZX79RIctaKlvT7yosyn//qzc8Pbykb0WSaI8uvRX0l557bPHud4vLzu+b5ebsPSnqYX/PMNXcwvyj5CZ1joT0nVLzOJV7Pto62btMin7MzclbAZcR5+FoYf793ou/e+g5hQa7DOfhqIvUNtZuWXnn9Q8oWJkrch4OqWqsOvC58dcOL+Hn2XFy9KOuTp5Kf/klWYdObj56aktuUcbUfr8N9umq0BpxHg4AsGnrDn6978Qa8zHdQoaN6na7ulw8XdrGdpost7ziLC/Xtgq47KhwoJW7ghUOWK3LWeEoKS9YFPe2+WGrdgb7oV1v6Bk6SgHNjQoHANiirPyURfFvF5TmaGNcHD0mRT0c6N3QHXeAVoPAAQC6SEjfvnLfp5XG81c/aOsZOqnPIx4ubRRgewgcANDMjMq4+cj38cnLzEeGB8SM7XmPvR3XxIGNInAAQHMqrShauvv9E9mHtDEGZRjYZWZ0hwkKsGEEDgBoNtmFp36Je8P8IvJODm4T+zwQ4ttNAbaNwAEAzaOsouiHbS+VV54/+7CvR/DVUb/xdOEwVIBTmwNAM5FixsCI8xc/6ujXZ2bsM6QNwIQKBwA0m16hozMLUg+eWB8bPjW20xQF4FcEDgBoTqO63d41aCDnDgcsEDgAoJmRNoCa2IcDAADojsABAAB0R5cKWjODwaAAS6wVwBVgoxUOOztKOzbBzmDf8IlJJzbCzo4FDVwBNtruOtg5KdgAe7tG1PDs7BqRTtByGQxsbwBXgK0GDgeun2QTHB0akSype9kIe3uSJXAF2OgvrKO9s4INcGjMgm5UOQQtlx0LGrgSbDRwSNNC5mj1nBxc7BvTSyIVDnt6VVo7e3sHO3bWAa4E260huzl7KrRqTVjEjo7E0FbO0ZH9t4Arw3YDh2zouLt4KbRS7i7eTdgJVIocTmSO1ksWrh17jAJXiE3/7Tk7urk6eSi0OrJYnR1dVZM4ODg2aldTtBRSvmJvceAKsvWdp1ydPeztHApKcpUyKrQGBg9XbycHF3UJpOpusLMrKytRaC2cnVykqKkAXDn8BUqV1cXb3rGoJK+8slShJXO0d3Zz8WqWHT8d7B3snN3KykurqioVWjLpWavuSeGYZ+BKI3BUkybK0823orKsvLKsorJc2hi5Gal5WD2DkkqEcHCwq+4HcbBvzq4QeV0XZ1dZEyplfaisXh+qqqoUWgK76pOJyrphLzifG2AlCBznSXPVvC0WWoHqQ2WlxeIPBQAuDWVGAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7hyUDSsuLcwtOFNRUV5lrFIAcLnYGewcHBy9Pdq4OrsrwDbYboUjNz/rdPbJsvJS0gaAy0x+duTHR36CcguyFGAbbDRwlJQV5xZmKwC4onILskvKihRgA2w0cOSRNgBYh7zCHAXYABvdh6O8vEwBgBXg5wg2gqNUAACA7mw0cDg6OikAsAL8HMFG2Gjg8HL3UQBgBbzcfRVgA2w0cLg4uZE5AFxx3h5tXJxcFWADbPfEXz6efm6uXvlFOaWlRRWVFQoALhcHewdnZzdPNx8nB/pTYCts+kyj8qfe1itAAQAAnXGUCgAA0B2BAwAA6I7AAQAAdEfgAAAAurPpnUYBAJfudNXOPGNCnvF4vjGp1MilYao5G3w8DWFe1bdwf7u+CgQOAECTFRkz9la8l2s8onAhCV6lxrhMFSf3vQ1dejk85Gaw9YMi6VIBADTFicpVm8ufI21clMwimVEnKtco20aFAwDQaKlVKw5UfqrQMJWqZH/lh0ZDRajdWGWrqHAAABqnyJh+qOJrhUaSmSazTtkqAgcAoBGMxqq9Fe9XqVKFRpKZJrNOZqCySQQOAEAj5KkE9ttoMpl1MgOVTbLdfTjKyktLSosqqyqNRqMCcKUZDAZ7O3sXZzcnR2cFK5ZjPKpwCWQGehu6KNtjoxUOSRsFRXkVlRWkDcBKyB+j/EnKH6b8eSpYsZyqgwqXILfKRhObjQYOqW0oAFaJP08rl9Ny2svV357OyypXVibPVktENho4pCdFAbBK/HlauTKVq1qCDfMyf37n5Du/SbC2zFFszFI2iZ1GAQCtUO8R3n4hjpmpZe88ctQK6xw2yEYDh72dvQJglfjzRLPwauv4yDsR1ZnjRLlkjoLsCoUrykYDh4uzmwJglfjzRHMxzxxvP5pA5riybDRwODk6e7h5Odg7GAwGBcAKyB+j/EnKHyaHxaIZaZnj9PFSMseVZbvn4ZAfNX7XAKDVM2UO6VUxZY7fvNXZw5friF0B7DQKAGjlqHNYA1IeAKCFeWr4btVUkjneezzhoTeoc1xuVDgAAIDuyHcAgBbm1XV9VCPlZVUfHJt5oty/ozPljSuCOQ4AaOXM0wY7jV4pzHQAQGtG2rASzHcAQKtF2rAezHoAQOtE2rAqzH0AQCukpQ2/EEfShjXgsFgAQCu0Z01udW2jg9Mj70SQNqwBywAA0AhOyrtM5SqrN3SmX1lJVb+Jvl5tHZU1kRmobBIVDgBAI3jadVAtxOhbAqwtbagWNQObF4EDANAInoaOCpfAZmeg7XaplJWXlpQWVVZVGo1GBcBWGQwGezt7F2c3Lh/dQASOS2SzM9BGKxySNgqK8ioqK0gbgI2THwH5KZAfBPlZUGgAf0OMhyFUoUncDSH+hr7KJtlo4JDahgIAM/wsNJC9waWX/SMGZa/QSDLT+tg/am+w0VqajQYO6UlRAGCGn4WG87Rr38XhJoVGkpnmYWe7xSEOiwUANFpHu0n2Dk6HK76pVCUKF+Og3LrZ397ObriyYTYaOOzt7KXXVgHAr+RnQaExQu3GtnXss6/ig2zjAYW6+Rq693J42MXgq2ybjQYOF2e3gqI8BQC/kp8FhUZyNfjHOv6x0Hgyp+pgtvFgjvFgsTFLQVYnQ1sfQ7c2hm4+dpHuhmAFpQxpGYnKWvn5BindcFgsAMVhsWhdMrNPKWtlu/twyI8Lvy8AAFwenGkUAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAusZ0M9IAAALlSURBVCNwAAAA3RE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7qw4cRmOVAgAADWDljaZVB47KKgIHAAANYuWNpoOyYlQ4AABoICtvNK07cFDhAACgYay80bTqLpWKynIFAAAawMobTasOHGXlpQoAADSAlTeaVl7hqJCbAgAA9bL+FtPaz8NRXkGRAwCAi7D+PgFrDxwlJUVKGRUAAKiTsaSkUFk3aw8clVWVRdWZAwAA1E4ayiqrP5FECzi1eXFJASfkAACgVkajURpKZfVaQOCQWVlQlKcAAEAN+UW50lAqq9cyLt5WWlZSZPW9UwAAXGbSOJaVlaiWoMVcLbaoOL+8okwBAICzyspLpXFULURLujx9fkEOl3MDAECdvVRbfmGOajlaUuCoMlZl52aUlHLQCgDApklTKA1ii9h1Q2PVF2+rVUFRXkVFhYe7lwIAwPYUFOWWlBarlqblBQ5RUlZUXlnm6uzm4uymAACwDZIziksLK1vmRT9aZOAQMrul1FFUUuDm4uHi7KqUQQEA0BpJ14lsaReXFFa15B0ZW2rgMJFZL7FDbg72js7OLo72TspgsJObnR0RBADQMhmldasyGiVolFeUlZaVWPl15xuoZQcOjSyMiqLWsDwAAGiVWtJRKgAAoIUicAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7ggcAABAdwQOAACgOwIHAADQHYEDAADojsABAAB0R+AAAAC6I3AAAADdETgAAIDuCBwAAEB3BA4AAKA7AgcAANAdgQMAAOiOwAEAAHRH4AAAALojcAAAAN0ROAAAgO4IHAAAQHcEDgAAoDsCBwAA0B2BAwAA6I7AAQAAdEfgAAAAuiNwAAAA3RE4AACA7ggcAABAdwQOAACgu/8HAAD//8oxmO8AAAAGSURBVAMAqB0R3Pb/10gAAAAASUVORK5CYII=",
+    "cc56d5b067f0eeaa": "data:image/png;base64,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"
+  },
+  "editorMeta": {
+    "activePageIndex": 0,
+    "preserveAuthoredGeometry": false
+  }
+}

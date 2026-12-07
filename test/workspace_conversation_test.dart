@@ -112,7 +112,7 @@ class _Server {
 
 void main() {
   testWidgets(
-      'selecting history from the home entry opens the existing conversation page',
+      'opening a long conversation from history shows the newest message',
       (tester) async {
     final server = _Server();
     final client = BridgeClient(httpClient: MockClient(server.call));
@@ -122,6 +122,12 @@ void main() {
       ..agent = 'codex'
       ..chat.addAll([
         {'id': 'u', 'role': 'user', 'content': 'Original request'},
+        for (var i = 0; i < 64; i++)
+          {
+            'id': 'history-$i',
+            'role': i.isEven ? 'assistant' : 'user',
+            'content': List.filled(i % 5 + 1, 'History message $i').join('\n\n'),
+          },
         {'id': 'a', 'role': 'assistant', 'content': 'An existing answer'}
       ]);
     client.startWorkspaceConversation();
@@ -132,18 +138,33 @@ void main() {
                     client: client, homeSurface: true, homeDashboard: true)))));
     await tester.pumpAndSettle();
     expect(find.text('An existing answer'), findsNothing);
-    await tester.tap(find.byKey(const Key('main-agent-conversation-menu')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Conversation history'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey('main-agent-history-$original')));
-    await tester.pumpAndSettle();
+    Future<void> openHistory() async {
+      await tester.tap(find.byKey(const Key('main-agent-conversation-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Conversation history'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('main-agent-history-$original')));
+      await tester.pumpAndSettle();
+    }
+
+    await openHistory();
     expect(client.workspaceConversationId, original);
     expect(
         find.byKey(const Key('main-agent-conversation-page')), findsOneWidget);
-    expect(find.text('An existing answer'), findsOneWidget);
+    final scroll = tester
+        .widget<ListView>(find.byKey(const Key('agent-chat-messages')))
+        .controller!;
+    final newest = find.text('An existing answer');
+    expect(scroll.position.extentAfter, lessThan(1));
+    expect(newest.hitTestable(), findsOneWidget);
     expect(find.textContaining('model-a'), findsOneWidget);
-    expect(server.conversation(original).chat, hasLength(2));
+    expect(server.conversation(original).chat, hasLength(66));
+    scroll.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(newest.hitTestable(), findsNothing);
+    await openHistory();
+    expect(scroll.position.extentAfter, lessThan(1));
+    expect(newest.hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const Key('main-agent-conversation-back')));
     await tester.pumpAndSettle();
     expect(find.text('An existing answer'), findsNothing);

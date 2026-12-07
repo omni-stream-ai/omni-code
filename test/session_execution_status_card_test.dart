@@ -8,6 +8,7 @@ import 'package:omni_code/src/widgets/session_execution_status_card.dart';
 
 void main() {
   final now = DateTime.utc(2026, 10, 30, 15);
+  final status = find.byKey(const Key('session-execution-status'));
   ExecutionHealth health(
           {ExecutionPhase phase = ExecutionPhase.waitingForTool,
           int age = 600}) =>
@@ -62,7 +63,7 @@ void main() {
     }, recover: () async {
       recoveries += 1;
     }));
-    expect(find.text('No recent progress'), findsOneWidget);
+    expect(status, findsOneWidget);
     expect(find.textContaining('Waiting for tool results'), findsOneWidget);
     expect(find.textContaining('10 min'), findsOneWidget);
     expect(checks, 0);
@@ -91,12 +92,11 @@ void main() {
         }));
     await tester.tap(find.byKey(const Key('session-execution-wait')));
     await tester.pump();
-    expect(find.text('No recent progress'), findsNothing);
-    expect(find.textContaining('10 min'), findsOneWidget);
+    expect(status, findsNothing);
     expect(actions, 0);
     time = now.add(const Duration(minutes: 5));
     await tester.pump(const Duration(minutes: 5));
-    expect(find.text('No recent progress'), findsOneWidget);
+    expect(status, findsOneWidget);
     expect(find.textContaining('15 min'), findsOneWidget);
     expect(actions, 0);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -106,8 +106,7 @@ void main() {
       (tester) async {
     await tester.pumpWidget(
         app(health(phase: ExecutionPhase.awaitingApproval, age: 3600)));
-    expect(find.text('Waiting for approval'), findsOneWidget);
-    expect(find.text('No recent progress'), findsNothing);
+    expect(status, findsNothing);
     expect(
         find.byKey(const Key('session-execution-stop-continue')), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
@@ -136,10 +135,35 @@ void main() {
 
   testWidgets('new real progress clears the warning', (tester) async {
     await tester.pumpWidget(app(health()));
-    expect(find.text('No recent progress'), findsOneWidget);
-    await tester.pumpWidget(app(health(age: 0)));
-    expect(find.text('No recent progress'), findsNothing);
-    expect(find.text('Recent progress received'), findsOneWidget);
+    expect(status, findsOneWidget);
+    final stalled = health();
+    await tester.pumpWidget(app(ExecutionHealth(
+      phase: ExecutionPhase.thinking,
+      phaseStartedAt: now,
+      lastProgressAt: stalled.lastProgressAt,
+      lastCheckedAt: now,
+    )));
+    expect(status, findsOneWidget);
+    await tester.pumpWidget(app(ExecutionHealth(
+      phase: stalled.phase,
+      phaseStartedAt: stalled.phaseStartedAt,
+      lastProgressAt: now,
+    )));
+    expect(status, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('normal execution stays hidden until the phase deadline',
+      (tester) async {
+    var time = now;
+    await tester.pumpWidget(app(health(age: 105), clock: () => time));
+    expect(status, findsNothing);
+    time = now.add(const Duration(seconds: 15));
+    await tester.pump(const Duration(seconds: 15));
+    expect(status, findsOneWidget);
+    await tester.tap(find.byKey(const Key('session-execution-dismiss')));
+    await tester.pump();
+    expect(status, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -249,7 +273,8 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(app(health(), locale: const Locale('zh')));
-    expect(find.text('长时间没有新进展'), findsOneWidget);
+    expect(find.text('执行状态'), findsOneWidget);
+    expect(find.textContaining('10 分钟没有新进展'), findsOneWidget);
     expect(find.text('停止本轮后继续'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());

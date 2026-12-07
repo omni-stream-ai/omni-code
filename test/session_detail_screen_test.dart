@@ -5,6 +5,9 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:flutter/gestures.dart'
+    show PointerScrollEvent, kSecondaryMouseButton;
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +15,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:omni_code/l10n/generated/app_localizations.dart';
 import 'package:omni_code/src/app_routes.dart';
 import 'package:omni_code/src/bridge_client.dart';
@@ -20,9 +24,13 @@ import 'package:omni_code/src/widgets/model_selection_panel.dart';
 import 'package:omni_code/src/widgets/workspace_agent_panel.dart';
 import 'package:omni_code/src/plugins/speech_plugin_models.dart';
 import 'package:omni_code/src/screens/session_detail_screen.dart';
+import 'package:omni_code/src/screens/project_runtime_screen.dart';
 import 'package:omni_code/src/services/audio_recording_service.dart';
 import 'package:omni_code/src/services/bridge_realtime_asr_service.dart';
 import 'package:omni_code/src/services/local_vad_service.dart';
+import 'package:omni_code/src/services/session_outbox/outbox_store.dart';
+import 'package:omni_code/src/services/session_outbox/session_outbox.dart';
+import 'package:omni_code/src/services/session_preview_destination.dart';
 import 'package:omni_code/src/services/speech_input_service.dart';
 import 'package:omni_code/src/services/tts_service.dart';
 import 'package:omni_code/src/settings/app_settings.dart';
@@ -32,6 +40,7 @@ import 'package:omni_code/src/theme/app_theme.dart';
 import 'package:omni_code/src/widgets/anchored_overlay_panel.dart';
 import 'package:omni_code/src/widgets/app_navigation_scaffold.dart';
 import 'package:omni_code/src/widgets/session_call_mode_view.dart';
+import 'package:omni_code/src/widgets/session_file_preview.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
 const _localNotificationsChannel =
@@ -89,6 +98,538 @@ Future<void> _enterCallModeFromHeader(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('a cold offline send is visible and survives reopening the session',
+      (tester) async {
+    const content = 'Save while the project device is offline';
+    const epoch = '60a2df3461bc4078a7e9d45cd621fc00';
+    final store = _SessionOutboxMemoryStore();
+    final posted = <Map<String, dynamic>>[];
+    var online = false;
+    BridgeClient client() => BridgeClient(
+          outboxStore: store,
+          httpClient: _FakeHttpClient((request) async {
+            if (request.url.path.endsWith('/state')) {
+              if (!online) return http.Response('{"error":"Offline"}', 503);
+              final format = request.url.queryParameters['format'];
+              return http.Response(
+                  jsonEncode({
+                    'data': {
+                      ..._domainStateJson([]),
+                      'queued': [],
+                      'capabilities': {
+                        'durable_commands': true,
+                        'ag_ui_events_v1': true,
+                      },
+                      if (format != null) ...{'format': format, 'cursor': '$epoch.0'},
+                    }
+                  }),
+                  200,
+                  headers: {'content-type': 'application/json'});
+            }
+            if (request.url.path.endsWith('/commands') &&
+                request.method == 'POST') {
+              posted.add(jsonDecode(request.body) as Map<String, dynamic>);
+              return http.Response('{"data":{"status":"queued"}}', 202);
+            }
+            if (request.url.path.endsWith('/events')) {
+              return http.Response('', 200,
+                  headers: {'content-type': 'text/event-stream'});
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+    Future<void> open(BridgeClient bridge) async {
+      await tester.pumpWidget(_TestApp(
+          home: _sessionScreen(
+              session: _session(), client: bridge, enableSpeechServices: false)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+    }
+    final first = client();
+    await open(first);
+    await tester.enterText(find.byKey(const Key('session-message-input')), content);
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('session-send-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final originalId = store.records.values.single['id'];
+    expect(find.textContaining(content, findRichText: true), findsOneWidget);
+    expect(posted, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    first.dispose();
+
+    final second = client();
+    addTearDown(second.dispose);
+    await open(second);
+    expect(find.textContaining(content, findRichText: true), findsOneWidget);
+    expect(posted, isEmpty);
+    online = true;
+    for (var attempt = 0; attempt < 6 && posted.isEmpty; attempt++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+    }
+    expect(posted.single['type'], 'enqueue');
+    expect(posted.single['log_epoch'], epoch);
+    expect((posted.single['payload'] as Map)['message_id'], originalId);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('unconfirmed delivery stays visible without send failure actions',
+      (tester) async {
+    const content = 'A message from before the device was restored';
+    final original = OutboxMessage(
+      id: 'unconfirmed-message',
+      commandId: 'original-command',
+      sessionId: 'session-1',
+      createdAt: DateTime.utc(2026, 5, 9),
+      commandType: 'start',
+      options: const {},
+      textParts: const [MessageTextPart(content)],
+      attachments: const [],
+    );
+    final held = original.next(
+      phase: OutboxPhase.needsReconciliation,
+      frozenCommand: original.prepareCommand(),
+      error: 'stale_log_epoch',
+    );
+    final store = _SessionOutboxMemoryStore();
+    store.records[held.id] = held.toJson();
+    final requests = <http.Request>[];
+    final client = BridgeClient(
+      outboxStore: store,
+      httpClient: _FakeHttpClient((request) async {
+        requests.add(request);
+        if (request.url.path.endsWith('/state')) {
+          return http.Response(jsonEncode({'data': _domainStateJson([])}), 200);
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+      session: _session(), client: client, enableSpeechServices: false,
+    )));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    final l10n = AppLocalizations.of(tester.element(
+      find.byKey(const Key('session-message-input')),
+    ))!;
+    expect(find.textContaining(content, findRichText: true), findsOneWidget);
+    expect(find.text(l10n.sessionOutboxDeliveryUnconfirmed), findsOneWidget);
+    expect(find.text(l10n.sendFailed('stale_log_epoch')), findsNothing);
+    expect(find.text(l10n.retry), findsNothing);
+    expect(find.text(l10n.removeMessage), findsNothing);
+    expect(find.text(l10n.withdrawMessage), findsNothing);
+    expect(requests.where((request) => request.method == 'POST'), isEmpty);
+    expect(store.records.keys, [original.id]);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('a durable stop leaves the turn active before confirmation',
+      (tester) async {
+    final state = _domainStateJson([
+      _messageJson(id: 'initial', sessionId: 'session-1', role: 'user',
+          content: 'Check the login', createdAt: '2026-05-09T10:00:00.000Z'),
+    ], status: 'running');
+    final turn = (state['turns'] as List<Map<String, dynamic>>).single;
+    final sent = <Map<String, dynamic>>[];
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      if (request.url.path.endsWith('/state')) {
+        final agUi = request.url.queryParameters['format'] == 'ag-ui-v1';
+        return http.Response(jsonEncode({'data': {
+          ...state,
+          'queued': [],
+          'capabilities': {'durable_commands': true, 'ag_ui_events_v1': true, 'durable_cancel': true},
+          if (agUi) ...{
+            'format': 'ag-ui-v1',
+            'cursor': '60a2df3461bc4078a7e9d45cd621fc00.0',
+          }
+        }}), 200, headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/commands') && request.method == 'POST') {
+        sent.add(jsonDecode(request.body) as Map<String, dynamic>);
+        final now = DateTime.now().toUtc().toIso8601String();
+        turn['execution'] = {
+          'phase': 'thinking',
+          'phase_started_at': now,
+          'last_progress_at': now,
+          'cancel_pending': true,
+        };
+        return http.Response('{"data":{"status":"pending"}}', 202);
+      }
+      if (request.url.path.endsWith('/events')) {
+        return http.Response('', 200, headers: {'content-type': 'text/event-stream'});
+      }
+      return http.Response('not found', 404);
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+        session: _session(status: SessionStatus.running),
+        client: client, enableSpeechServices: false)));
+    await tester.pump();
+    await tester.pump();
+    final stop = find.byKey(const Key('session-stop-reply-button'));
+    await tester.tap(stop);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(sent.single['type'], 'cancel');
+    expect((sent.single['payload'] as Map)['turn_id'], turn['id']);
+    expect(find.text('Waiting for the stop to be confirmed'), findsOneWidget);
+    expect(stop, findsOneWidget);
+    expect(find.text('Stopped this reply'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('terminal occupancy locks the existing draft and offers Fork',
+      (tester) async {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await tester.binding.setSurfaceSize(const Size(320, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+    }
+    const epoch = '60a2df3461bc4078a7e9d45cd621fc00';
+    const draft = 'Keep this draft on the original session';
+    final state = _domainStateJson([]);
+    final session = state['session'] as Map<String, dynamic>;
+    final events = StreamController<List<int>>.broadcast();
+    var forks = 0;
+    var sends = 0;
+    final client = BridgeClient(
+      outboxStore: _SessionOutboxMemoryStore(),
+      httpClient: _StreamingEventHttpClient(
+        events: events.stream,
+        handler: (request) async {
+          if (request.url.path.endsWith('/state')) {
+            return http.Response(jsonEncode({
+              'data': {
+                ...state,
+                'capabilities': {
+                  'durable_commands': true,
+                  'ag_ui_events_v1': true,
+                  'codex_fork': true,
+                },
+                if (request.url.queryParameters['format'] == 'ag-ui-v1') ...{
+                  'format': 'ag-ui-v1',
+                  'cursor': '$epoch.0',
+                },
+              },
+            }), 200);
+          }
+          if (request.url.path.endsWith('/fork') && request.method == 'POST') {
+            forks++;
+            return http.Response(jsonEncode({
+              'data': _sessionJson(id: 'branch-1', title: 'Forked session'),
+            }), 201);
+          }
+          if (request.url.path.endsWith('/commands') && request.method == 'POST') {
+            sends++;
+          }
+          return http.Response('not found', 404);
+        },
+      ),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+      routes: {
+        AppRoutes.session('project-1', 'branch-1'): (_) =>
+            const Scaffold(body: Text('Forked route')),
+      },
+      home: _sessionScreen(
+        session: _session(), client: client, enableSpeechServices: false,
+      ),
+    ));
+    await tester.pump();
+    final input = find.byKey(const Key('session-message-input'));
+    final fork = find.byKey(const Key('session-terminal-fork'));
+    final header = find.byKey(const Key('session-terminal-composer-header'));
+    final composer = find.byKey(const Key('session-text-composer-surface'));
+    final send = find.byKey(const Key('session-send-button'));
+    final l10n = AppLocalizations.of(tester.element(input))!;
+    await tester.enterText(input, draft);
+    await tester.pump();
+
+    Future<void> setBusy(bool busy, int seq) async {
+      events.add(utf8.encode('id: $epoch.$seq\ndata: ${jsonEncode({
+        'type': 'CUSTOM',
+        'name': 'omni.turn.updated',
+        'value': {
+          'sessionId': 'session-1',
+          'session': {...session, 'terminal_busy': busy, 'version': seq + 1},
+        },
+      })}\n\n'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await setBusy(true, 1);
+    expect(find.descendant(of: composer, matching: header), findsOneWidget);
+    expect(find.descendant(
+      of: header,
+      matching: find.text(l10n.sessionTerminalBusy),
+    ), findsOneWidget);
+    expect(find.text(l10n.sessionTerminalBusyDetail), findsOneWidget);
+    expect(tester.getBottomLeft(header).dy, lessThanOrEqualTo(tester.getTopLeft(input).dy));
+    expect(tester.widget<TextField>(input).enabled, false);
+    expect(tester.widget<TextField>(input).controller!.text, draft);
+    expect(tester.widget<TextButton>(send).onPressed, isNull);
+    expect(fork, findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(sends, 0);
+
+    await setBusy(false, 2);
+    expect(tester.widget<TextField>(input).enabled, true);
+    expect(tester.widget<TextField>(input).controller!.text, draft);
+    expect(tester.widget<TextButton>(send).onPressed, isNotNull);
+    expect(fork, findsNothing);
+    expect(header, findsNothing);
+
+    await setBusy(true, 3);
+    await tester.tap(fork);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(forks, 1);
+    expect(sends, 0);
+    expect(find.text('Forked route'), findsOneWidget);
+    expect(client.sessionOutbox!.draftForSession('session-1')?.content, draft);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await events.close();
+  }, variant: const TargetPlatformVariant({
+    TargetPlatform.linux,
+    TargetPlatform.android,
+  }));
+
+  testWidgets('a rejected addition can be sent as the next turn', (tester) async {
+    final state = _domainStateJson([
+      _messageJson(id: 'initial', sessionId: 'session-1', role: 'user',
+          content: 'Run tests', createdAt: DateTime.now().toIso8601String()),
+    ], status: 'running');
+    final sent = <Map<String, dynamic>>[];
+    final client = BridgeClient(
+      outboxStore: _SessionOutboxMemoryStore(),
+      httpClient: _FakeHttpClient((request) async {
+        if (request.url.path.endsWith('/state')) {
+          final agUi = request.url.queryParameters['format'] == 'ag-ui-v1';
+          return http.Response(jsonEncode({'data': {
+            ...state,
+            'queued': [],
+            'capabilities': {'durable_commands': true, 'ag_ui_events_v1': true, 'durable_steer': true},
+            if (agUi) ...{
+              'format': 'ag-ui-v1',
+              'cursor': '60a2df3461bc4078a7e9d45cd621fc00.0',
+            }
+          }}), 200, headers: {'content-type': 'application/json'});
+        }
+        if (request.method == 'POST' && request.url.path.endsWith('/commands')) {
+          final command = jsonDecode(request.body) as Map<String, dynamic>;
+          sent.add(command);
+          return sent.length == 1
+              ? http.Response('{"error":"The active turn changed"}', 409)
+              : http.Response('{"data":{"status":"queued"}}', 202);
+        }
+        if (request.url.path.endsWith('/events')) {
+          return http.Response('', 200, headers: {'content-type': 'text/event-stream'});
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+        session: _session(status: SessionStatus.running),
+        client: client, enableSpeechServices: false)));
+    await tester.pump();
+    await tester.pump();
+    await tester.enterText(find.byKey(const Key('session-message-input')), 'Only run login tests');
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('session-steer-button')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(sent.single['type'], 'steer');
+    expect((sent.single['payload'] as Map)['turn_id'], (state['session'] as Map)['active_turn_id']);
+    expect((sent.single['payload'] as Map)['content'], 'Only run login tests');
+    await tester.tap(find.widgetWithText(TextButton, 'Send as next turn'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(sent.last['type'], 'enqueue');
+    expect(sent.last['command_id'], isNot(sent.first['command_id']));
+    expect((sent.last['payload'] as Map).containsKey('turn_id'), isFalse);
+    expect((sent.last['payload'] as Map)['message_id'], (sent.first['payload'] as Map)['message_id']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('delivered attachment cards load through authenticated uploads',
+      (tester) async {
+    const fileId = 'session-upload-fixture.txt';
+    const imageId = 'session-upload-fixture.png';
+    final state = _domainStateJson([
+      _messageJson(id: 'user-1', sessionId: 'session-1', role: 'user',
+          content: 'Compare [Image1] and [File1]', createdAt: '2026-05-09T10:00:00.000Z'),
+    ]);
+    final turn = (state['turns'] as List<Map<String, dynamic>>).single;
+    final user = turn['user_message'] as Map<String, dynamic>;
+    user['body_parts'] = [
+      {'type': 'text', 'text': 'Compare '},
+      {'type': 'attachment', 'attachment_id': 'image'},
+      {'type': 'text', 'text': ' and '},
+      {'type': 'attachment', 'attachment_id': 'file'},
+    ];
+    user['attachments'] = [
+      {'id': imageId, 'attachment_id': 'image', 'label': 'Image1', 'kind': 'image',
+        'file_name': 'example.png', 'content_type': 'image/png', 'size_bytes': 68,
+        'url': '/uploads/$imageId'},
+      {'id': fileId, 'attachment_id': 'file', 'label': 'File1', 'kind': 'file',
+        'file_name': 'notes.txt', 'content_type': 'text/plain', 'size_bytes': 13,
+        'url': '/uploads/$fileId'},
+    ];
+    final requests = <http.Request>[];
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      if (request.url.path.endsWith('/state')) {
+        return http.Response(jsonEncode({'data': state}), 200,
+            headers: {'content-type': 'application/json'});
+      }
+      if (request.url.path.endsWith('/events')) {
+        return http.Response('', 200,
+            headers: {'content-type': 'text/event-stream'});
+      }
+      if (request.url.path == '/uploads/$imageId') {
+        requests.add(request);
+        return http.Response.bytes(base64Decode(
+            'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/p9sAAAAASUVORK5CYII='), 200,
+            headers: {'content-type': 'image/png'});
+      }
+      if (request.url.path == '/uploads/$fileId') {
+        requests.add(request);
+        return http.Response('example notes', 200,
+            headers: {'content-type': 'text/plain'});
+      }
+      return http.Response('not found', 404);
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+        session: _session(), client: client, enableSpeechServices: false)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final image = find.byKey(const ValueKey('sent-attachment-user-1-$imageId'));
+    final file = find.byKey(const ValueKey('sent-attachment-user-1-$fileId'));
+    expect(image, findsOneWidget);
+    expect(file, findsOneWidget);
+    expect(find.text('[Image1]'), findsOneWidget);
+    expect(find.text('[File1]'), findsOneWidget);
+    await tester.tap(file);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byKey(const ValueKey('session-attachment-preview')), findsOneWidget);
+    expect(find.text('example notes'), findsOneWidget);
+    expect(requests.map((request) => request.url.path),
+        ['/uploads/$imageId', '/uploads/$fileId']);
+    expect(requests.every((request) => request.headers.containsKey('x-omni-code-client-id')), isTrue);
+    expect(requests.every((request) => !request.headers.containsKey('x-omni-upload-claim')), isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final rejectFirst in [false, true]) {
+    testWidgets(
+        'durable send keeps one message through confirmation ($rejectFirst)',
+        (tester) async {
+      const text = '请检查登录';
+      final sent = <Map<String, dynamic>>[];
+      final saved = <Map<String, dynamic>>[];
+      final acknowledgement = Completer<void>();
+      final store = _SessionOutboxMemoryStore();
+      final client = BridgeClient(
+        outboxStore: store,
+        httpClient: _FakeHttpClient((request) async {
+          if (request.url.path.endsWith('/state')) {
+            final usesAgUi = request.url.queryParameters['format'] == 'ag-ui-v1';
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  ..._domainStateJson(saved),
+                  'queued': [],
+                  'capabilities': {'durable_commands': true, 'ag_ui_events_v1': true},
+                  if (usesAgUi) ...{
+                    'format': 'ag-ui-v1',
+                    'cursor': '60a2df3461bc4078a7e9d45cd621fc00.${saved.length}',
+                  },
+                }
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.url.path.endsWith('/commands') &&
+              request.method == 'POST') {
+            final command = jsonDecode(request.body) as Map<String, dynamic>;
+            sent.add(command);
+            await acknowledgement.future;
+            if (rejectFirst && sent.length == 1) {
+              return http.Response('{"message":"Input was rejected"}', 422,
+                  headers: {'content-type': 'application/json'});
+            }
+            saved.add(_messageJson(
+              id: (command['payload'] as Map)['message_id'] as String,
+              sessionId: 'session-1',
+              role: 'user',
+              content: text,
+              createdAt: '2026-12-01T12:00:00Z',
+            ));
+            return http.Response('{"data":{"accepted":true}}', 202,
+                headers: {'content-type': 'application/json'});
+          }
+          if (request.url.path.endsWith('/events')) {
+            return http.Response('', 200,
+                headers: {'content-type': 'text/event-stream'});
+          }
+          if (request.url.path.endsWith('/messages')) {
+            return http.Response('{"data":[]}', 200,
+                headers: {'content-type': 'application/json'});
+          }
+          return http.Response('Not found', 404);
+        }),
+      );
+      addTearDown(client.dispose);
+      await tester.pumpWidget(_TestApp(
+        home: _sessionScreen(
+          session: _session(),
+          client: client,
+          enableSpeechServices: false,
+        ),
+      ));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+          find.byKey(const Key('session-message-input')), text);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('session-send-button')));
+      await tester.pumpAndSettle();
+      final messageId = (sent.single['payload'] as Map)['message_id'] as String;
+      final bubble = find.byKey(ValueKey('user-message-bubble-$messageId'));
+      expect(sent.single['type'], 'start');
+      expect(store.records[messageId]?['phase'], 'submitting');
+      expect(bubble, findsOneWidget);
+      expect(
+          find.byKey(ValueKey('user-message-status-$messageId')), findsNothing);
+
+      acknowledgement.complete();
+      await tester.pumpAndSettle();
+      if (rejectFirst) {
+        expect(find.text('Send failed: Input was rejected'), findsOneWidget);
+        expect(find.text('Remove message'), findsOneWidget);
+        await tester.tap(find.text('Retry'));
+        await tester.pumpAndSettle();
+        expect(sent, hasLength(2));
+        expect(sent.last['command_id'], isNot(sent.first['command_id']));
+        expect((sent.last['payload'] as Map)['message_id'], messageId);
+      } else {
+        expect(sent, hasLength(1));
+      }
+      expect(bubble, findsOneWidget);
+      expect(
+          find.byKey(ValueKey('user-message-status-$messageId')), findsNothing);
+      expect(store.records, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
       'a delayed approval save cannot overwrite a different open session',
       (tester) async {
@@ -318,6 +859,126 @@ void main() {
     });
   }
 
+  testWidgets('Agent questions render choices and submit answers by question ID',
+      (tester) async {
+    final events = StreamController<List<int>>.broadcast();
+    Map<String, dynamic>? answer;
+    final client = BridgeClient(
+      httpClient: _StreamingEventHttpClient(
+        events: events.stream,
+        handler: (request) async {
+          if (request.url.path.contains('/pi-ui/question-')) {
+            answer = jsonDecode(request.body) as Map<String, dynamic>;
+            return http.Response('', 204);
+          }
+          if (request.url.path == '/sessions/session-1/messages' ||
+              request.url.path.endsWith('/pi-ui')) {
+            return http.Response('{"data":[]}', 200);
+          }
+          return http.Response('not found', 404);
+        },
+      ),
+    );
+    await tester.pumpWidget(_TestApp(
+      home: _sessionScreen(
+        session: _session().copyWith(agentId: 'codex'),
+        client: client,
+        enableSpeechServices: false,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    events.add(utf8.encode(_eventStreamBody([
+      {
+        'type': 'pi_extension_ui_requested',
+        'payload': {
+          'request_id': 'question-1',
+          'method': 'custom',
+          'extension_id': 'codex-app-server',
+          'payload': {
+            'type': 'codex_request_user_input',
+            'questions': [
+              {
+                'id': 'focus',
+                'question': 'Which tests?',
+                'options': [
+                  {'label': 'Unit', 'description': 'Run unit tests'},
+                  {'label': 'Widget', 'description': 'Run widget tests'},
+                ],
+              },
+              {'id': 'notes', 'question': 'Any details?'},
+            ],
+          },
+        },
+      },
+    ])));
+    await tester.pumpAndSettle();
+    expect(find.text('Which tests?'), findsOneWidget);
+    expect(find.text('Run widget tests'), findsOneWidget);
+    await tester.tap(find.text('Unit'));
+    await tester.pump();
+    await tester.tap(find.text('Widget'));
+    await tester.pump();
+    await tester.enterText(find.byKey(const ValueKey('notes')), 'Check focus');
+    await tester.pump();
+    final send = find.widgetWithText(FilledButton, 'Send');
+    expect(tester.widget<FilledButton>(send).onPressed, isNotNull);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(answer, {
+      'value': {
+        'focus': ['Widget'],
+        'notes': ['Check focus'],
+      },
+      'cancelled': false,
+    });
+
+    events.add(utf8.encode(_eventStreamBody([
+      {
+        'type': 'pi_extension_ui_requested',
+        'payload': {
+          'request_id': 'question-2',
+          'method': 'custom',
+          'extension_id': 'opencode',
+          'payload': {
+            'type': 'agent_question',
+            'questions': [
+              {
+                'id': '0',
+                'question': 'Which suites?',
+                'multiple': true,
+                'isOther': true,
+                'options': [
+                  {'label': 'Unit'},
+                  {'label': 'Widget'},
+                ],
+              },
+            ],
+          },
+        },
+      },
+    ])));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Unit'));
+    await tester.pump();
+    await tester.tap(find.text('Widget'));
+    await tester.pump();
+    await tester.tap(find.text('Type an answer'));
+    await tester.pump();
+    expect(tester.widget<FilledButton>(send).onPressed, isNull);
+    await tester.enterText(find.byKey(const ValueKey('0')), 'Integration');
+    await tester.pump();
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(answer, {
+      'value': {
+        '0': ['Unit', 'Widget', 'Integration'],
+      },
+      'cancelled': false,
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+    await events.close();
+  });
+
   test('history refresh resolves only SSE messages present on the server', () {
     final createdAt = DateTime.parse('2026-05-09T10:00:00.000Z');
     final resolved = resolveTransientLiveMessageIdsForServerRefresh(
@@ -425,46 +1086,527 @@ void main() {
         .setMockMethodCallHandler(_localNotificationsChannel, null);
   });
 
+  testWidgets('design links in the message and overview use the same preview',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    const path = 'designs/main.op';
+    const headers = {'content-type': 'application/json'};
+    http.Response json(Object? data) =>
+        http.Response(jsonEncode({'data': data}), 200, headers: headers);
+    final client = BridgeClient(
+      httpClient: _FakeHttpClient((request) async {
+        return switch (request.url.path) {
+          '/v2/sessions/session-1/state' => json(_domainStateJson([
+              _messageJson(
+                id: 'design-link',
+                sessionId: 'session-1',
+                role: 'assistant',
+                content: '[Open the mockup]($path)',
+                createdAt: '2026-05-09T10:00:01.000',
+              ),
+            ])),
+          '/v2/sessions/session-1/information' => json({
+              'repositories': [],
+              'overview_sections': [
+                {
+                  'plugin_id': 'openpencil',
+                  'order': 150,
+                  'files': [
+                    {'path': path},
+                  ],
+                },
+              ],
+            }),
+          '/v2/sessions/session-1/events' =>
+            http.Response('', 200, headers: {'content-type': 'text/event-stream'}),
+          '/plugins/built-in' => json([
+              {
+                'id': 'openpencil',
+                'name': 'OpenPencil',
+                'installed': true,
+                'enabled': true,
+                'preview_extensions': ['op'],
+              },
+            ]),
+          '/files/info' => json({'name': 'main.op', 'size': 29}),
+          '/files' => http.Response('{"version":"2.0","children":[]}', 200),
+          _ => http.Response('not found', 404),
+        };
+      }),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+      home: _sessionScreen(
+        session: _session(),
+        client: client,
+        enableSpeechServices: false,
+      ),
+    ));
+    await tester.pumpAndSettle();
+    Future<void> expectDesignPreview() async {
+      final format = find.byKey(const ValueKey('plugin-file-preview-openpencil'));
+      for (var frame = 0; frame < 5 && format.evaluate().isEmpty; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(tester.widget<SessionFilePreview>(find.byType(SessionFilePreview))
+          .access.path, path);
+      expect(format, findsOneWidget);
+    }
+
+    await tester.tap(find.text('Open the mockup'));
+    await expectDesignPreview();
+    Navigator.of(tester.element(find.byType(SessionFilePreview))).pop();
+    await tester.pumpAndSettle();
+
+    await _openSessionHeaderMenu(tester);
+    await tester.tap(find.byKey(const Key('session-header-information')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('session-document-$path')));
+    await expectDesignPreview();
+  });
+
+  testWidgets('right click opens session file windows and copies link targets',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final clipboard = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        clipboard.add((call.arguments as Map)['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    const urlLauncher = MethodChannel('plugins.flutter.io/url_launcher');
+    final externalLinks = <Map>[];
+    messenger.setMockMethodCallHandler(urlLauncher, (call) async {
+      if (call.method != 'launch') return null;
+      externalLinks.add(call.arguments as Map);
+      return true;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(urlLauncher, null));
+
+    const root = '/checkout';
+    const design = 'designs/main.op';
+    const doc = 'docs/Review #1.md';
+    const citation = '/agent/output/report.md';
+    const website = 'https://example.com/reference?type=design#top';
+    final windows = <SessionPreviewDestination>[];
+    var projectAvailable = false;
+    var fileInfoRequests = 0;
+    http.Response json(Object? data) => http.Response(
+          jsonEncode({'data': data}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+    final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      if (request.url.path == '/files/info') {
+        fileInfoRequests++;
+        expect(request.url.queryParameters['path'], doc);
+        expect(request.url.queryParameters['session_id'], 'session-1');
+        return json({'path': '$root/$doc'});
+      }
+      return switch (request.url.path) {
+        '/projects' when projectAvailable => json([
+            {
+              'id': 'project-1',
+              'name': 'Design',
+              'root_path': root,
+              'updated_at': '2026-05-09T10:00:01Z',
+              'session_count': 1,
+            },
+          ]),
+        '/v2/sessions/session-1/state' => json(_domainStateJson([
+            _messageJson(
+              id: 'document-links',
+              sessionId: 'session-1',
+              role: 'assistant',
+              content: '[**Review notes**](docs/Review%20%231.md#feedback)\n\n'
+                  ':codex-file-citation{path="$citation"}\n\n'
+                  '| Link |\n| --- |\n| [Reference]($website) |',
+              createdAt: '2026-05-09T10:00:01.000',
+            ),
+          ])),
+        '/v2/sessions/session-1/information' => json({
+            'repositories': [],
+            'changed_files': [doc],
+            'overview_sections': [
+              {
+                'plugin_id': 'openpencil',
+                'order': 150,
+                'files': [
+                  {'path': design},
+                  {'path': 'designs/other.op'},
+                  {'path': 'designs/archive.op'},
+                ],
+              },
+            ],
+          }),
+        '/v2/sessions/session-1/events' => http.Response(
+            '', 200, headers: {'content-type': 'text/event-stream'}),
+        _ => http.Response('not found', 404),
+      };
+    }));
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+      home: _sessionScreen(
+        session: _session(),
+        client: client,
+        enableSpeechServices: false,
+        openPreviewWindow: (location) async {
+          windows.add(SessionPreviewDestination.parse(location)!);
+        },
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    Future<void> choose(Finder target, String action) async {
+      await tester.tap(
+        target,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pumpAndSettle();
+    }
+
+    const copy = 'Copy link address';
+    const copyRelative = 'Copy relative path';
+    const copyAbsolute = 'Copy absolute path';
+    const open = 'Open in new window';
+    final note = find.text('Review notes', findRichText: true);
+    expect(client.peekProject('project-1'), isNull);
+    await choose(note, copyRelative);
+    expect(clipboard.removeLast(), doc);
+    expect(client.peekProject('project-1'), isNull);
+    await choose(note, copyAbsolute);
+    expect(clipboard.removeLast(), '$root/$doc');
+    expect(fileInfoRequests, 1);
+    projectAvailable = true;
+    await choose(note, copyAbsolute);
+    expect(clipboard.removeLast(), '$root/$doc');
+    expect(fileInfoRequests, 1);
+    await choose(note, open);
+    expect(windows.last.path, doc);
+    expect(windows.last.fragment, 'feedback');
+    expect(windows.last.sessionId, 'session-1');
+    expect(windows.last.projectId, 'project-1');
+    expect(windows.last.absoluteCitation, isFalse);
+    final report = find.text('report.md', findRichText: true);
+    await choose(report, copyRelative);
+    expect(clipboard.removeLast(), '../agent/output/report.md');
+    await choose(report, copyAbsolute);
+    expect(clipboard.removeLast(), citation);
+    await choose(report, open);
+    expect(windows.last.path, citation);
+    expect(windows.last.absoluteCitation, isTrue);
+    await choose(find.text('Reference', findRichText: true), copy);
+    expect(clipboard.removeLast(), website);
+    await choose(find.text('Reference', findRichText: true), open);
+    expect(externalLinks.single['url'], website);
+    expect(externalLinks.single['useWebView'], isFalse);
+
+    await _openSessionHeaderMenu(tester);
+    await tester.tap(find.byKey(const Key('session-header-information')));
+    await tester.pumpAndSettle();
+    await choose(find.byKey(const Key('session-document-$doc')), copyRelative);
+    expect(clipboard.removeLast(), doc);
+    await choose(find.byKey(const Key('session-document-$doc')), copyAbsolute);
+    expect(clipboard.removeLast(), '$root/$doc');
+    await choose(find.byKey(const Key('session-document-$design')), open);
+    expect(windows.last.path, design);
+    expect(windows.last.absoluteCitation, isFalse);
+
+    final designs = find.byKey(const Key('session-overview-plugin-openpencil'));
+    await tester.tap(
+        find.descendant(of: designs, matching: find.text('All files')));
+    await tester.pumpAndSettle();
+    await choose(
+      find.byKey(const Key('session-document-designs/archive.op')),
+      copyAbsolute,
+    );
+    expect(clipboard.removeLast(), '$root/designs/archive.op');
+    expect(find.byType(SessionFilePreview), findsNothing);
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+
   for (final width in [390.0, 1600.0]) {
-    testWidgets('task analysis setting controls session task entry at $width',
-        (tester) async {
+    testWidgets('shows session subagents and their results at $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      final client = _clientForMessages(
+        const [],
+        activity: (_) => http.Response(
+          jsonEncode({
+            'data': {
+              'background_tasks': [],
+              'subagents': [
+                {
+                  'id': 'child-1',
+                  'name': 'Backend',
+                  'role': 'reviewer',
+                  'status': 'completed',
+                  'result': 'Checks passed.',
+                },
+                {
+                  'id': 'child-2',
+                  'name': 'Tests',
+                  'status': 'running',
+                },
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      addTearDown(client.dispose);
+      await tester.pumpWidget(
+        _TestApp(
+          home: _sessionScreen(
+            session: _session(),
+            client: client,
+            enableSpeechServices: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final strip = find.byKey(const Key('session-background-tasks'));
+      expect(find.descendant(of: strip, matching: find.text('Subagents')),
+          findsOneWidget);
+      await tester.tap(strip);
+      await tester.pumpAndSettle();
+      expect(find.text('reviewer'), findsOneWidget);
+      expect(find.textContaining('Completed'), findsOneWidget);
+      expect(find.textContaining('Last seen running'), findsOneWidget);
+      expect(find.text('Checks passed.'), findsNothing);
+      await tester.tap(find.text('Backend'));
+      await tester.pumpAndSettle();
+      expect(find.text('Checks passed.'), findsOneWidget);
+    });
+
+    testWidgets('session Goal and background task output at $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      var empty = false;
+      var offline = false;
+      var goalStatus = 'active';
+      final goalActions = <String>[];
+      final client = _clientForMessages(
+        const [],
+        activity: (request) {
+          if (request.method == 'POST') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            if (request.url.path.endsWith('/goal')) {
+              expect(body['expected_objective'], 'Verify reconnect behavior');
+              expect(body['expected_status'], goalStatus);
+              final action = body['action'] as String;
+              goalActions.add(action);
+              goalStatus = action == 'pause' ? 'paused' : 'active';
+            } else {
+              expect(body['task_id'], 'test-process');
+              empty = true;
+            }
+            return http.Response('', 204);
+          }
+          if (offline) return http.Response('', 503);
+          return http.Response(
+            jsonEncode({
+              'data': {
+                'goal_available': true,
+                'goal_actions': true,
+                'live_goal_actions': true,
+                'goal': empty
+                    ? null
+                    : {
+                        'objective': 'Verify reconnect behavior',
+                        'status': goalStatus,
+                      },
+                'background_tasks': empty
+                    ? []
+                    : [
+                        {
+                          'id': 'test-process',
+                          'can_stop': true,
+                          'command': 'flutter test test/auth/',
+                          if (request.url.queryParameters['output_for'] ==
+                              'test-process')
+                            'output': 'All reconnect tests passed.',
+                        },
+                      ],
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        },
+      );
+      addTearDown(client.dispose);
+      await tester.pumpWidget(
+        _TestApp(
+          home: _sessionScreen(
+            session: _session(),
+            client: client,
+            enableSpeechServices: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final goal = find.byKey(const Key('session-goal-card'));
+      final strip = find.byKey(const Key('session-background-tasks'));
+      final composer = find.byKey(const Key('session-composer'));
+      expect(find.text('Verify reconnect behavior'), findsOneWidget);
+      expect(tester.getTopLeft(goal).dy, lessThan(tester.getTopLeft(strip).dy));
+      expect(
+        tester.getBottomLeft(strip).dy,
+        lessThanOrEqualTo(tester.getTopLeft(composer).dy),
+      );
+
+      final goalMenu = find.byKey(const Key('session-goal-actions'));
+      await tester.tap(goalMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Pause goal'));
+      await tester.pumpAndSettle();
+      expect(goalActions, ['pause']);
+      expect(
+        find.descendant(of: goal, matching: find.textContaining('Paused')),
+        findsOneWidget,
+      );
+      await tester.tap(goalMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Resume goal'));
+      await tester.pumpAndSettle();
+      expect(goalActions, ['pause', 'resume']);
+
+      await tester.tap(
+        find.descendant(of: strip, matching: find.text('View tasks')),
+      );
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const Key('session-background-task-panel'));
+      expect(panel, findsOneWidget);
+      if (width == 390) {
+        expect(find.byType(BottomSheet), findsOneWidget);
+      } else {
+        expect(find.byType(AnchoredOverlayPanel), findsOneWidget);
+      }
+      await tester.tap(find.text('View output ›'));
+      await tester.pumpAndSettle();
+      expect(find.text('All reconnect tests passed.'), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(of: panel, matching: find.text('Stop background task')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Stop background task'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(strip, findsNothing);
+      expect(find.text('All reconnect tests passed.'), findsOneWidget);
+      expect(
+        find.text('The process is no longer listed as running.'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.descendant(of: panel, matching: find.byTooltip('Close')),
+      );
+      await tester.pumpAndSettle();
+      expect(goal, findsNothing);
+      expect(strip, findsNothing);
+      expect(find.text('View tasks'), findsNothing);
+
+      offline = true;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(strip, findsNothing);
+
+      empty = false;
+      offline = false;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(strip, findsOneWidget);
+      offline = true;
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(of: strip, matching: find.text('Last known')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('task analysis setting controls session task entry at $width', (
+      tester,
+    ) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = Size(width, 1000);
       addTearDown(tester.view.reset);
-      appSettingsController.debugReplaceSettings(AppSettings.defaults()
-          .copyWith(
-              autoTaskAnalysisEnabled: false,
-              desktopSessionRailCollapsed: false));
+      appSettingsController.debugReplaceSettings(
+        AppSettings.defaults().copyWith(
+          autoTaskAnalysisEnabled: false,
+          desktopSessionRailCollapsed: false,
+        ),
+      );
       final client = _clientForMessages(const []);
-      await tester.pumpWidget(_TestApp(
+      await tester.pumpWidget(
+        _TestApp(
           home: _sessionScreen(
-              session: _session(),
-              client: client,
-              enableSpeechServices: false)));
+            session: _session(),
+            client: client,
+            enableSpeechServices: false,
+          ),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.byType(WorkspaceAgentPanel), findsNothing);
       await _openSessionHeaderMenu(tester);
       expect(
-          find.byKey(const Key('session-header-tasks-button')), findsNothing);
-      expect(find.byKey(const Key('session-header-new-session-button')),
-          findsOneWidget);
+        find.byKey(const Key('session-header-tasks-button')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('session-header-new-session-button')),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(const Key('session-header-more-button')));
       await tester.pump();
 
-      appSettingsController.debugReplaceSettings(appSettingsController.settings
-          .copyWith(autoTaskAnalysisEnabled: true));
+      appSettingsController.debugReplaceSettings(
+        appSettingsController.settings.copyWith(autoTaskAnalysisEnabled: true),
+      );
       await tester.pumpAndSettle();
       if (width == 1600) {
         expect(find.byType(WorkspaceAgentPanel), findsOneWidget);
       }
       await _openSessionHeaderMenu(tester);
       expect(
-          find.byKey(const Key('session-header-tasks-button')), findsOneWidget);
-      appSettingsController.debugReplaceSettings(appSettingsController.settings
-          .copyWith(autoTaskAnalysisEnabled: false));
+        find.byKey(const Key('session-header-tasks-button')),
+        findsOneWidget,
+      );
+      appSettingsController.debugReplaceSettings(
+        appSettingsController.settings.copyWith(autoTaskAnalysisEnabled: false),
+      );
       await tester.pumpAndSettle();
       expect(
-          find.byKey(const Key('session-header-tasks-button')), findsNothing);
+        find.byKey(const Key('session-header-tasks-button')),
+        findsNothing,
+      );
       expect(find.byType(WorkspaceAgentPanel), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -472,8 +1614,77 @@ void main() {
     });
   }
 
-  testWidgets('shows session title in the session detail header',
+  for (final resume in [false, true]) {
+    testWidgets(
+      '${resume ? 'Resume an idle goal' : 'Set a goal'} preserves the draft',
       (tester) async {
+        final commands = <String>[];
+        final client = BridgeClient(
+          httpClient: _FakeHttpClient((request) async {
+            final path = request.url.path;
+            if (path == '/v2/sessions/session-1/turns') {
+              commands.add(jsonDecode(request.body)['content'] as String);
+              return http.Response('{}', 201);
+            }
+            final data = switch (path) {
+              '/v2/sessions/session-1/state' => _domainStateJson(const []),
+              '/v2/sessions/session-1/activity-status' => {
+                'background_tasks': [],
+                'goal_available': true,
+                'goal_actions': true,
+                if (resume)
+                  'goal': {'objective': 'Verify build', 'status': 'paused'},
+              },
+              _ => null,
+            };
+            if (data == null) return http.Response('', 404);
+            return http.Response(
+              jsonEncode({'data': data}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }),
+        );
+        addTearDown(client.dispose);
+        await tester.pumpWidget(
+          _TestApp(
+            home: _sessionScreen(
+              session: _session(),
+              client: client,
+              enableSpeechServices: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const Key('session-message-input')),
+          'Draft to keep',
+        );
+        await tester.pumpAndSettle();
+        if (resume) {
+          await tester.tap(find.byKey(const Key('session-goal-actions')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Resume goal'));
+        } else {
+          await _openSessionHeaderMenu(tester);
+          await tester.tap(find.byKey(const Key('session-header-create-goal')));
+          await tester.pumpAndSettle();
+          await tester.enterText(find.byType(TextFormField), 'Verify build');
+          await tester.pumpAndSettle();
+          await tester.tap(find.widgetWithText(FilledButton, 'Start'));
+        }
+        await tester.pumpAndSettle();
+        expect(commands, [
+          resume ? '/resume-goal Verify build' : '/goal Verify build',
+        ]);
+        expect(find.text('Draft to keep'), findsOneWidget);
+      },
+    );
+  }
+
+  testWidgets('shows session title in the session detail header', (
+    tester,
+  ) async {
     await tester.pumpWidget(
       _TestApp(
         home: _sessionScreen(
@@ -486,6 +1697,80 @@ void main() {
     await tester.pump();
 
     expect(find.text('Test Session'), findsOneWidget);
+  });
+
+  testWidgets('session opens runtime controls for its own project', (
+    tester,
+  ) async {
+    var active = true;
+    final client = BridgeClient(
+      httpClient: _FakeHttpClient((request) async {
+        final path = request.url.path;
+        if (path == '/v2/project-runtimes') {
+          expect(request.url.queryParameters, {'project_id': 'project-1'});
+        }
+        final data = switch (path) {
+          '/v2/project-runtimes' => [
+            if (active)
+              {
+                'project_id': 'project-1',
+                'project_name': 'Project One',
+                'runtimes': [
+                  {
+                    'directory': 'web',
+                    'name': 'Development server',
+                    'phase': 'running',
+                    'location': 'host',
+                  },
+                ],
+              },
+          ],
+          '/v2/projects/project-1/runtime' => {'targets': [], 'runtimes': []},
+          '/v2/sessions/session-1/state' => _domainStateJson(const []),
+          _ => [],
+        };
+        return http.Response(
+          jsonEncode({'data': data}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      }),
+    );
+    addTearDown(client.dispose);
+    await tester.pumpWidget(
+      _TestApp(
+        home: _sessionScreen(
+          session: _session(),
+          client: client,
+          enableSpeechServices: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final strip = find.byKey(const Key('project-runtime-status-strip'));
+    expect(
+      find.descendant(of: strip, matching: find.text('Running')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Development server'));
+    await tester.pumpAndSettle();
+    final runtimes = tester.widget<ProjectRuntimeScreen>(
+      find.byType(ProjectRuntimeScreen),
+    );
+    expect(runtimes.projectId, 'project-1');
+    expect(find.byKey(const Key('runtime-auto-configure')), findsOneWidget);
+
+    active = false;
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('project-runtime-status-strip')), findsNothing);
+    await _openSessionHeaderMenu(tester);
+    await tester.tap(
+      find.byKey(const Key('session-header-project-runtime-button')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(ProjectRuntimeScreen), findsOneWidget);
   });
 
   testWidgets('shows diff counts on the owning domain turn', (tester) async {
@@ -510,7 +1795,7 @@ void main() {
           'files': [
             'lib/example.dart',
             'lib/second.dart',
-            'test/example_test.dart'
+            'test/example_test.dart',
           ],
           'added': 4,
           'removed': 1,
@@ -529,11 +1814,12 @@ void main() {
           'files': [
             'lib/example.dart',
             'lib/second.dart',
-            'test/example_test.dart'
+            'test/example_test.dart',
           ],
           'added': 10,
           'removed': 3,
-          'patch': 'diff --git a/lib/example.dart b/lib/example.dart\n'
+          'patch':
+              'diff --git a/lib/example.dart b/lib/example.dart\n'
               '--- a/lib/example.dart\n+++ b/lib/example.dart\n'
               '@@ -1 +1 @@\n-old\n+new\n'
               'diff --git a/lib/second.dart b/lib/second.dart\n'
@@ -545,7 +1831,7 @@ void main() {
         },
         'created_at': '2026-05-09T10:00:02.000Z',
         'updated_at': '2026-05-09T10:00:02.000Z',
-      }
+      },
     ]);
 
     await tester.pumpWidget(
@@ -582,7 +1868,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('lib/example.dart'), findsNWidgets(2));
     expect(
-        find.textContaining('diff --git a/lib/example.dart'), findsOneWidget);
+      find.textContaining('diff --git a/lib/example.dart'),
+      findsOneWidget,
+    );
     expect(find.textContaining('diff --git a/lib/second.dart'), findsNothing);
     await tester.tap(find.byIcon(Icons.close_rounded));
     await tester.pump();
@@ -596,199 +1884,277 @@ void main() {
 
   for (final background in [false, true]) {
     testWidgets(
-        background
-            ? 'background replies remain unread until session refocus'
-            : 'marks a visible v2 assistant reply as read', (tester) async {
-      if (background) {
-        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-        addTearDown(() => tester.binding
-            .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
-      }
+      background
+          ? 'background replies remain unread until session refocus'
+          : 'marks a visible v2 assistant reply as read',
+      (tester) async {
+        if (background) {
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.paused,
+          );
+          addTearDown(
+            () => tester.binding.handleAppLifecycleStateChanged(
+              AppLifecycleState.resumed,
+            ),
+          );
+        }
+        final state = _domainStateJson([
+          _messageJson(
+            id: 'user-1',
+            sessionId: 'session-1',
+            role: 'user',
+            content: 'Question',
+            createdAt: '2026-05-09T10:00:00.000Z',
+          ),
+          _messageJson(
+            id: 'assistant-1',
+            sessionId: 'session-1',
+            role: 'assistant',
+            content: 'Answer',
+            createdAt: '2026-05-09T10:00:01.000Z',
+          ),
+        ]);
+        (state['session'] as Map<String, dynamic>)['unread_count'] = 1;
+        var readRequests = 0;
+        final client = BridgeClient(
+          httpClient: _FakeHttpClient((request) async {
+            if (request.method == 'GET' &&
+                request.url.path == '/v2/sessions/session-1/state') {
+              return http.Response(
+                jsonEncode({'data': state}),
+                200,
+                headers: {'content-type': 'application/json'},
+              );
+            }
+            if (request.method == 'GET' &&
+                request.url.path == '/v2/sessions/session-1/events') {
+              return http.Response(
+                '',
+                200,
+                headers: {'content-type': 'text/event-stream'},
+              );
+            }
+            if (request.method == 'PUT' &&
+                request.url.path == '/v2/sessions/session-1/read-state') {
+              readRequests += 1;
+              return http.Response('', 204);
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        await tester.pumpWidget(
+          _TestApp(
+            home: _sessionScreen(
+              session: _session(unreadCount: 1),
+              client: client,
+              enableSpeechServices: false,
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        if (background) {
+          expect(readRequests, 0);
+          expect(_fakeNotifications().cancelledIds, isEmpty);
+          tester.binding.handleAppLifecycleStateChanged(
+            AppLifecycleState.resumed,
+          );
+          await tester.pump();
+          await tester.pump();
+          expect(readRequests, greaterThan(0));
+        } else {
+          expect(readRequests, 1);
+        }
+        expect(
+          _fakeNotifications().cancelledIds,
+          contains('session-1'.hashCode),
+        );
+      },
+    );
+  }
+
+  testWidgets(
+    'v2 tools stay between the assistant segments that surround them',
+    (tester) async {
       final state = _domainStateJson([
         _messageJson(
           id: 'user-1',
           sessionId: 'session-1',
           role: 'user',
-          content: 'Question',
+          content: 'Inspect it',
           createdAt: '2026-05-09T10:00:00.000Z',
         ),
-        _messageJson(
-          id: 'assistant-1',
-          sessionId: 'session-1',
-          role: 'assistant',
-          content: 'Answer',
-          createdAt: '2026-05-09T10:00:01.000Z',
-        ),
       ]);
-      (state['session'] as Map<String, dynamic>)['unread_count'] = 1;
-      var readRequests = 0;
-      final client = BridgeClient(
-        httpClient: _FakeHttpClient((request) async {
-          if (request.method == 'GET' &&
-              request.url.path == '/v2/sessions/session-1/state') {
-            return http.Response(
-              jsonEncode({'data': state}),
-              200,
-              headers: {'content-type': 'application/json'},
-            );
-          }
-          if (request.method == 'GET' &&
-              request.url.path == '/v2/sessions/session-1/events') {
-            return http.Response(
-              '',
-              200,
-              headers: {'content-type': 'text/event-stream'},
-            );
-          }
-          if (request.method == 'PUT' &&
-              request.url.path == '/v2/sessions/session-1/read-state') {
-            readRequests += 1;
-            return http.Response('', 204);
-          }
-          return http.Response('not found', 404);
-        }),
-      );
+      final turn = (state['turns'] as List<Map<String, dynamic>>).single;
+      turn['segments'] = [
+        {
+          'id': 'assistant-before-segment',
+          'turn_id': turn['id'],
+          'sequence': 1,
+          'revision': 1,
+          'kind': 'assistant_message',
+          'state': 'completed',
+          'message': {
+            ..._domainMessageJson(
+              _messageJson(
+                id: 'assistant-before',
+                sessionId: 'session-1',
+                role: 'assistant',
+                content: 'I will inspect the file.',
+                createdAt: '2026-05-09T10:00:01.000Z',
+              ),
+              purpose: 'commentary',
+            ),
+          },
+          'activities': <Map<String, dynamic>>[],
+          'created_at': '2026-05-09T10:00:01.000Z',
+          'updated_at': '2026-05-09T10:00:01.000Z',
+        },
+        {
+          'id': 'tool-segment',
+          'turn_id': turn['id'],
+          'sequence': 2,
+          'revision': 1,
+          'kind': 'execution',
+          'state': 'completed',
+          'activities': [
+            {
+              'id': 'tool-1',
+              'turn_id': turn['id'],
+              'segment_id': 'tool-segment',
+              'sequence': 1,
+              'revision': 1,
+              'kind': 'tool_result',
+              'state': 'completed',
+              'title': '[command:completed] rg source (exit 0)',
+              'secondary': <String>[],
+              'payload': <String, dynamic>{},
+              'created_at': '2026-05-09T10:00:02.000Z',
+              'updated_at': '2026-05-09T10:00:02.000Z',
+            },
+          ],
+          'latest_activity_id': 'tool-1',
+          'created_at': '2026-05-09T10:00:02.000Z',
+          'updated_at': '2026-05-09T10:00:02.000Z',
+        },
+        {
+          'id': 'assistant-after-segment',
+          'turn_id': turn['id'],
+          'sequence': 3,
+          'revision': 1,
+          'kind': 'assistant_message',
+          'state': 'completed',
+          'message': {
+            ..._domainMessageJson(
+              _messageJson(
+                id: 'assistant-after',
+                sessionId: 'session-1',
+                role: 'assistant',
+                content: 'Inspection is complete.',
+                createdAt: '2026-05-09T10:00:03.000Z',
+              ),
+              purpose: 'final',
+            ),
+          },
+          'activities': <Map<String, dynamic>>[],
+          'created_at': '2026-05-09T10:00:03.000Z',
+          'updated_at': '2026-05-09T10:00:03.000Z',
+        },
+      ];
 
       await tester.pumpWidget(
         _TestApp(
           home: _sessionScreen(
-            session: _session(unreadCount: 1),
-            client: client,
+            session: _session(),
+            client: _clientForDomainState(state),
             enableSpeechServices: false,
           ),
         ),
       );
       await tester.pump();
-      await tester.pump();
 
-      if (background) {
-        expect(readRequests, 0);
-        expect(_fakeNotifications().cancelledIds, isEmpty);
-        tester.binding
-            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-        await tester.pump();
-        await tester.pump();
-        expect(readRequests, greaterThan(0));
-      } else {
-        expect(readRequests, 1);
-      }
-      expect(_fakeNotifications().cancelledIds, contains('session-1'.hashCode));
-    });
-  }
+      final before = find.text('I will inspect the file.');
+      final tool = find.textContaining('rg source');
+      final after = find.text('Inspection is complete.');
+      expect(before, findsOneWidget);
+      expect(tool, findsOneWidget);
+      expect(after, findsOneWidget);
+      expect(
+        tester.getTopLeft(tool).dy,
+        greaterThan(tester.getBottomLeft(before).dy),
+      );
+      expect(
+        tester.getTopLeft(after).dy,
+        greaterThan(tester.getBottomLeft(tool).dy),
+      );
+    },
+  );
 
-  testWidgets('v2 tools stay between the assistant segments that surround them',
-      (tester) async {
+  testWidgets('completed commentary replaces a cached partial prefix', (
+    tester,
+  ) async {
+    const timestamp = '2026-05-09T10:00:01.000Z';
+    const partial = 'I will inspect the';
+    const commentary = 'I will inspect the current session title.';
     final state = _domainStateJson([
       _messageJson(
         id: 'user-1',
         sessionId: 'session-1',
         role: 'user',
-        content: 'Inspect it',
-        createdAt: '2026-05-09T10:00:00.000Z',
+        content: 'Check the title',
+        createdAt: timestamp,
+      ),
+      _messageJson(
+        id: 'assistant-stream',
+        sessionId: 'session-1',
+        role: 'assistant',
+        content: '',
+        createdAt: timestamp,
+      ),
+      _messageJson(
+        id: 'assistant-commentary',
+        sessionId: 'session-1',
+        role: 'assistant',
+        content: commentary,
+        createdAt: timestamp,
+      ),
+    ], status: 'running');
+    final turn = (state['turns'] as List<Map<String, dynamic>>).single;
+    final segments = turn['segments'] as List<Map<String, dynamic>>;
+    (segments.first['message'] as Map<String, dynamic>)['state'] = 'running';
+    (segments.last['message'] as Map<String, dynamic>)['purpose'] =
+        'commentary';
+    final client = _clientForDomainState(state);
+    client.cacheSessionMessages('session-1', [
+      ChatMessage(
+        id: 'assistant-stream',
+        sessionId: 'session-1',
+        role: MessageRole.assistant,
+        content: partial,
+        createdAt: DateTime.parse(timestamp),
       ),
     ]);
-    final turn = (state['turns'] as List<Map<String, dynamic>>).single;
-    turn['segments'] = [
-      {
-        'id': 'assistant-before-segment',
-        'turn_id': turn['id'],
-        'sequence': 1,
-        'revision': 1,
-        'kind': 'assistant_message',
-        'state': 'completed',
-        'message': {
-          ..._domainMessageJson(
-            _messageJson(
-              id: 'assistant-before',
-              sessionId: 'session-1',
-              role: 'assistant',
-              content: 'I will inspect the file.',
-              createdAt: '2026-05-09T10:00:01.000Z',
-            ),
-            purpose: 'commentary',
-          ),
-        },
-        'activities': <Map<String, dynamic>>[],
-        'created_at': '2026-05-09T10:00:01.000Z',
-        'updated_at': '2026-05-09T10:00:01.000Z',
-      },
-      {
-        'id': 'tool-segment',
-        'turn_id': turn['id'],
-        'sequence': 2,
-        'revision': 1,
-        'kind': 'execution',
-        'state': 'completed',
-        'activities': [
-          {
-            'id': 'tool-1',
-            'turn_id': turn['id'],
-            'segment_id': 'tool-segment',
-            'sequence': 1,
-            'revision': 1,
-            'kind': 'tool_result',
-            'state': 'completed',
-            'title': '[command:completed] rg source (exit 0)',
-            'secondary': <String>[],
-            'payload': <String, dynamic>{},
-            'created_at': '2026-05-09T10:00:02.000Z',
-            'updated_at': '2026-05-09T10:00:02.000Z',
-          }
-        ],
-        'latest_activity_id': 'tool-1',
-        'created_at': '2026-05-09T10:00:02.000Z',
-        'updated_at': '2026-05-09T10:00:02.000Z',
-      },
-      {
-        'id': 'assistant-after-segment',
-        'turn_id': turn['id'],
-        'sequence': 3,
-        'revision': 1,
-        'kind': 'assistant_message',
-        'state': 'completed',
-        'message': {
-          ..._domainMessageJson(
-            _messageJson(
-              id: 'assistant-after',
-              sessionId: 'session-1',
-              role: 'assistant',
-              content: 'Inspection is complete.',
-              createdAt: '2026-05-09T10:00:03.000Z',
-            ),
-            purpose: 'final',
-          ),
-        },
-        'activities': <Map<String, dynamic>>[],
-        'created_at': '2026-05-09T10:00:03.000Z',
-        'updated_at': '2026-05-09T10:00:03.000Z',
-      },
-    ];
 
     await tester.pumpWidget(
       _TestApp(
         home: _sessionScreen(
-          session: _session(),
-          client: _clientForDomainState(state),
+          session: _session(status: SessionStatus.running),
+          client: client,
           enableSpeechServices: false,
         ),
       ),
     );
     await tester.pump();
 
-    final before = find.text('I will inspect the file.');
-    final tool = find.textContaining('rg source');
-    final after = find.text('Inspection is complete.');
-    expect(before, findsOneWidget);
-    expect(tool, findsOneWidget);
-    expect(after, findsOneWidget);
-    expect(tester.getTopLeft(tool).dy,
-        greaterThan(tester.getBottomLeft(before).dy));
-    expect(tester.getTopLeft(after).dy,
-        greaterThan(tester.getBottomLeft(tool).dy));
+    expect(find.text(partial), findsNothing);
+    expect(find.text(commentary), findsOneWidget);
   });
 
-  testWidgets('shorter v2 snapshot preserves cached streamed assistant reply',
-      (tester) async {
+  testWidgets('shorter v2 snapshot preserves cached streamed assistant reply', (
+    tester,
+  ) async {
     final state = _domainStateJson([
       _messageJson(
         id: 'user-1',
@@ -882,8 +2248,9 @@ void main() {
     expect(find.text('Test Session'), findsNothing);
   });
 
-  testWidgets('loads current session title from bridge on first open',
-      (tester) async {
+  testWidgets('loads current session title from bridge on first open', (
+    tester,
+  ) async {
     var detailRequests = 0;
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
@@ -940,8 +2307,9 @@ void main() {
     expect(detailRequests, 2);
   });
 
-  testWidgets('syncs updated session summary from parent widget',
-      (tester) async {
+  testWidgets('syncs updated session summary from parent widget', (
+    tester,
+  ) async {
     final client = _clientForMessages(const []);
     await tester.pumpWidget(
       _TestApp(
@@ -959,17 +2327,19 @@ void main() {
     expect(client.peekSessions()!.single.title, 'Test Session');
 
     final shared = client.peekSessions()!.single.copyWith(
-          title: 'Shared live title',
-          updatedAt: DateTime(2026, 5, 9, 10, 0, 30),
-        );
+      title: 'Shared live title',
+      updatedAt: DateTime(2026, 5, 9, 10, 0, 30),
+    );
     client.syncSessionSummary(shared);
     await tester.pump();
     expect(find.text('Shared live title'), findsOneWidget);
     // A delayed detail response must not roll the shared title back.
-    client.syncSessionSummary(shared.copyWith(
-      title: 'Delayed old title',
-      updatedAt: DateTime(2026, 5, 9),
-    ));
+    client.syncSessionSummary(
+      shared.copyWith(
+        title: 'Delayed old title',
+        updatedAt: DateTime(2026, 5, 9),
+      ),
+    );
     await tester.pump();
     expect(find.text('Shared live title'), findsOneWidget);
     expect(client.peekSessionById(shared.id)!.title, 'Shared live title');
@@ -977,13 +2347,11 @@ void main() {
     await tester.pumpWidget(
       _TestApp(
         home: _sessionScreen(
-          session: _session(
-            title: 'Fresh Title',
-            status: SessionStatus.running,
-          ).copyWith(
-            updatedAt: DateTime(2026, 5, 9, 10, 1),
-            lastMessagePreview: 'Latest response',
-          ),
+          session: _session(title: 'Fresh Title', status: SessionStatus.running)
+              .copyWith(
+                updatedAt: DateTime(2026, 5, 9, 10, 1),
+                lastMessagePreview: 'Latest response',
+              ),
           client: _clientForMessages(const []),
           enableSpeechServices: false,
         ),
@@ -1001,25 +2369,30 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     final client = _clientForMessages(const []);
-    await tester.pumpWidget(_TestApp(
-      home: _sessionScreen(
-        session: _session(),
-        client: client,
-        enableSpeechServices: false,
+    await tester.pumpWidget(
+      _TestApp(
+        home: _sessionScreen(
+          session: _session(),
+          client: client,
+          enableSpeechServices: false,
+        ),
       ),
-    ));
+    );
     await tester.pump();
-    client.syncSessionSummary(client.peekSessions()!.single.copyWith(
-          title: 'Shared sidebar and header title',
-          updatedAt: DateTime(2026, 5, 10),
-        ));
+    client.syncSessionSummary(
+      client.peekSessions()!.single.copyWith(
+        title: 'Shared sidebar and header title',
+        updatedAt: DateTime(2026, 5, 10),
+      ),
+    );
     await tester.pump();
     expect(find.text('Shared sidebar and header title'), findsNWidgets(2));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('stale message load does not overwrite newer session content',
-      (tester) async {
+  testWidgets('stale message load does not overwrite newer session content', (
+    tester,
+  ) async {
     final sessionOneMessages = Completer<http.Response>();
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
@@ -1068,8 +2441,9 @@ void main() {
                 'session': _sessionJson(
                   id: sessionId,
                   projectId: 'project-1',
-                  title:
-                      sessionId == 'session-1' ? 'Session One' : 'Session Two',
+                  title: sessionId == 'session-1'
+                      ? 'Session One'
+                      : 'Session Two',
                 ),
                 'git_status': null,
               },
@@ -1095,10 +2469,9 @@ void main() {
     await tester.pumpWidget(
       _TestApp(
         home: _sessionScreen(
-          session: _session(title: 'Session Two').copyWith(
-            id: 'session-2',
-            updatedAt: DateTime(2026, 5, 9, 10, 1),
-          ),
+          session: _session(
+            title: 'Session Two',
+          ).copyWith(id: 'session-2', updatedAt: DateTime(2026, 5, 9, 10, 1)),
           client: client,
           enableSpeechServices: false,
         ),
@@ -1138,220 +2511,378 @@ void main() {
   });
 
   testWidgets(
-      'loads older same-session messages when latest page is polluted by another session',
-      (tester) async {
-    final client = BridgeClient(
-      httpClient: _FakeHttpClient((request) async {
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/messages' &&
-            !request.url.queryParameters.containsKey('before_id') &&
-            !request.url.queryParameters.containsKey('after_id')) {
-          return http.Response(
-            jsonEncode({
-              'data': {
-                'messages': [
-                  _messageJson(
-                    id: 'system-1',
-                    sessionId: 'session-1',
-                    role: 'system',
-                    content: '[status] waiting',
-                    createdAt: '2026-05-09T10:00:00.000',
-                  ),
-                  _messageJson(
-                    id: 'foreign-user-1',
-                    sessionId: 'session-2',
-                    role: 'user',
-                    content: 'Foreign user message',
-                    createdAt: '2026-05-09T10:00:01.000',
-                  ),
-                  _messageJson(
-                    id: 'foreign-assistant-1',
-                    sessionId: 'session-2',
-                    role: 'assistant',
-                    content: 'Foreign assistant message',
-                    createdAt: '2026-05-09T10:00:02.000',
-                  ),
-                ],
-                'has_more': true,
-                'next_cursor': 'cursor-1',
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/messages' &&
-            request.url.queryParameters['before_id'] == 'cursor-1') {
-          return http.Response(
-            jsonEncode({
-              'data': {
-                'messages': [
-                  _messageJson(
-                    id: 'user-1',
-                    sessionId: 'session-1',
-                    role: 'user',
-                    content: 'Actual session question',
-                    createdAt: '2026-05-09T09:59:00.000',
-                  ),
-                  _messageJson(
-                    id: 'assistant-1',
-                    sessionId: 'session-1',
-                    role: 'assistant',
-                    content: 'Actual session answer',
-                    createdAt: '2026-05-09T09:59:01.000',
-                  ),
-                ],
-                'has_more': false,
-                'next_cursor': null,
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/events') {
-          return http.Response(
-            '',
-            200,
-            headers: {'content-type': 'text/event-stream'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1') {
-          return http.Response(
-            jsonEncode({
-              'data': {
-                'session': _sessionJson(),
-                'git_status': null,
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('not found', 404);
-      }),
-    );
-
-    await tester.pumpWidget(
-      _TestApp(
-        home: _sessionScreen(
-          session: _session(),
-          client: client,
-          enableSpeechServices: false,
-        ),
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
-
-    expect(find.text('Actual session question'), findsOneWidget);
-    expect(find.text('Actual session answer'), findsOneWidget);
-    expect(find.text('Foreign assistant message'), findsNothing);
-  });
-
-  testWidgets('desktop rail shows structured session overview cards',
-      (tester) async {
-    tester.view.physicalSize = const Size(1600, 1200);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    appSettingsController.debugReplaceSettings(
-      AppSettings.defaults().copyWith(desktopSessionRailCollapsed: false),
-    );
-
-    final client = BridgeClient(
-      httpClient: _FakeHttpClient((request) async {
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/messages') {
-          return http.Response(
-            jsonEncode({'data': []}),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/events') {
-          return http.Response(
-            '',
-            200,
-            headers: {'content-type': 'text/event-stream'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1') {
-          return http.Response(
-            jsonEncode({
-              'data': {
-                'session': _sessionJson(runtimeSessionRef: 'runtime-session-1'),
-                'git_status': {
-                  'ahead': 2,
-                  'behind': 0,
-                  'changed_count': 3,
-                  'dirty': true,
+    'loads older same-session messages when latest page is polluted by another session',
+    (tester) async {
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          if (request.method == 'GET' &&
+              request.url.path == '/sessions/session-1/messages' &&
+              !request.url.queryParameters.containsKey('before_id') &&
+              !request.url.queryParameters.containsKey('after_id')) {
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  'messages': [
+                    _messageJson(
+                      id: 'system-1',
+                      sessionId: 'session-1',
+                      role: 'system',
+                      content: '[status] waiting',
+                      createdAt: '2026-05-09T10:00:00.000',
+                    ),
+                    _messageJson(
+                      id: 'foreign-user-1',
+                      sessionId: 'session-2',
+                      role: 'user',
+                      content: 'Foreign user message',
+                      createdAt: '2026-05-09T10:00:01.000',
+                    ),
+                    _messageJson(
+                      id: 'foreign-assistant-1',
+                      sessionId: 'session-2',
+                      role: 'assistant',
+                      content: 'Foreign assistant message',
+                      createdAt: '2026-05-09T10:00:02.000',
+                    ),
+                  ],
+                  'has_more': true,
+                  'next_cursor': 'cursor-1',
                 },
-              },
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'GET' && request.url.path == '/projects') {
-          return http.Response(
-            jsonEncode({
-              'data': [
-                {
-                  'id': 'project-1',
-                  'name': 'Omni Desktop',
-                  'root_path':
-                      '/home/junjie/code/omni-code-worktree-feat-desktop',
-                  'updated_at': '2026-05-09T10:00:00.000',
-                  'session_count': 1,
-                  'last_session_preview': null,
-                  'git_branch': 'feat/desktop-rail',
-                  'git_status': 'dirty',
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.method == 'GET' &&
+              request.url.path == '/sessions/session-1/messages' &&
+              request.url.queryParameters['before_id'] == 'cursor-1') {
+            return http.Response(
+              jsonEncode({
+                'data': {
+                  'messages': [
+                    _messageJson(
+                      id: 'user-1',
+                      sessionId: 'session-1',
+                      role: 'user',
+                      content: 'Actual session question',
+                      createdAt: '2026-05-09T09:59:00.000',
+                    ),
+                    _messageJson(
+                      id: 'assistant-1',
+                      sessionId: 'session-1',
+                      role: 'assistant',
+                      content: 'Actual session answer',
+                      createdAt: '2026-05-09T09:59:01.000',
+                    ),
+                  ],
+                  'has_more': false,
+                  'next_cursor': null,
                 },
-              ],
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        return http.Response('not found', 404);
-      }),
-    );
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          if (request.method == 'GET' &&
+              request.url.path == '/sessions/session-1/events') {
+            return http.Response(
+              '',
+              200,
+              headers: {'content-type': 'text/event-stream'},
+            );
+          }
+          if (request.method == 'GET' &&
+              request.url.path == '/sessions/session-1') {
+            return http.Response(
+              jsonEncode({
+                'data': {'session': _sessionJson(), 'git_status': null},
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return http.Response('not found', 404);
+        }),
+      );
 
-    await client.listProjects();
-
-    await tester.pumpWidget(
-      _TestApp(
-        home: _sessionScreen(
-          session: _session(runtimeSessionRef: 'runtime-session-1'),
-          client: client,
-          enableSpeechServices: false,
+      await tester.pumpWidget(
+        _TestApp(
+          home: _sessionScreen(
+            session: _session(),
+            client: client,
+            enableSpeechServices: false,
+          ),
         ),
-      ),
-    );
-    await tester.pump();
-    await tester.pump();
+      );
+      await tester.pump();
+      await tester.pump();
 
-    expect(find.text('Session overview'), findsOneWidget);
-    expect(find.text('Project context'), findsOneWidget);
-    expect(find.text('Git snapshot'), findsOneWidget);
-    expect(find.text('Omni Desktop'), findsAtLeastNWidgets(1));
-    expect(find.text('feat/desktop-rail'), findsOneWidget);
-    expect(find.text('3 changed'), findsOneWidget);
-    expect(
-        find.byKey(const Key('session-rail-copy-id-button')), findsOneWidget);
-    expect(
-      find.byKey(
-        const Key('session-project-ai-approval-prompt-entry'),
-      ),
-      findsOneWidget,
+      expect(find.text('Actual session question'), findsOneWidget);
+      expect(find.text('Actual session answer'), findsOneWidget);
+      expect(find.text('Foreign assistant message'), findsNothing);
+    },
+  );
+
+  for (final width in [390.0, 1600.0]) {
+    testWidgets(
+      'session information orders plugin files and pins two documents at $width',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        appSettingsController.debugReplaceSettings(
+          AppSettings.defaults().copyWith(desktopSessionRailCollapsed: false),
+        );
+        final client = BridgeClient(
+          httpClient: _FakeHttpClient((request) async {
+            const headers = {'content-type': 'application/json'};
+            switch (request.url.path) {
+              case '/v2/sessions/session-1/information':
+                return http.Response(
+                  jsonEncode({
+                    'data': {
+                      'repositories': [
+                        {
+                          'name': 'client',
+                          'path': 'apps/client',
+                          'status': {
+                            'branch': 'feature/ui',
+                            'ahead': 2,
+                            'changed_count': 3,
+                          },
+                        },
+                        {
+                          'name': 'server',
+                          'path': 'apps/server',
+                          'status': {'branch': 'main'},
+                        },
+                      ],
+                      'changed_files': [
+                        'lib/main.dart',
+                        'docs/verification.md',
+                        'docs/notes.md',
+                        'README.md',
+                      ],
+                      'overview_sections': [
+                        {
+                          'plugin_id': 'openpencil',
+                          'title': 'Project mockups',
+                          'order': width == 390 ? 50 : 220,
+                          'files': [
+                            {'path': 'designs/main.op'},
+                          ],
+                        },
+                      ],
+                    },
+                  }),
+                  200,
+                  headers: headers,
+                );
+              case '/workspace-agent':
+                expect(request.url.queryParameters['session_id'], 'session-1');
+                Map<String, Object?> task(String id, String title, String updatedAt,
+                    {String sessionId = 'session-1', bool archived = false}) => {
+                      'session_id': sessionId,
+                      'project_id': 'project-1',
+                      'archived': archived,
+                      'task': {
+                        'id': id,
+                        'title': title,
+                        'summary': 'A full task description',
+                        'status': 'completed',
+                        'updated_at': updatedAt,
+                      },
+                    };
+                return http.Response(jsonEncode({'data': {
+                  'scope': <String, Object?>{}, 'selected_sessions': 1, 'cached_sessions': 1,
+                  'tasks': width == 390 ? [] : [
+                    task('older', 'Older task', '2026-12-01T12:00:00Z'),
+                    task('latest', 'Verify desktop settings', '2026-12-02T12:00:00Z'),
+                    task('foreign', 'Another session task', '2026-12-03T12:00:00Z', sessionId: 'foreign'),
+                    task('archived', 'Archived task', '2026-12-04T12:00:00Z', archived: true),
+                  ],
+                }}), 200, headers: headers);
+              case '/sessions/session-1':
+                return http.Response(
+                  jsonEncode({
+                    'data': {
+                      'session': _sessionJson(
+                        runtimeSessionRef: 'runtime-session-1',
+                      ),
+                    },
+                  }),
+                  200,
+                  headers: headers,
+                );
+              case '/sessions/session-1/messages':
+                return http.Response(
+                  jsonEncode({'data': []}),
+                  200,
+                  headers: headers,
+                );
+              case '/sessions/session-1/events':
+                return http.Response(
+                  '',
+                  200,
+                  headers: {'content-type': 'text/event-stream'},
+                );
+              case '/files/info':
+                return http.Response(
+                  jsonEncode({
+                    'data': {
+                      'name': 'verification.md',
+                      'size': 18,
+                      'content_type': 'text/plain',
+                    },
+                  }),
+                  200,
+                  headers: headers,
+                );
+              case '/files':
+                return http.Response('# Verification result', 200);
+              default:
+                return http.Response('not found', 404);
+            }
+          }),
+        );
+        addTearDown(client.dispose);
+        await tester.pumpWidget(
+          _TestApp(
+            home: _sessionScreen(
+              session: _session(runtimeSessionRef: 'runtime-session-1'),
+              client: client,
+              enableSpeechServices: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final heading = find.byKey(const Key('session-header-back-title'));
+        expect(
+          find.descendant(of: heading, matching: find.text('Git · 2 repositories')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: heading, matching: find.byIcon(Icons.fork_right_rounded)),
+          findsOneWidget,
+        );
+        if (width == 390) {
+          await _openSessionHeaderMenu(tester);
+          await tester.tap(find.byKey(const Key('session-header-information')));
+          await tester.pumpAndSettle();
+        }
+        expect(find.text('Git state'), findsOneWidget);
+        final latestTask = find.byKey(const Key('session-latest-task'));
+        expect(find.byKey(const Key('session-agent-tasks')), findsNothing);
+        expect(find.text('Older task'), findsNothing);
+        expect(find.text('Another session task'), findsNothing);
+        expect(find.text('Archived task'), findsNothing);
+        expect(find.text('A full task description'), findsNothing);
+        if (width == 390) {
+          expect(latestTask, findsNothing);
+        } else {
+          expect(find.descendant(of: latestTask, matching: find.text('Verify desktop settings')), findsOneWidget);
+          expect(find.descendant(of: latestTask, matching: find.text('Completed')), findsOneWidget);
+          expect(tester.getTopLeft(latestTask).dy,
+              lessThan(tester.getTopLeft(find.text('Markdown changed in this session')).dy));
+          final controls = find.byKey(const Key('session-rail-open-button'));
+          final openStyle = tester.widget<IconButton>(controls).style!;
+          expect(openStyle.side!.resolve({WidgetState.selected}), BorderSide.none);
+          expect(openStyle.backgroundColor!.resolve({WidgetState.selected}), isNot(Colors.transparent));
+          final collapseStyle = tester.widget<IconButton>(find.byKey(
+              const Key('session-rail-collapse-button'))).style!;
+          expect(collapseStyle.side!.resolve({}), BorderSide.none);
+          expect(collapseStyle.backgroundColor!.resolve({}), Colors.transparent);
+        }
+        final overview = find.text('Project mockups');
+        final beforeOrAfter = width == 390
+            ? find.text('Markdown changed in this session')
+            : find.text('Git state');
+        expect(overview, findsOneWidget);
+        expect(
+          tester.getTopLeft(overview).dy,
+          width == 390
+              ? lessThan(tester.getTopLeft(beforeOrAfter).dy)
+              : greaterThan(tester.getTopLeft(beforeOrAfter).dy),
+        );
+        expect(find.byKey(const Key('session-document-designs/main.op')),
+            findsOneWidget);
+        expect(find.text('./apps'), findsOneWidget);
+        expect(find.text('feature/ui'), findsOneWidget);
+        expect(find.textContaining('3 changed'), findsOneWidget);
+        expect(find.text('server'), findsOneWidget);
+        expect(
+          find.byKey(const Key('session-rail-copy-id-button')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const Key('session-project-ai-approval-prompt-entry')),
+          findsNothing,
+        );
+        expect(find.text('README.md'), findsNothing);
+        expect(find.text('main.dart'), findsNothing);
+        await tester.tap(
+          find.byKey(const Key('session-document-docs/verification.md')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('markdown-file-preview-title')),
+          findsOneWidget,
+        );
+        expect(find.text('Verification result'), findsOneWidget);
+      },
     );
-  });
+  }
+
+  for (final (width, inline) in [
+    (820.0, false),
+    (950.0, false),
+    (1100.0, true),
+  ]) {
+    testWidgets('title opens session information at desktop width $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      appSettingsController.debugReplaceSettings(
+        AppSettings.defaults().copyWith(
+          desktopSessionRailCollapsed: true,
+          desktopNavigationCollapsed: false,
+        ),
+      );
+      final client = _clientForMessages(const []);
+      addTearDown(client.dispose);
+      await tester.pumpWidget(
+        _TestApp(
+          home: _sessionScreen(
+            session: _session(),
+            client: client,
+            enableSpeechServices: false,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final entry = find.byKey(const Key('session-rail-open-button'));
+      final rail = find.byKey(const Key('session-information-rail'));
+      expect(entry, findsOneWidget);
+      expect(rail, findsNothing);
+      await tester.tap(entry);
+      await tester.pumpAndSettle();
+      expect(rail, findsOneWidget);
+      expect(tester.getRect(rail).right, width);
+      expect(
+        appSettingsController.settings.desktopSessionRailCollapsed,
+        !inline,
+      );
+      await tester.tap(find.byKey(const Key('session-rail-collapse-button')));
+      await tester.pumpAndSettle();
+      expect(rail, findsNothing);
+      expect(entry, findsOneWidget);
+    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+  }
 
   testWidgets(
       'desktop session rail is collapsed by default and persists toggle',
@@ -1360,6 +2891,9 @@ void main() {
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+
+    final settingsStore = _MemoryAppSettingsStore();
+    appSettingsController.debugReplaceStore(settingsStore);
 
     await tester.pumpWidget(
       _TestApp(
@@ -1370,8 +2904,7 @@ void main() {
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(appSettingsController.settings.desktopSessionRailCollapsed, isTrue);
     expect(find.byKey(const Key('session-rail-expand-button')), findsNothing);
@@ -1379,7 +2912,7 @@ void main() {
       find.byKey(const Key('session-rail-collapse-button')),
       findsNothing,
     );
-    expect(find.text('Session overview'), findsNothing);
+    expect(find.text('Git state'), findsNothing);
 
     await _openSessionHeaderMenu(tester);
     expect(
@@ -1390,27 +2923,29 @@ void main() {
 
     await tester
         .tap(find.byKey(const Key('session-header-toggle-rail-button')));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(appSettingsController.settings.desktopSessionRailCollapsed, isFalse);
+    expect(jsonDecode(settingsStore.value!)['desktop_session_rail_collapsed'],
+        isFalse);
     expect(
       find.byKey(const Key('session-rail-collapse-button')),
       findsOneWidget,
     );
-    expect(find.text('Session overview'), findsOneWidget);
+    expect(find.text('Git state'), findsOneWidget);
 
     await _openSessionHeaderMenu(tester);
     expect(find.text('Hide session details'), findsOneWidget);
 
     await tester
         .tap(find.byKey(const Key('session-header-toggle-rail-button')));
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
     expect(appSettingsController.settings.desktopSessionRailCollapsed, isTrue);
+    expect(jsonDecode(settingsStore.value!)['desktop_session_rail_collapsed'],
+        isTrue);
     expect(find.byKey(const Key('session-rail-expand-button')), findsNothing);
-    expect(find.text('Session overview'), findsNothing);
+    expect(find.text('Git state'), findsNothing);
   });
 
   testWidgets('hides copy agent id actions when runtime session ref is absent',
@@ -1504,86 +3039,169 @@ void main() {
     );
   });
 
-  testWidgets('navigation new session asks for project on session page',
+  testWidgets(
+      'session menu opens a new session page and retries creation in place',
       (tester) async {
     tester.view.physicalSize = const Size(1600, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
 
-    var projectRequests = 0;
+    final requests = <Map<String, dynamic>>[];
+    final turnRequests = <(String, Map<String, dynamic>)>[];
+    final firstCreation = Completer<void>();
+    final recorder =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const recorderChannel = MethodChannel('com.llfbandit.record/messages');
+    recorder.setMockMethodCallHandler(recorderChannel, (_) async => null);
+    addTearDown(() => recorder.setMockMethodCallHandler(recorderChannel, null));
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/messages') {
-          return http.Response(
-            jsonEncode({'data': []}),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
-        }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/events') {
-          return http.Response(
-            '',
-            200,
-            headers: {'content-type': 'text/event-stream'},
-          );
+        http.Response data(Object value) => http.Response(
+              jsonEncode({'data': value}),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+        if (request.method == 'GET' && request.url.path == '/agents') {
+          return data([
+            {'id': 'codex', 'installed': true}
+          ]);
         }
         if (request.method == 'GET' && request.url.path == '/projects') {
-          projectRequests += 1;
           return http.Response(
             jsonEncode({
               'data': [
-                {
-                  'id': 'project-1',
-                  'name': 'Current Project',
-                  'root_path': '/workspace/current',
-                  'updated_at': '2026-05-09T10:00:00.000',
-                  'session_count': 1,
-                  'last_session_preview': null,
-                },
-                {
-                  'id': 'project-2',
-                  'name': 'Other Project',
-                  'root_path': '/workspace/other',
-                  'updated_at': '2026-05-09T10:01:00.000',
-                  'session_count': 0,
-                  'last_session_preview': null,
-                },
+                for (final project in [
+                  ('other-project', 'Other Project'),
+                  ('current-project', 'Current Project'),
+                ])
+                  {
+                    'id': project.$1,
+                    'name': project.$2,
+                    'root_path': '/workspace/${project.$1}',
+                    'updated_at': '2026-05-09T10:00:00.000Z',
+                    'session_count': 0,
+                  },
               ],
             }),
             200,
             headers: {'content-type': 'application/json'},
           );
         }
+        if (request.method == 'POST' && request.url.path == '/v2/sessions') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          requests.add(body);
+          if (requests.length == 1) {
+            await firstCreation.future;
+            return http.Response('Response lost', 503);
+          }
+          return data(_sessionJson(
+              id: body['client_session_id'] as String,
+              projectId: body['project_id'] as String,
+              title: 'New session ready'));
+        }
+        final parts = request.url.pathSegments;
+        if (request.method == 'POST' && parts.last == 'turns') {
+          turnRequests.add(
+              (parts[2], jsonDecode(request.body) as Map<String, dynamic>));
+          return data({});
+        }
+        if (request.method == 'GET' &&
+            parts.length >= 3 &&
+            parts[0] == 'v2' &&
+            parts[1] == 'sessions') {
+          if (parts.last == 'state') {
+            final turn = turnRequests
+                .where((entry) => entry.$1 == parts[2])
+                .firstOrNull
+                ?.$2;
+            final state = _domainStateJson([
+              if (turn != null)
+                _messageJson(
+                    id: turn['user_message_id'] as String,
+                    sessionId: parts[2],
+                    role: 'user',
+                    content: turn['content'] as String,
+                    createdAt: '2026-05-09T10:00:00.000Z'),
+            ], sessionId: parts[2], status: turn == null ? 'idle' : 'running');
+            if (BridgeClient.isFirstWorkSessionId(parts[2])) {
+              (state['session'] as Map<String, dynamic>)['title'] =
+                  'New session ready';
+            }
+            return data(state);
+          }
+          if (parts.length == 3 &&
+              BridgeClient.isFirstWorkSessionId(parts[2])) {
+            return data({
+              'session': _sessionJson(
+                  id: parts[2],
+                  projectId: 'current-project',
+                  title: 'New session ready'),
+              'diffs': []
+            });
+          }
+        }
         return http.Response('not found', 404);
       }),
     );
-    await client.listProjects();
-    projectRequests = 0;
 
     await tester.pumpWidget(
       _TestApp(
         home: _sessionScreen(
-          session: _session(),
+          session: _session(projectId: 'current-project'),
           client: client,
           enableSpeechServices: false,
         ),
       ),
     );
-    await tester.pump();
-    await tester.pump();
+    await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('navigation-new-session-button')));
+    await _openSessionHeaderMenu(tester);
+    await tester
+        .tap(find.byKey(const Key('session-header-new-session-button')));
     await tester.pump();
-    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
 
-    expect(projectRequests, 0);
-    expect(find.text('Select project'), findsOneWidget);
-    expect(find.text('Current Project'), findsAtLeastNWidgets(1));
-    expect(find.text('Other Project'), findsAtLeastNWidgets(1));
-    expect(find.text('Session title (optional)'), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('Select project'), findsNothing);
+    expect(requests.single['project_id'], 'current-project');
+    final id = requests.single['client_session_id'] as String;
+    expect(id, startsWith('first-work-'));
+    final page = find.byWidgetPredicate(
+        (widget) => widget is SessionDetailScreen && widget.session.id == id);
+    Finder inPage(Key key) =>
+        find.descendant(of: page, matching: find.byKey(key));
+    final input = inPage(const Key('session-message-input'));
+    final send = inPage(const Key('session-send-button'));
+    await tester.enterText(input, 'Keep this draft');
+    await tester.pump();
+    expect(tester.widget<TextButton>(send).onPressed, isNull);
+
+    firstCreation.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Response lost'), findsOneWidget);
+    final originalSettings = appSettingsController.settings;
+    addTearDown(
+        () => appSettingsController.debugReplaceSettings(originalSettings));
+    appSettingsController.debugReplaceSettings(originalSettings.copyWith(
+      compressAssistantReplies: !originalSettings.compressAssistantReplies,
+    ));
+    final retry = find.widgetWithText(TextButton, 'Retry');
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(2));
+    expect(requests.first, requests.last);
+    expect(find.text('New session ready'), findsOneWidget);
+    expect(tester.widget<TextField>(input).controller!.text, 'Keep this draft');
+    expect(client.peekSessionById(id), isNull);
+    await tester.tap(send);
+    await tester.pumpAndSettle();
+    expect(turnRequests.single.$1, id);
+    expect(turnRequests.single.$2['content'], 'Keep this draft');
+    expect(client.peekSessionById(id)?.status, SessionStatus.running);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 7));
+    client.dispose();
   });
 
   testWidgets('pressing enter sends the current draft on desktop',
@@ -1820,7 +3438,7 @@ void main() {
     await events.close();
   }, skip: true); // Replaced by stable v2 turn and user-message IDs.
 
-  testWidgets('image picker sends image markdown without text', (tester) async {
+  testWidgets('image picker submits an image reference without typed text', (tester) async {
     final photo = await tester.runAsync(() async {
       final dir = await Directory.systemTemp.createTemp('omni-code-test-');
       final file = File('${dir.path}/photo.png');
@@ -1918,7 +3536,7 @@ void main() {
 
     expect(sentBodies, hasLength(1));
     expect(uploadedPaths, [photo!.path]);
-    expect(sentBodies.single['content'], '![photo.png](/tmp/uuid-photo.png)');
+    expect(sentBodies.single['content'], '[Image1]\n\n![photo.png](/tmp/uuid-photo.png)');
     expect(sentBodies.single['input_mode'], 'text');
     expect(find.byKey(const Key('session-pending-image-strip')), findsNothing);
   });
@@ -2027,7 +3645,7 @@ void main() {
     expect(sentBodies, hasLength(1));
     expect(
       sentBodies.single['content'],
-      'Please inspect these images\n\n'
+      'Please inspect these images[Image1][File1]\n\n'
       '![photo.png](/tmp/uuid-photo.png)\n'
       '[report.pdf](/tmp/uuid-report.pdf)',
     );
@@ -2335,7 +3953,7 @@ void main() {
 
     expect(uploadCount, 1);
     expect(sentBodies.single['content'],
-        '![clipboard.png](/tmp/uuid-clipboard.png)');
+        '[Image1]\n\n![clipboard.png](/tmp/uuid-clipboard.png)');
   });
 
   testWidgets('slash input shows command suggestions', (tester) async {
@@ -2503,51 +4121,28 @@ void main() {
     );
   });
 
-  testWidgets('dollar input shows and applies Codex skill suggestions',
+  testWidgets('bare dollar opens the slash command popup and supports selection',
       (tester) async {
-    var commandRequestCount = 0;
+    final desktop = defaultTargetPlatform == TargetPlatform.linux;
+    final stalled = Completer<http.Response>();
+    final refreshed = Completer<http.Response>();
+    var requests = 0;
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/messages') {
-          return http.Response(jsonEncode({'data': []}), 200,
-              headers: {'content-type': 'application/json'});
+        if (request.url.path == '/agents/commands') {
+          if (++requests == 1) return stalled.future;
+          return refreshed.future;
         }
-        if (request.method == 'GET' &&
-            request.url.path == '/sessions/session-1/events') {
+        if (request.url.path == '/sessions/session-1/messages') {
+          return _skillFixtureResponse([]);
+        }
+        if (request.url.path == '/sessions/session-1/events') {
           return http.Response('', 200,
               headers: {'content-type': 'text/event-stream'});
-        }
-        if (request.method == 'GET' && request.url.path == '/agents/commands') {
-          commandRequestCount += 1;
-          expect(request.url.queryParameters['session_id'], 'session-1');
-          return http.Response(
-            jsonEncode({
-              'data': [
-                {
-                  'kind': 'codex',
-                  'commands': [
-                    if (commandRequestCount > 1)
-                      {
-                        'name': r'$skill-creator',
-                        'description': 'Create or update a Codex skill',
-                      },
-                    {
-                      'name': '/review',
-                      'description': 'Review changes',
-                    },
-                  ],
-                },
-              ],
-            }),
-            200,
-            headers: {'content-type': 'application/json'},
-          );
         }
         return http.Response('not found', 404);
       }),
     );
-
     await tester.pumpWidget(_TestApp(
       home: _sessionScreen(
         session: _session(),
@@ -2556,23 +4151,231 @@ void main() {
       ),
     ));
     await tester.pump();
+    expect(requests, 1);
 
     final input = find.byKey(const Key('session-message-input'));
-    await tester.tap(input);
-    await tester.enterText(input, r'$skill');
+    final panel = find.byKey(const Key('session-command-suggestions'));
+    final skeleton = find.byKey(const Key('skill-suggestions-skeleton'));
+    final field = tester.widget<TextField>(input);
+    await tester.enterText(input, r'$');
     await tester.pump();
     await tester.pump();
-    await tester.pump();
+    expect(panel, findsOneWidget);
+    expect(skeleton, findsOneWidget);
+    expect(requests, 1);
+    if (desktop) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(field.controller!.text, r'$');
+    }
 
-    expect(commandRequestCount, 2);
-    expect(find.text(r'$skill-creator'), findsOneWidget);
-    expect(find.text('/review'), findsNothing);
-    await tester.tap(find.text(r'$skill-creator'));
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(find.text('Could not load skills'), findsOneWidget);
+    expect(skeleton, findsNothing);
+    await tester.pump(const Duration(seconds: 6));
+    expect(requests, 1);
+    await tester.tap(find.descendant(of: panel, matching: find.text('Retry')));
+    await tester.pump();
+    expect(requests, 2);
+    expect(skeleton, findsOneWidget);
+    stalled.complete(_skillFixtureResponse([]));
+
+    refreshed.complete(_skillFixtureResponse([
+      {
+        'kind': 'codex',
+        'commands': [
+          {'name': r'$design-draft'},
+          {'name': r'$openpencil-design'},
+          {'name': '/review'},
+        ],
+      },
+    ]));
+    await tester.pump();
     await tester.pump();
     expect(
-      tester.widget<TextField>(input).controller!.text,
-      r'$skill-creator ',
+      find.descendant(of: panel, matching: find.text('/review')),
+      findsNothing,
     );
+    await tester.tap(
+      find.text(r'$design-draft'),
+      kind: desktop ? PointerDeviceKind.mouse : PointerDeviceKind.touch,
+    );
+    await tester.pump();
+    expect(field.controller!.text, r'$design-draft ');
+    expect(field.focusNode!.hasFocus, isTrue);
+    expect(panel, findsNothing);
+
+    if (!desktop) return;
+    await tester.enterText(input, r'$missing');
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('No matching skills'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect(panel, findsNothing);
+
+    await tester.enterText(input, r'$');
+    await tester.pump();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(field.controller!.text, r'$openpencil-design ');
+    expect(panel, findsNothing);
+  },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.linux,
+        TargetPlatform.android,
+      }));
+
+  for (final agent in ['codex', 'claude_code', 'open_code', 'acp', 'pi']) {
+    testWidgets('dollar input applies preloaded skills for $agent',
+        (tester) async {
+      var commandRequestCount = 0;
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          if (request.url.path == '/sessions/session-1/messages') {
+            return _skillFixtureResponse([]);
+          }
+          if (request.url.path == '/sessions/session-1/events') {
+            return http.Response('', 200,
+                headers: {'content-type': 'text/event-stream'});
+          }
+          if (request.url.path == '/v2/sessions/session-1/pi-commands') {
+            return _skillFixtureResponse([
+              {'name': '/extension', 'description': 'Pi extension command'},
+            ]);
+          }
+          if (request.url.path == '/agents/commands') {
+            commandRequestCount += 1;
+            expect(request.url.queryParameters, {'session_id': 'session-1'});
+            return _skillFixtureResponse([
+              {
+                'kind': 'custom',
+                'commands': [
+                  {'name': r'$design-unrelated', 'description': 'Other agent'},
+                ],
+              },
+              {
+                'kind': agent,
+                'commands': [
+                  {'name': r'$design-draft', 'description': 'Create a draft'},
+                  {'name': '/review', 'description': 'Review changes'},
+                ],
+              },
+            ]);
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+
+      await tester.pumpWidget(_TestApp(
+        home: _sessionScreen(
+          session: _session(agentId: agent),
+          client: client,
+          enableSpeechServices: false,
+        ),
+      ));
+      await tester.pump();
+
+      final input = find.byKey(const Key('session-message-input'));
+      Future<void> verifyPiExtensionCommand() async {
+        await tester.enterText(input, '/ext');
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('/extension'), findsOneWidget);
+      }
+
+      if (agent == 'pi') await verifyPiExtensionCommand();
+      await tester.enterText(input, r'$design-wip Keep the task');
+      await tester.pump();
+      expect(find.text(r'$design-draft'), findsNothing);
+
+      final controller = tester.widget<TextField>(input).controller!;
+      controller.selection = const TextSelection.collapsed(offset: 4);
+      await tester.pump();
+      await tester.pump();
+      expect(commandRequestCount, 1);
+      expect(find.text(r'$design-draft'), findsOneWidget);
+      expect(find.text(r'$design-unrelated'), findsNothing);
+      expect(find.text('/review'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(controller.text, r'$design-draft Keep the task');
+      expect(controller.selection.baseOffset, r'$design-draft '.length);
+      expect(find.text(r'$design-draft'), findsNothing);
+
+      if (agent == 'pi') await verifyPiExtensionCommand();
+    }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
+  }
+
+  testWidgets('draft skill lookup yields to the created session catalog',
+      (tester) async {
+    final draftCommands = Completer<http.Response>();
+    final createSession = Completer<SessionSummary>();
+    final queries = <Map<String, String>>[];
+    final client = BridgeClient(
+      httpClient: _FakeHttpClient((request) async {
+        if (request.url.path == '/agents/commands') {
+          final query = request.url.queryParameters;
+          queries.add(query);
+          if (query.containsKey('project_id')) return draftCommands.future;
+          return _skillFixtureResponse([
+            {
+              'kind': 'open_code',
+              'commands': [
+                {'name': r'$design-draft', 'description': 'Session skill'},
+              ],
+            },
+          ]);
+        }
+        if (request.url.path == '/sessions/session-1/messages') {
+          return _skillFixtureResponse([]);
+        }
+        if (request.url.path == '/sessions/session-1/events') {
+          return http.Response('', 200,
+              headers: {'content-type': 'text/event-stream'});
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+
+    await tester.pumpWidget(_TestApp(
+      home: SessionDetailScreen(
+        session: _session(id: 'draft-session', agentId: 'open_code'),
+        client: client,
+        enableSpeechServices: false,
+        sessionInitializer: () => createSession.future,
+      ),
+    ));
+    await tester.pump();
+    expect(queries, [
+      {'project_id': 'project-1', 'agent': 'open_code'},
+    ]);
+
+    final input = find.byKey(const Key('session-message-input'));
+    await tester.enterText(input, r'$design');
+    createSession.complete(_session(agentId: 'open_code'));
+    await tester.pump();
+    await tester.pump();
+    expect(queries, [
+      {'project_id': 'project-1', 'agent': 'open_code'},
+      {'session_id': 'session-1'},
+    ]);
+    expect(find.text(r'$design-draft'), findsOneWidget);
+
+    draftCommands.complete(_skillFixtureResponse([
+      {
+        'kind': 'open_code',
+        'commands': [
+          {'name': r'$design-stale', 'description': 'Draft skill'},
+        ],
+      },
+    ]));
+    await tester.pump();
+    expect(find.text(r'$design-draft'), findsOneWidget);
+    expect(find.text(r'$design-stale'), findsNothing);
   });
 
   testWidgets('anchored overlay flips above when bottom space is tight',
@@ -3515,7 +5318,7 @@ void main() {
     expect(find.text('First part and second part'), findsOneWidget);
     final markdown = find.descendant(
       of: find.byKey(const ValueKey('assistant-message-bubble-assistant-1')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdown, findsOneWidget);
     expect(tester.widget<MarkdownBody>(markdown).data,
@@ -3551,8 +5354,11 @@ void main() {
               id: 'live-answer',
               sessionId: 'session-1',
               role: 'assistant',
-              content: 'Stream $revision',
-              createdAt: '2026-05-09T10:00:02.000Z'),
+              content: 'Stream $revision\n\n'
+                  ':codex-file-citation{path="/tmp/drawing.pdf" '
+                  '${status == 'running' ? 'purpose=' : 'purpose="output"}'}',
+              createdAt: '2026-05-09T10:00:02.000Z')
+            ..['state'] = status == 'running' ? 'running' : 'completed',
         ], cursor: revision, status: status, stableTurnIds: true);
         (state['session'] as Map)
           ..['version'] = revision + 1
@@ -3589,7 +5395,7 @@ void main() {
       final markdown = find.descendant(
           of: find
               .byKey(const ValueKey('assistant-message-bubble-stable-answer')),
-          matching: find.byType(MarkdownBody));
+          matching: find.bySubtype<MarkdownBody>());
       final existingMarkdown = tester.widget<MarkdownBody>(markdown);
       final cacheRevision = client.sessionCacheRevision.value;
       final scrollable = find.descendant(
@@ -3609,6 +5415,7 @@ void main() {
         await tester.pump();
         await tester.pump();
         expect(find.text('Stream $revision'), findsOneWidget);
+        expect(find.textContaining(':codex-file-citation'), findsNothing);
         expect(
             tester.widget<AppNavigationScaffold>(
                 find.byType(AppNavigationScaffold)),
@@ -3634,6 +5441,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('Stream 4'), findsOneWidget);
+      expect(find.text('drawing.pdf'), findsOneWidget);
       expect(find.byKey(const Key('session-stop-reply-button')), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
       await events.close();
@@ -3688,7 +5496,7 @@ void main() {
           const ValueKey('assistant-message-bubble-shared-provider-reply'));
       expect(replies.hitTestable(), findsNWidgets(2));
       final markdown =
-          find.descendant(of: replies, matching: find.byType(MarkdownBody));
+          find.descendant(of: replies, matching: find.bySubtype<MarkdownBody>());
       final originalMarkdown =
           tester.widgetList<MarkdownBody>(markdown).toList();
       for (var revision = 1; revision <= 2; revision++) {
@@ -4128,7 +5936,7 @@ void main() {
     expect(find.text('First part and second part'), findsOneWidget);
     final markdown = find.descendant(
       of: find.byKey(const ValueKey('assistant-message-bubble-assistant-1')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdown, findsOneWidget);
     expect(tester.widget<MarkdownBody>(markdown).data,
@@ -4678,7 +6486,7 @@ void main() {
     expect(find.text('First part and second part'), findsOneWidget);
     final markdown = find.descendant(
       of: find.byKey(const ValueKey('assistant-message-bubble-assistant-1')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdown, findsOneWidget);
     expect(tester.widget<MarkdownBody>(markdown).data,
@@ -6531,7 +8339,7 @@ void main() {
   });
 
   for (final failure in ['response', 'timeout', 'recovery timeout']) {
-    testWidgets('failed $failure send can retry without getting stuck',
+    testWidgets('send reconciles $failure without duplicating the input',
         (tester) async {
       final events = StreamController<List<int>>.broadcast();
       final requests = <Map<String, dynamic>>[];
@@ -6558,7 +8366,7 @@ void main() {
                 return switch (failure) {
                   'timeout' => Completer<http.Response>().future,
                   'recovery timeout' => http.Response('{"data":{}}', 202),
-                  _ => http.Response('temporarily unavailable', 503),
+                  _ => http.Response('message rejected', 422),
                 };
               }
               state = _domainStateJson([
@@ -6596,6 +8404,15 @@ void main() {
       }
       await tester.pump();
       final l10n = AppLocalizations.of(tester.element(input))!;
+      if (failure != 'response') {
+        expect(find.text(l10n.draftFailed), findsNothing);
+        expect(requests, hasLength(1));
+        expect(find.text('Retry this request'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await events.close();
+        client.dispose();
+        return;
+      }
       expect(find.text(l10n.draftFailed), findsOneWidget);
       final messageId = requests.single['user_message_id'] as String;
       expect(
@@ -6607,7 +8424,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(requests, hasLength(2));
-      expect(requests.last, requests.first);
+      expect(requests.last['user_message_id'], requests.first['user_message_id']);
       expect(find.text('Retry this request'), findsOneWidget);
       expect(find.text(l10n.draftFailed), findsNothing);
       expect(find.text(l10n.draftPending), findsNothing);
@@ -7141,6 +8958,311 @@ void main() {
     expect(find.text(l10n.draftPending), findsOneWidget);
   });
 
+  for (final staysDisconnected in [false, true]) {
+    testWidgets(
+        'reply recovery notice for a sustained outage: $staysDisconnected',
+        (tester) async {
+      final state =
+          _domainStateJson(_conversationMessages(1), status: 'running');
+      final subscriptions = <StreamController<List<int>>>[];
+      final refresh = Completer<void>();
+      var offline = false;
+      var delaySnapshot = false;
+      var snapshotLoads = 0;
+      final client = BridgeClient(
+        httpClient: MockClient.streaming((request, _) async {
+          http.StreamedResponse respond(int status, String body) =>
+              http.StreamedResponse(Stream.value(utf8.encode(body)), status);
+          final path = request.url.path;
+          if (path == '/v2/sessions/session-1/events') {
+            final events = StreamController<List<int>>();
+            subscriptions.add(events);
+            return http.StreamedResponse(events.stream, 200);
+          }
+          if (path.endsWith('/check')) {
+            return respond(200, '{"data":{"requested":true}}');
+          }
+          if (!path.endsWith('/state')) return respond(404, 'not found');
+          snapshotLoads++;
+          if (delaySnapshot) await refresh.future;
+          if (offline) return respond(503, 'offline');
+          return respond(200, jsonEncode({'data': state}));
+        }),
+      );
+      await tester.pumpWidget(_TestApp(
+        home: _sessionScreen(
+          session: _session(status: SessionStatus.running),
+          client: client,
+          enableSpeechServices: false,
+        ),
+      ));
+      await tester.pump();
+      final card = find.text('Unable to retrieve the reply');
+      expect(find.text('Answer 1'), findsOneWidget);
+
+      delaySnapshot = true;
+      await tester.tap(find.byKey(const Key('session-execution-check')));
+      await tester.pump();
+      expect(snapshotLoads, 2);
+      await tester.pump(const Duration(seconds: 2));
+      expect(card, findsNothing);
+      delaySnapshot = false;
+      refresh.complete();
+      await tester.pump();
+      await tester.pump();
+      expect(subscriptions, hasLength(2));
+
+      offline = staysDisconnected;
+      expect(subscriptions.last.hasListener, isTrue);
+      unawaited(subscriptions.last.close());
+      await tester.pump();
+      expect(card, findsNothing);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(snapshotLoads, 3);
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(snapshotLoads, staysDisconnected ? 4 : 3);
+      await tester.pump(const Duration(milliseconds: 249));
+      expect(card, findsNothing);
+      await tester.pump(const Duration(milliseconds: 1));
+
+      expect(find.text('Answer 1'), findsOneWidget);
+      expect(card, staysDisconnected ? findsOneWidget : findsNothing);
+      if (staysDisconnected) {
+        expect(
+            find.textContaining('Retrying automatically in'), findsOneWidget);
+        offline = false;
+        await tester.tap(find.text('Retry now'));
+        await tester.pump();
+        expect(card, findsNothing);
+        expect(find.text('Answer 1'), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+      for (final stream in subscriptions) {
+        if (!stream.isClosed) unawaited(stream.close());
+      }
+      client.dispose();
+    });
+  }
+
+  for (final hasPartial in [false, true]) {
+    testWidgets('failed reply with partial output: $hasPartial keeps one user row',
+      (tester) async {
+    Map<String, dynamic> message(String id, String role, String content) =>
+        _messageJson(id: id, sessionId: 'session-1', role: role,
+            content: content, createdAt: '2026-05-09T10:00:00.000Z');
+    final state = _domainStateJson([
+      message('original-user', 'user', 'Run the verification'),
+      if (hasPartial)
+        message('partial-answer', 'assistant', 'I started checking the files.'),
+    ], status: 'failed');
+    final turns = (state['turns'] as List);
+    final failed = turns.single as Map<String, dynamic>;
+    failed['status'] = 'failed';
+    failed['terminal_error'] = 'Execution process exited';
+    state['queued'] = [];
+    final commands = <Map<String, dynamic>>[];
+    final events = StreamController<List<int>>.broadcast();
+    final client = BridgeClient(httpClient: _StreamingEventHttpClient(
+      events: events.stream,
+      handler: (request) async {
+        if (request.url.path.endsWith('/state')) {
+          return http.Response(jsonEncode({'data': state}), 200);
+        }
+        if (request.url.path.endsWith('/commands') && request.method == 'POST') {
+          commands.add(jsonDecode(request.body) as Map<String, dynamic>);
+          final retry = (_domainStateJson([
+            message('retry-user', 'user', 'Run the verification'),
+            message('retry-answer', 'assistant', 'Verification passed.'),
+          ])['turns'] as List).single as Map<String, dynamic>;
+          retry['retry_of'] = failed['id'];
+          retry['reply_to_message_id'] = 'original-user';
+          retry['id'] = 'retry-turn';
+          retry['sequence'] = 2;
+          turns.add(retry);
+          return http.Response('{"data":{}}', 202);
+        }
+        return http.Response('not found', 404);
+      },
+    ));
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+      session: _session(status: SessionStatus.failed), client: client,
+      enableSpeechServices: false,
+    )));
+    await tester.pump();
+    expect(find.byKey(ValueKey('session-reply-failure-${failed['id']}')), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-error-banner')), findsNothing);
+    expect(find.text('Execution process exited'), findsOneWidget);
+
+    await tester.tap(find.text('Retry reply'));
+    await tester.pump();
+    await tester.pump();
+    expect(commands.single['type'], 'retry_reply');
+    expect(commands.single['payload'], {'failed_turn_id': failed['id']});
+    expect(find.text('Run the verification'), findsOneWidget);
+    expect(find.text('I started checking the files.'),
+        hasPartial ? findsOneWidget : findsNothing);
+    expect(find.text('Verification passed.'), findsOneWidget);
+    expect(find.text('Retry reply'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await events.close();
+    client.dispose();
+  });
+  }
+
+  testWidgets('busy session queues on Bridge and withdraw restores the draft',
+      (tester) async {
+    final state = _domainStateJson(_conversationMessages(1), status: 'running');
+    final commands = <Map<String, dynamic>>[];
+    final queued = <Map<String, dynamic>>[];
+    state['queued'] = queued;
+    final events = StreamController<List<int>>.broadcast();
+    final client = BridgeClient(
+      httpClient: _StreamingEventHttpClient(
+        events: events.stream,
+        handler: (request) async {
+          if (request.url.path.endsWith('/state')) {
+            return http.Response(jsonEncode({'data': state}), 200);
+          }
+          if (request.url.path.endsWith('/commands') && request.method == 'POST') {
+            final command = jsonDecode(request.body) as Map<String, dynamic>;
+            final payload = command['payload'] as Map<String, dynamic>;
+            commands.add(command);
+            if (command['type'] == 'enqueue') {
+              queued.add({
+                'queue_id': command['command_id'],
+                'message_id': payload['message_id'],
+                'content': payload['content'],
+                'attachments': [],
+                'input_mode': 'text',
+                'created_at': '2026-05-09T10:00:00Z',
+              });
+              return http.Response(jsonEncode({'data': {'queued_turn': queued.single}}), 202);
+            }
+            expect(payload['queue_id'], queued.single['queue_id']);
+            final withdrawn = queued.removeLast();
+            return http.Response(jsonEncode({'data': {'queued_turn': withdrawn}}), 200);
+          }
+          return http.Response('not found', 404);
+        },
+      ),
+    );
+    await tester.pumpWidget(_TestApp(home: _sessionScreen(
+      session: _session(status: SessionStatus.running),
+      client: client,
+      enableSpeechServices: false,
+    )));
+    await tester.pump();
+    final input = find.byKey(const Key('session-message-input'));
+    await tester.enterText(input, 'Another task');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('session-send-button')));
+    await tester.pump();
+    await tester.pump();
+    expect(commands.single['type'], 'enqueue');
+    expect(find.text('Another task'), findsOneWidget);
+
+    await tester.enterText(input, 'Existing draft');
+    await tester.pump();
+    final id = queued.single['message_id'];
+    final bubble = find.byKey(ValueKey('user-message-bubble-$id'));
+    expect(bubble, findsOneWidget);
+    final l10n = AppLocalizations.of(tester.element(input))!;
+    await tester.longPress(bubble);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l10n.withdrawMessage).last);
+    await tester.pumpAndSettle();
+    expect(commands.map((command) => command['type']), ['enqueue', 'withdraw']);
+    expect(tester.widget<TextField>(input).controller!.text,
+        'Existing draft\n\nAnother task');
+    expect(bubble, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await events.close();
+    client.dispose();
+  });
+
+  for (final claimWon in [false, true]) {
+    testWidgets('reopening reconciles a lost withdrawal reply (claimed: $claimWon)',
+        (tester) async {
+      final store = _SessionOutboxMemoryStore();
+      final responsePending = Completer<http.Response>();
+      final commands = <Map<String, dynamic>>[];
+      final receiptReads = <String>[];
+      final queued = <Map<String, dynamic>>[
+        {
+          'queue_id': 'queue-item',
+          'message_id': 'queued-message',
+          'content': 'Another task',
+          'attachments': [],
+          'input_mode': 'text',
+          'created_at': '2026-05-09T10:00:00Z',
+        },
+      ];
+      Map<String, dynamic>? receipt;
+      BridgeClient connect() => BridgeClient(
+        outboxStore: store,
+        httpClient: _FakeHttpClient((request) async {
+          final path = request.url.path;
+          if (path.endsWith('/state')) {
+            return http.Response(jsonEncode({'data': {
+              ..._domainStateJson([], status: 'running'), 'queued': queued,
+            }}), 200, headers: {'content-type': 'application/json'});
+          }
+          if (path.endsWith('/commands') && request.method == 'POST') {
+            final command = jsonDecode(request.body) as Map<String, dynamic>;
+            commands.add(command);
+            receipt = {
+        'status': claimWon ? 'claimed' : 'withdrawn',
+        'queued_turn': queued.removeLast(),
+        if (claimWon) 'current_turn': {'id': 'queue-item', 'status': 'running'},
+      };
+            return responsePending.future;
+          }
+          if (path.contains('/commands/')) {
+            receiptReads.add(request.url.pathSegments.last);
+            if (receipt != null) return http.Response(jsonEncode({'data': receipt}), 200);
+          }
+          if (path.endsWith('/events')) {
+            return http.Response('', 200, headers: {'content-type': 'text/event-stream'});
+          }
+          if (path.endsWith('/messages')) return http.Response('{"data":[]}', 200);
+          return http.Response('Not found', 404);
+        }),
+      );
+      Future<void> show(BridgeClient client) async {
+        await tester.pumpWidget(_TestApp(home: _sessionScreen(
+          session: _session(status: SessionStatus.running),
+          client: client,
+          enableSpeechServices: false,
+        )));
+        await tester.pumpAndSettle();
+      }
+      final client = connect();
+      await show(client);
+      final input = find.byKey(const Key('session-message-input'));
+      await tester.enterText(input, 'Existing draft');
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('user-message-withdraw-action-queued-message')));
+      await tester.pumpAndSettle();
+      expect(commands.single['type'], 'withdraw');
+      expect(tester.widget<TextField>(input).controller!.text, 'Existing draft');
+      await tester.enterText(input, 'Edited draft');
+      await tester.pumpAndSettle();
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      client.dispose();
+      responsePending.complete(http.Response('Reply lost', 503));
+      await tester.pump();
+      final reconnected = connect();
+      await show(reconnected);
+      expect(tester.widget<TextField>(input).controller!.text, claimWon ? 'Edited draft' : 'Edited draft\n\nAnother task');
+      expect(commands, hasLength(1));
+      expect(receiptReads, [commands.single['command_id'], commands.single['command_id']]);
+      expect(find.byKey(const ValueKey('user-message-bubble-queued-message')), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+      reconnected.dispose();
+    });
+  }
+
   for (final action in ['withdraw', 'dismiss']) {
     testWidgets(
         '$action queued message preserves the expected following messages',
@@ -7269,10 +9391,11 @@ void main() {
       await tester.pump();
 
       expect(find.text('First message'), findsOneWidget);
-      expect(find.text('Queued one'), findsNothing);
-      expect(find.text('Queued two'),
-          action == 'withdraw' ? findsNothing : findsOneWidget);
-      expect(tester.widget<TextField>(input).controller?.text, isEmpty);
+      expect(find.text('Queued one'),
+          action == 'withdraw' ? findsOneWidget : findsNothing);
+      expect(find.text('Queued two'), findsOneWidget);
+      expect(tester.widget<TextField>(input).controller?.text,
+          action == 'withdraw' ? 'Queued one' : isEmpty);
     },
         variant: const TargetPlatformVariant(
             <TargetPlatform>{TargetPlatform.linux}));
@@ -8087,6 +10210,12 @@ void main() {
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
         if (request.method == 'GET' &&
+            request.url.path == '/v2/sessions/session-1/state') {
+          final state = _domainStateJson([]);
+          (state['session'] as Map)['title'] = 'Generated title';
+          return http.Response(jsonEncode({'data': state}), 200);
+        }
+        if (request.method == 'GET' &&
             request.url.path == '/sessions/session-1/messages') {
           return http.Response(
             jsonEncode({'data': []}),
@@ -8646,7 +10775,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
   });
 
-  testWidgets('pressing shift enter does not send the current draft',
+  testWidgets('pressing shift enter inserts a newline without sending',
       (tester) async {
     final sentBodies = <Map<String, dynamic>>[];
     final client = BridgeClient(
@@ -8699,8 +10828,12 @@ void main() {
 
     final field = tester.widget<TextField>(input);
     expect(sentBodies, isEmpty);
-    expect(field.controller!.text, 'Hello');
-  });
+    expect(field.controller!.text, 'Hello\n');
+    expect(
+        field.controller!.selection, const TextSelection.collapsed(offset: 6));
+  },
+      variant:
+          const TargetPlatformVariant(<TargetPlatform>{TargetPlatform.linux}));
 
   testWidgets('tool activity is shown below assistant replies', (tester) async {
     final client = _clientForMessages([
@@ -9038,6 +11171,10 @@ void main() {
   for (final action in ['check', 'recover']) {
     testWidgets('execution health $action preserves history and composer draft',
         (tester) async {
+      await tester.binding.setSurfaceSize(
+        action == 'check' ? const Size(390, 844) : const Size(1280, 840),
+      );
+      addTearDown(() => tester.binding.setSurfaceSize(null));
       final started = DateTime.now().subtract(const Duration(minutes: 10));
       final messages = [
         _messageJson(
@@ -9140,9 +11277,14 @@ void main() {
               enableSpeechServices: false)));
       await tester.pump();
       await tester.pump();
-      expect(find.text('No recent progress'), findsOneWidget);
-      expect(find.textContaining('Waiting for tool results'), findsOneWidget);
+      final status = find.byKey(const Key('session-execution-status'));
       final input = find.byKey(const Key('session-message-input'));
+      expect(status, findsOneWidget);
+      expect(
+        tester.getBottomLeft(status).dy,
+        lessThan(tester.getTopLeft(input).dy),
+      );
+      expect(find.textContaining('Waiting for tool results'), findsOneWidget);
       await tester.enterText(input, 'Unsent scratch draft');
       await tester.pump();
       await tester.tap(find.byKey(Key(action == 'check'
@@ -9162,9 +11304,34 @@ void main() {
         expect(continuations.single['turn_id'], isNot('turn-1'));
         expect(continuations.single['content'],
             contains('without repeating completed operations'));
-        expect(find.text('No recent progress'), findsNothing);
+        expect(status, findsNothing);
       } else {
-        expect(find.text('No recent progress'), findsOneWidget);
+        expect(status, findsOneWidget);
+        final turn = (state['turns'] as List).single as Map<String, dynamic>;
+        (turn['execution'] as Map)['last_progress_at'] =
+            DateTime.now().toIso8601String();
+        turn['version'] = (turn['version'] as int) + 1;
+        events.add(utf8.encode('id: 2\ndata: ${jsonEncode({
+              'event_id': 2,
+              'event_type': 'turn.execution_changed',
+              'payload': {'session': state['session'], 'turn': turn},
+            })}\n\n'));
+        await tester.pump();
+        await tester.pump();
+        expect(status, findsNothing);
+        expect(editable.controller.text, 'Unsent scratch draft');
+
+        await tester.tap(find.byKey(const Key('session-header-more-button')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 200));
+        await tester.tap(
+            find.byKey(const Key('session-header-execution-status')));
+        await tester.pump();
+        expect(status, findsOneWidget);
+        expect(find.textContaining('Recent progress received'), findsOneWidget);
+        await tester.tap(find.byKey(const Key('session-execution-dismiss')));
+        await tester.pump();
+        expect(status, findsNothing);
       }
       await tester.pumpWidget(const SizedBox.shrink());
       await events.close();
@@ -10309,7 +12476,7 @@ void main() {
     expect(find.text('Streamed first part and final part'), findsOneWidget);
     final markdown = find.descendant(
       of: find.byKey(const ValueKey('assistant-message-bubble-assistant-2')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdown, findsOneWidget);
     expect(
@@ -10325,7 +12492,7 @@ void main() {
     expect(find.text('Streamed first part and final part'), findsOneWidget);
     final markdownAfterRestore = find.descendant(
       of: find.byKey(const ValueKey('assistant-message-bubble-assistant-2')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdownAfterRestore, findsOneWidget);
     expect(
@@ -11451,6 +13618,128 @@ void main() {
     expect(find.byKey(const ValueKey('image-preview-surface')), findsOneWidget);
   });
 
+  for (final fileExists in [true, false]) {
+    testWidgets(
+        'session visualization opens the HTML preview, file exists: $fileExists',
+        (tester) async {
+      const recorderChannel = MethodChannel('com.llfbandit.record/messages');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(recorderChannel, (_) async => null);
+      addTearDown(
+          () => messenger.setMockMethodCallHandler(recorderChannel, null));
+      final directory = Directory.systemTemp.createTempSync('visualization-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      const name = 'Drawing #1 (50%).html';
+      final file = File('${directory.path}${Platform.pathSeparator}$name');
+      if (fileExists) file.writeAsStringSync('<h1>Drawing motion</h1>');
+      final payload = jsonEncode({'path': file.path});
+      final client = _clientForMessages([
+        _messageJson(
+          id: 'assistant-visualization',
+          sessionId: 'session-1',
+          role: 'assistant',
+          content: 'Drawing example\n\n\uE200visualize\uE202$payload\uE201',
+          createdAt: '2026-05-09T10:00:01.000',
+        ),
+      ]);
+      addTearDown(client.dispose);
+      await tester.pumpWidget(_TestApp(
+        home: _sessionScreen(
+          session: _session(),
+          client: client,
+          enableSpeechServices: false,
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Drawing example'), findsOneWidget);
+      expect(find.textContaining('\uE200visualize'), findsNothing);
+      await tester.tap(find.text('Open visualization'));
+      await tester.runAsync(() async {
+        for (var i = 0; i < 8; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        }
+      });
+      await tester.pumpAndSettle();
+
+      final preview = find.byType(SessionFilePreview);
+      expect(tester.widget<SessionFilePreview>(preview).access.file.path,
+          file.path);
+      expect(find.text(name), findsOneWidget);
+      if (fileExists) {
+        expect(find.byType(SessionHtmlPreview), findsOneWidget);
+      } else {
+        expect(find.textContaining('not found'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('session PDF citation opens file details and download',
+      (tester) async {
+    const recorderChannel = MethodChannel('com.llfbandit.record/messages');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(recorderChannel, (_) async => null);
+    addTearDown(
+        () => messenger.setMockMethodCallHandler(recorderChannel, null));
+    final directory = Directory.systemTemp.createTempSync('file-citation-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    const name = '图纸 #1 (50%).pdf';
+    final file = File('${directory.path}${Platform.pathSeparator}$name')
+      ..writeAsStringSync('%PDF-1.7\n');
+    final client = _clientForMessages([
+      _messageJson(
+        id: 'assistant-file-citation',
+        sessionId: 'session-1',
+        role: 'assistant',
+        content: 'Drawing ready.\n\n'
+            ':codex-file-citation{path="${file.path}" purpose="output"}',
+        createdAt: '2026-05-09T10:00:01.000',
+      ),
+    ]);
+    addTearDown(client.dispose);
+    await tester.pumpWidget(_TestApp(
+      home: _sessionScreen(
+        session: _session(),
+        client: client,
+        enableSpeechServices: false,
+      ),
+    ));
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.text('Drawing ready.'), findsOneWidget);
+    expect(find.textContaining(':codex-file-citation'), findsNothing);
+    final download = find.byKey(const ValueKey('file-preview-download'));
+    await tester.runAsync(() async {
+      await tester.tap(find.text(name));
+      await tester.pump(const Duration(milliseconds: 300));
+      for (var i = 0; i < 8; i++) {
+        if (download.evaluate().isNotEmpty &&
+            tester.widget<FilledButton>(download).onPressed != null) {
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 30));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    });
+    await tester.pumpAndSettle();
+
+    final preview = tester.widget<SessionFilePreview>(
+      find.byType(SessionFilePreview),
+    );
+    expect(preview.access.file.path, file.path);
+    expect(find.text('File information'), findsOneWidget);
+    expect(tester.widget<FilledButton>(download).onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('Markdown file preview defaults to rendered and can show source',
       (tester) async {
     // File IO completes in the real async zone, including after tab transitions.
@@ -11472,15 +13761,19 @@ void main() {
         .setMockMethodCallHandler(recorderChannel, null));
     final directory = Directory.systemTemp.createTempSync('markdown-preview-');
     addTearDown(() => directory.deleteSync(recursive: true));
+    final paragraphs =
+        List.generate(24, (index) => 'Paragraph $index').join('\n\n');
     final file = File('${directory.path}/notes.md')
-      ..writeAsStringSync(
-          '# Heading\n\n**Bold content**\n\n[Open child](./docs/child%20notes.md#details)');
+      ..writeAsStringSync('# Heading\n\n**Bold content**\n\n$paragraphs\n\n'
+          '[Open child](./docs/child%20notes.md)\n\n$paragraphs');
     Directory('${directory.path}/docs').createSync();
     File('${directory.path}/docs/child notes.md').writeAsStringSync(
-      '# Child document\n\n[Open sibling](../sibling.md)',
+      '# Child document\n\n[Open sibling](../sibling.md#sibling-details)\n\n'
+      '$paragraphs',
     );
-    File('${directory.path}/sibling.md')
-        .writeAsStringSync('# Sibling document');
+    File('${directory.path}/sibling.md').writeAsStringSync(
+      '# Sibling document\n\n$paragraphs\n\n## Sibling details\n\n$paragraphs',
+    );
     final client = _clientForMessages([
       _messageJson(
           id: 'assistant-file',
@@ -11505,6 +13798,26 @@ void main() {
     expect(find.byKey(const ValueKey('markdown-file-preview-rendered')),
         findsOneWidget);
     expect(find.text('Heading'), findsOneWidget);
+    final document =
+        find.byKey(const PageStorageKey('markdown-document-scroll'));
+    final rendered =
+        find.byKey(const ValueKey('markdown-file-preview-rendered'));
+    ScrollPosition position() =>
+        Scrollable.of(tester.element(rendered)).position;
+    Future<void> wheel(double delta) async {
+      await tester.sendEventToBinding(PointerScrollEvent(
+        kind: PointerDeviceKind.mouse,
+        position: tester.getCenter(document),
+        scrollDelta: Offset(0, delta),
+      ));
+      await tester.pumpAndSettle();
+    }
+
+    await wheel(360);
+    expect(position().pixels, greaterThan(0));
+    expect(tester.takeException(), isNull);
+    await wheel(-360);
+    expect(position().pixels, 0);
     await tester.tap(find.text('Source'));
     await settlePreview();
     expect(find.byKey(const ValueKey('markdown-file-preview-content')),
@@ -11512,24 +13825,41 @@ void main() {
     expect(find.textContaining('# Heading'), findsOneWidget);
     await tester.tap(find.text('Preview'));
     await settlePreview();
+    await tester.ensureVisible(find.text('Open child'));
+    await tester.pumpAndSettle();
+    final notesOffset = position().pixels;
+    expect(notesOffset, greaterThan(0));
     await tester.runAsync(() async {
       await tester.tap(find.text('Open child'));
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
     await settlePreview();
     expect(find.text('child notes.md'), findsOneWidget);
-    expect(find.text('Child document'), findsOneWidget);
+    expect(position().pixels, 0);
+    expect(find.text('Child document').hitTestable(), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.text('Open sibling'));
       await Future<void>.delayed(const Duration(milliseconds: 100));
     });
     await settlePreview();
     expect(find.text('sibling.md'), findsOneWidget);
-    expect(find.text('Sibling document'), findsOneWidget);
-    for (var i = 0; i < 3; i++) {
-      await tester.tap(find.byTooltip('Close').last);
+    expect(position().pixels, greaterThan(0));
+    expect(find.text('Sibling details').hitTestable(), findsOneWidget);
+    await wheel(-position().pixels);
+    await tester.tap(find.text('Source'));
+    await settlePreview();
+    await tester.tap(find.text('Preview'));
+    await settlePreview();
+    expect(position().pixels, 0);
+    expect(find.text('Sibling document').hitTestable(), findsOneWidget);
+    for (final fileName in ['child notes.md', 'notes.md']) {
+      await tester.tap(find.byKey(const Key('file-preview-back')));
       await settlePreview();
+      expect(find.text(fileName), findsOneWidget);
     }
+    expect(position().pixels, notesOffset);
+    await tester.tap(find.byTooltip('Close').last);
+    await settlePreview();
     final input = find.byKey(const Key('session-message-input'));
     expect(_primaryFocusIsWithin(tester, input), isTrue);
     await tester.enterText(input, 'draft');
@@ -11605,7 +13935,7 @@ void main() {
     final markdown = find.descendant(
       of: find.byKey(
           const ValueKey('assistant-message-bubble-assistant-multiline')),
-      matching: find.byType(MarkdownBody),
+      matching: find.bySubtype<MarkdownBody>(),
     );
     expect(markdown, findsOneWidget);
     expect(
@@ -12356,8 +14686,8 @@ void main() {
       sentBodies.single['system_prompt'],
       allOf(
         isA<String>(),
-        contains('played aloud with text-to-speech'),
-        contains('unless the user explicitly asks'),
+        contains('A voice call is active'),
+        contains('in a separate paragraph'),
       ),
     );
     expect(bridgeRealtimeService.startCalls, 1);
@@ -12760,7 +15090,7 @@ void main() {
     expect(ttsService.stopCalls, 0);
   });
 
-  testWidgets('entering call mode switches to immersive voice chat screen',
+  testWidgets('entering call mode keeps the conversation visible above the call bar',
       (tester) async {
     appSettingsController.debugReplaceSettings(
       AppSettings.defaults().copyWith(
@@ -12794,13 +15124,14 @@ void main() {
 
     await _enterCallModeFromHeader(tester);
 
-    expect(find.text('Voice chat'), findsOneWidget);
-    expect(find.text('Reply ready'), findsNothing);
+    expect(find.text('Voice chat'), findsNothing);
+    expect(find.text('Reply ready'), findsOneWidget);
     expect(find.byKey(const Key('call-mode-screen')), findsOneWidget);
-    expect(find.byKey(const Key('call-mode-orb-gif')), findsOneWidget);
-    expect(find.byKey(const Key('call-mode-status-chip')), findsNothing);
-    expect(find.byKey(const Key('call-mode-body-card')), findsOneWidget);
-    expect(find.byKey(const Key('call-mode-realtime-hint')), findsOneWidget);
+    expect(find.byKey(const ValueKey('session-composer')), findsOneWidget);
+    expect(
+      tester.getBottomLeft(find.byKey(const Key('call-mode-screen'))).dy,
+      lessThanOrEqualTo(tester.getTopLeft(find.byKey(const ValueKey('session-composer'))).dy),
+    );
     expect(find.text('Listening now'), findsOneWidget);
     expect(
       find.byKey(const Key('call-mode-subtitle-toggle-button')),
@@ -12810,10 +15141,7 @@ void main() {
     expect(find.byKey(const Key('session-voice-input-button')), findsNothing);
     expect(find.byKey(const Key('session-send-button')), findsNothing);
 
-    tester
-        .widget<InkWell>(
-            find.byKey(const Key('call-mode-subtitle-toggle-button')))
-        .onTap!();
+    await tester.tap(find.byKey(const Key('call-mode-subtitle-toggle-button')));
     await tester.pump();
 
     expect(
@@ -12822,12 +15150,9 @@ void main() {
           .subtitlesVisible,
       isFalse,
     );
-    expect(find.byIcon(Icons.subtitles_off_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.closed_caption_off_outlined), findsOneWidget);
 
-    tester
-        .widget<InkWell>(
-            find.byKey(const Key('call-mode-subtitle-toggle-button')))
-        .onTap!();
+    await tester.tap(find.byKey(const Key('call-mode-subtitle-toggle-button')));
     await tester.pump();
 
     expect(
@@ -12836,7 +15161,7 @@ void main() {
           .subtitlesVisible,
       isTrue,
     );
-    expect(find.byIcon(Icons.subtitles_rounded), findsOneWidget);
+    expect(find.byIcon(Icons.closed_caption_outlined), findsOneWidget);
   });
 
   testWidgets('call mode realtime hint updates during bridge speech capture',
@@ -12887,7 +15212,7 @@ void main() {
     expect(find.text('Waiting for you to finish'), findsOneWidget);
   });
 
-  testWidgets('call mode shows spoken assistant reply instead of ASR subtitles',
+  testWidgets('call mode mute cancels recognition while leaving the transcript visible',
       (tester) async {
     appSettingsController.debugReplaceSettings(
       AppSettings.defaults().copyWith(
@@ -12909,7 +15234,8 @@ void main() {
               id: 'assistant-1',
               sessionId: 'session-1',
               role: 'assistant',
-              content: '**Reply** ready',
+              content: '**Reply** ready\n\n'
+                  ':codex-file-citation{path="/tmp/drawing.pdf" purpose="output"}',
               createdAt: '2026-05-09T10:00:01.000',
             ),
           ]),
@@ -12926,13 +15252,14 @@ void main() {
     await tester.tap(find.byKey(const Key('call-mode-primary-button')));
     await tester.pump();
 
-    expect(ttsService.spokenTexts, ['**Reply** ready']);
-    expect(find.byKey(const Key('call-mode-body-markdown')), findsOneWidget);
+    expect(ttsService.spokenTexts, isEmpty);
+    expect(find.byIcon(Icons.mic_off_outlined), findsOneWidget);
+    expect(find.text('drawing.pdf'), findsOneWidget);
+    expect(find.textContaining(':codex-file-citation'), findsNothing);
 
     bridgeRealtimeService.emitPartial('bad subtitle from speaker');
     await tester.pump();
 
-    expect(find.byKey(const Key('call-mode-body-markdown')), findsOneWidget);
     expect(find.text('bad subtitle from speaker'), findsNothing);
     expect(find.byKey(const Key('call-mode-body-text')), findsNothing);
   });
@@ -13570,33 +15897,20 @@ void main() {
 
     expect(find.text('Preparing to listen'), findsOneWidget);
     expect(
-      find.text('Preparing microphone').evaluate().length,
-      greaterThanOrEqualTo(1),
-    );
-    expect(
       find.text(
           'Speak naturally. I will listen, send, and read the reply back.'),
       findsNothing,
     );
     expect(find.text('Listening now'), findsNothing);
-    expect(find.byKey(const Key('call-mode-orb-static')), findsOneWidget);
-    expect(find.byKey(const Key('call-mode-orb-gif')), findsNothing);
     expect(
       find.byKey(const Key('call-mode-realtime-starting-spinner')),
       findsOneWidget,
     );
-    expect(find.byIcon(Icons.hourglass_top_rounded), findsOneWidget);
     expect(
       tester
           .widget<SessionCallModeView>(find.byType(SessionCallModeView))
           .isStarting,
       isTrue,
-    );
-    expect(
-      tester
-          .widget<SessionCallModeView>(find.byType(SessionCallModeView))
-          .isListening,
-      isFalse,
     );
 
     startStreamCompleter.complete();
@@ -13604,8 +15918,6 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(find.text('Listening now'), findsOneWidget);
-    expect(find.byKey(const Key('call-mode-orb-static')), findsNothing);
-    expect(find.byKey(const Key('call-mode-orb-gif')), findsOneWidget);
     expect(
       find.byKey(const Key('call-mode-realtime-starting-spinner')),
       findsNothing,
@@ -13615,12 +15927,6 @@ void main() {
           .widget<SessionCallModeView>(find.byType(SessionCallModeView))
           .isStarting,
       isFalse,
-    );
-    expect(
-      tester
-          .widget<SessionCallModeView>(find.byType(SessionCallModeView))
-          .isListening,
-      isTrue,
     );
   });
 
@@ -14634,7 +16940,7 @@ void main() {
         }
         if (request.method == 'POST' &&
             request.url.path == '/v2/sessions/session-1/turns') {
-          return http.Response('boom', 500);
+          return http.Response('boom', 422);
         }
         if (request.method == 'GET' &&
             request.url.path == '/sessions/session-1/events') {
@@ -14699,7 +17005,7 @@ void main() {
         }
         if (request.method == 'POST' &&
             request.url.path == '/v2/sessions/session-1/turns') {
-          return http.Response('boom', 500);
+          return http.Response('boom', 422);
         }
         if (request.method == 'GET' &&
             request.url.path == '/sessions/session-1/events') {
@@ -14747,7 +17053,12 @@ void main() {
       'session profile selector inherits CLI profile and persists changes',
       (tester) async {
     final patches = <Map<String, dynamic>>[];
+    var catalogRequests = 0;
     final client = BridgeClient(httpClient: _FakeHttpClient((request) async {
+      if (request.url.path == '/agents/commands') {
+        catalogRequests++;
+        return _skillFixtureResponse([]);
+      }
       if (request.url.path == '/v2/codex/profiles') {
         return http.Response(
             jsonEncode({
@@ -14772,6 +17083,7 @@ void main() {
       enableSpeechServices: false,
     )));
     await tester.pump();
+    expect(catalogRequests, 1);
     await tester.tap(find.byKey(const Key('session-message-input')));
     await tester.pump(const Duration(milliseconds: 200));
     await tester.tap(find.byKey(const Key('session-composer-settings-button')));
@@ -14789,6 +17101,7 @@ void main() {
       {'profile_id': 'default'}
     ]);
     expect(client.peekSessions()?.single.profileId, 'default');
+    expect(catalogRequests, 2);
   });
 
   testWidgets(
@@ -15194,7 +17507,6 @@ void main() {
 SessionDetailScreen _sessionScreen({
   Key? key,
   required SessionSummary session,
-  Future<SessionSummary>? sessionInitializer,
   BridgeClient? client,
   bool enableSpeechServices = true,
   AudioRecordingService? audioRecordingService,
@@ -15205,11 +17517,11 @@ SessionDetailScreen _sessionScreen({
   Future<List<String>> Function()? pickImages,
   Future<String?> Function()? readClipboardText,
   Future<List<String>> Function()? readClipboardAttachments,
+  Future<void> Function(Uri)? openPreviewWindow,
 }) =>
     SessionDetailScreen(
       key: key,
       session: session,
-      sessionInitializer: sessionInitializer,
       client: client,
       enableSpeechServices: enableSpeechServices,
       audioRecordingService: audioRecordingService,
@@ -15221,14 +17533,17 @@ SessionDetailScreen _sessionScreen({
       pickImages: pickImages,
       readClipboardText: readClipboardText,
       readClipboardAttachments: readClipboardAttachments,
+      openPreviewWindow: openPreviewWindow,
     );
 
 class _TestApp extends StatelessWidget {
   const _TestApp({
     required this.home,
+    this.routes = const {},
   });
 
   final Widget home;
+  final Map<String, WidgetBuilder> routes;
 
   @override
   Widget build(BuildContext context) {
@@ -15236,6 +17551,7 @@ class _TestApp extends StatelessWidget {
       theme: AppTheme.lightTheme,
       darkTheme: AppTheme.darkTheme,
       home: home,
+      routes: routes,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: const [
         AppLocalizations.delegate,
@@ -15247,9 +17563,16 @@ class _TestApp extends StatelessWidget {
   }
 }
 
+http.Response _skillFixtureResponse(Object data) => http.Response(
+      jsonEncode({'data': data}),
+      200,
+      headers: {'content-type': 'application/json'},
+    );
+
 SessionSummary _session({
   String id = 'session-1',
   String projectId = 'project-1',
+  String agentId = 'codex',
   SessionStatus status = SessionStatus.idle,
   bool briefReplyMode = false,
   String title = 'Test Session',
@@ -15262,7 +17585,7 @@ SessionSummary _session({
     id: id,
     projectId: projectId,
     title: title,
-    agentId: 'codex',
+    agentId: agentId,
     briefReplyMode: briefReplyMode,
     status: status,
     updatedAt: DateTime(2026, 5, 9, 10),
@@ -15352,9 +17675,19 @@ Map<String, dynamic> _approvalDomainState(
   return state;
 }
 
-BridgeClient _clientForMessages(List<Map<String, dynamic>> messages) {
+BridgeClient _clientForMessages(
+  List<Map<String, dynamic>> messages, {
+  http.Response Function(http.Request)? activity,
+}) {
   return BridgeClient(
     httpClient: _FakeHttpClient((request) async {
+      if (activity != null && const {
+        '/v2/sessions/session-1/activity-status',
+        '/v2/sessions/session-1/goal',
+        '/v2/sessions/session-1/background-tasks/stop',
+      }.contains(request.url.path)) {
+        return activity(request);
+      }
       if (request.method == 'GET' &&
           request.url.path == '/v2/sessions/session-1/state') {
         return http.Response(
@@ -15747,6 +18080,41 @@ class _DomainFixtureEvents {
   }
 }
 
+class _SessionOutboxMemoryStore implements OutboxStore {
+  final records = <String, Map<String, dynamic>>{};
+
+  @override
+  Future<List<Map<String, dynamic>>> load(String scope) async =>
+      records.values.toList();
+
+  @override
+  Future<void> create(String scope, String id, Map<String, dynamic> record,
+      Map<String, Uint8List> blobs) async {
+    if (records.containsKey(id)) throw StateError('Duplicate message');
+    records[id] = record;
+  }
+
+  @override
+  Future<bool> replace(
+      String scope, String id, int revision, Map<String, dynamic> record,
+      {Map<String, Uint8List> blobs = const {}}) async {
+    if (records[id]?['revision'] != revision) return false;
+    records[id] = record;
+    return true;
+  }
+
+  @override
+  Future<bool> remove(String scope, String id, int revision) async {
+    if (records[id]?['revision'] != revision) return false;
+    records.remove(id);
+    return true;
+  }
+
+  @override
+  Future<Uint8List> readBlob(String scope, String id, String blobId) async =>
+      throw StateError('This test store has no attachments');
+}
+
 class _FakeHttpClient extends http.BaseClient {
   _FakeHttpClient(this._handler);
   _FakeHttpClient.running(this._handler) {
@@ -15992,7 +18360,8 @@ class _StreamingEventHttpClient extends http.BaseClient {
         (request.url.path == '/sessions/session-1/events' ||
             request.url.path == '/v2/sessions/session-1/events')) {
       return http.StreamedResponse(
-        request.url.path.startsWith('/v2/')
+        request.url.path.startsWith('/v2/') &&
+                request.url.queryParameters['format'] != 'ag-ui-v1'
             ? _replayDomainEvents(
                 int.parse(request.url.queryParameters['after'] ?? '0'))
             : events,

@@ -19,6 +19,7 @@ dependencies:
   web_socket_channel: ^3.0.3
   flutter_soloud: ^4.1.6
   flutter_tts: ^4.2.2
+  path: ^1.9.1
   path_provider: ^2.1.5
   package_info_plus: ^8.1.1
   pub_semver: ^2.2.0
@@ -36,6 +37,8 @@ dependencies:
   markdown: ^7.3.1
   crypto: ^3.0.6
   flutter_svg: ^2.2.0
+  vector_graphics: ^1.2.0
+  qr: ^3.0.2
   file_selector: ^1.0.3
   ffi: ^2.1.0
   video_player: ^2.9.2
@@ -44,22 +47,31 @@ dependencies:
   encrypt: ^5.0.3
   sentry_flutter: ^9.29.0
   flutter_riverpod: ^3.0.0
+  web: ^1.1.1
 
   intl: any
+  mobile_scanner: ^7.5.0
 dev_dependencies:
   integration_test:
     sdk: flutter
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
+  path_provider_platform_interface: ^2.1.2
   webview_flutter_platform_interface: ^2.15.1
 
 flutter:
   generate: true
   uses-material-design: true
   assets:
+    - assets/openpencil_preview/
+    - assets/openpencil_preview/canvaskit/
+    - assets/device_access/
+    - assets/app-icon.svg
     - assets/app-icon-small.svg
+    - assets/app-icon-maskable.svg
     - assets/call_mode/glowing_orb_water_loop_inner_small.gif
     - assets/speech/silero_vad.onnx
+    - assets/sounds/notification.wav
   shaders:
     - shaders/call_mode_orb.frag

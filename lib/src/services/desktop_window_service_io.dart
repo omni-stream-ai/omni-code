@@ -2,16 +2,22 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
-Future<void> openDesktopWindow() async {
+Future<void> openDesktopWindow({Uri? location}) async {
   if (!Platform.isLinux && !Platform.isWindows && !Platform.isMacOS) {
     throw UnsupportedError(
         'Desktop windows are not supported on this platform');
   }
+  final arguments = [if (location != null) location.toString()];
   final executable = File(Platform.resolvedExecutable);
   if (Platform.isMacOS) {
     final bundle = executable.parent.parent.parent;
     if (bundle.path.endsWith('.app')) {
-      final result = await Process.run('/usr/bin/open', ['-n', bundle.path]);
+      final result = await Process.run('/usr/bin/open', [
+        '-n',
+        bundle.path,
+        if (arguments.isNotEmpty) '--args',
+        ...arguments
+      ]);
       if (result.exitCode != 0) throw StateError('${result.stderr}');
       return;
     }
@@ -47,6 +53,7 @@ exec "$@"''',
           'omni-code-window',
           logPath,
           executable.path,
+          ...arguments,
         ],
         workingDirectory: executable.parent.path,
         mode: ProcessStartMode.detached,
@@ -58,7 +65,7 @@ exec "$@"''',
   // application's data directory relative to the working directory.
   await Process.start(
     executable.path,
-    const [],
+    arguments,
     workingDirectory: executable.parent.path,
     mode: ProcessStartMode.detached,
   );

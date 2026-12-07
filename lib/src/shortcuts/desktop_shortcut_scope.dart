@@ -7,17 +7,33 @@ class DesktopShortcutScope extends InheritedWidget {
       {super.key,
       required this.onInvoke,
       required this.routeShortcuts,
+      this.zenMode = false,
+      this.canInvoke,
+      this.onOpenFolder,
+      this.onRecentProjects,
+      this.onOpenShortcutGuide,
       required super.child});
 
   final ValueChanged<DesktopShortcutAction> onInvoke;
   final DesktopRouteShortcutRegistry routeShortcuts;
+  final bool zenMode;
+  final bool Function(DesktopShortcutAction)? canInvoke;
+  final VoidCallback? onOpenFolder, onRecentProjects, onOpenShortcutGuide;
 
   static DesktopShortcutScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<DesktopShortcutScope>();
 
+  static bool zenModeOf(BuildContext context) =>
+      maybeOf(context)?.zenMode ?? false;
+
   @override
   bool updateShouldNotify(DesktopShortcutScope oldWidget) =>
       onInvoke != oldWidget.onInvoke ||
+      zenMode != oldWidget.zenMode ||
+      canInvoke != oldWidget.canInvoke ||
+      onOpenFolder != oldWidget.onOpenFolder ||
+      onRecentProjects != oldWidget.onRecentProjects ||
+      onOpenShortcutGuide != oldWidget.onOpenShortcutGuide ||
       routeShortcuts != oldWidget.routeShortcuts;
 }
 

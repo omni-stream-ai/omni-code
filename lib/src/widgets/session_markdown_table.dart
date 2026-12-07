@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../theme/app_colors.dart';
+import 'link_context_menu.dart';
+
 // Wrap the standard parser's table so inline markup and reference links are
 // resolved by the same document, including definitions after the table.
 class SessionTableSyntax extends md.TableSyntax {
@@ -18,8 +21,11 @@ class SessionTableSyntax extends md.TableSyntax {
 }
 
 class SessionTableBuilder extends MarkdownElementBuilder {
-  SessionTableBuilder(this.onOpenLink);
+  SessionTableBuilder(this.onOpenLink,
+      {this.alwaysShowCardToggle = false, this.onSecondaryTapLink});
   final void Function(String) onOpenLink;
+  final LinkSecondaryTapCallback? onSecondaryTapLink;
+  final bool alwaysShowCardToggle;
 
   @override
   bool isBlockElement() => true;
@@ -34,14 +40,26 @@ class SessionTableBuilder extends MarkdownElementBuilder {
         rows.add(row.children!.whereType<md.Element>().toList());
       }
     }
-    return _SessionTable(rows: rows, onOpenLink: onOpenLink);
+    return _SessionTable(
+      rows: rows,
+      onOpenLink: onOpenLink,
+      onSecondaryTapLink: onSecondaryTapLink,
+      alwaysShowCardToggle: alwaysShowCardToggle,
+    );
   }
 }
 
 class _SessionTable extends StatefulWidget {
-  const _SessionTable({required this.rows, required this.onOpenLink});
+  const _SessionTable({
+    required this.rows,
+    required this.onOpenLink,
+    required this.onSecondaryTapLink,
+    required this.alwaysShowCardToggle,
+  });
   final List<List<md.Element>> rows;
   final void Function(String) onOpenLink;
+  final LinkSecondaryTapCallback? onSecondaryTapLink;
+  final bool alwaysShowCardToggle;
 
   @override
   State<_SessionTable> createState() => _SessionTableState();
@@ -66,7 +84,8 @@ class _SessionTableState extends State<_SessionTable> {
           element: element,
           heading: heading,
           selectable: selectable,
-          onOpenLink: widget.onOpenLink);
+          onOpenLink: widget.onOpenLink,
+          onSecondaryTapLink: widget.onSecondaryTapLink);
 
   @override
   Widget build(BuildContext context) {
@@ -86,11 +105,13 @@ class _SessionTableState extends State<_SessionTable> {
       final overflow = naturalWidth > availableWidth;
       final extra =
           math.max(0.0, availableWidth - naturalWidth) / headers.length;
-      final cards = compact && _cards && widget.rows.length > 1;
+      final canSwitchToCards =
+          widget.rows.length > 1 && (compact || widget.alwaysShowCardToggle);
+      final cards = canSwitchToCards && _cards;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (overflow || (compact && widget.rows.length > 1))
+          if (overflow || canSwitchToCards)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: Wrap(
@@ -109,7 +130,7 @@ class _SessionTableState extends State<_SessionTable> {
                           .textTheme
                           .bodySmall
                           ?.copyWith(color: colors.onSurfaceVariant)),
-                  if (compact && widget.rows.length > 1)
+                  if (canSwitchToCards)
                     TextButton.icon(
                       onPressed: () => setState(() => _cards = !_cards),
                       icon: Icon(
@@ -216,11 +237,13 @@ class _TableCell extends StatefulWidget {
       {required this.element,
       required this.heading,
       required this.selectable,
-      required this.onOpenLink});
+      required this.onOpenLink,
+      required this.onSecondaryTapLink});
   final md.Element element;
   final bool heading;
   final bool selectable;
   final void Function(String) onOpenLink;
+  final LinkSecondaryTapCallback? onSecondaryTapLink;
 
   @override
   State<_TableCell> createState() => _TableCellState();
@@ -249,6 +272,10 @@ class _TableCellState extends State<_TableCell>
       ..onTap = () {
         if (href != null) widget.onOpenLink(href);
       };
+    if (href != null && widget.onSecondaryTapLink != null) {
+      recognizer.onSecondaryTapUp = (details) =>
+          widget.onSecondaryTapLink?.call(href, details.globalPosition);
+    }
     _recognizers.add(recognizer);
     return recognizer;
   }
@@ -261,6 +288,7 @@ class _TableCellState extends State<_TableCell>
   Widget build(BuildContext context) {
     _clearRecognizers();
     final theme = Theme.of(context);
+    final linkColor = AppColors.linkFor(theme.brightness);
     final alignment = switch (widget.element.attributes['align']) {
       'right' => WrapAlignment.end,
       'center' => WrapAlignment.center,
@@ -273,6 +301,11 @@ class _TableCellState extends State<_TableCell>
           color: theme.colorScheme.onSurface,
           fontWeight: widget.heading ? FontWeight.w600 : FontWeight.w400),
       textAlign: alignment,
+      a: TextStyle(
+        color: linkColor,
+        decoration: TextDecoration.underline,
+        decorationColor: linkColor,
+      ),
       code: TextStyle(
           fontFamily: 'monospace',
           fontSize: 13,

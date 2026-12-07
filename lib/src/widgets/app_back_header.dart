@@ -11,10 +11,13 @@ class AppBackHeader extends StatelessWidget {
     this.onTap,
     this.titleStyle,
     this.subtitleStyle,
+    this.subtitleIcon,
+    this.leadingIcon = Icons.arrow_back_rounded,
     this.tooltip,
     this.maxTitleLines = 1,
     this.titleOverflow = TextOverflow.ellipsis,
     this.showLeadingIcon = true,
+    this.toolbar = false,
   });
 
   final String title;
@@ -22,10 +25,13 @@ class AppBackHeader extends StatelessWidget {
   final VoidCallback? onTap;
   final TextStyle? titleStyle;
   final TextStyle? subtitleStyle;
+  final IconData? subtitleIcon;
+  final IconData leadingIcon;
   final String? tooltip;
   final int maxTitleLines;
   final TextOverflow titleOverflow;
   final bool showLeadingIcon;
+  final bool toolbar;
 
   @override
   Widget build(BuildContext context) {
@@ -51,10 +57,12 @@ class AppBackHeader extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
           overlayColor: backOverlayColor,
           child: Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.micro,
-              vertical: AppSpacing.textTight,
-            ),
+            padding: toolbar
+                ? const EdgeInsetsDirectional.only(start: AppSpacing.micro)
+                : const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.micro,
+                    vertical: AppSpacing.textTight,
+                  ),
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final hasBoundedWidth = constraints.hasBoundedWidth;
@@ -66,6 +74,18 @@ class AppBackHeader extends StatelessWidget {
                   softWrap: false,
                 );
                 final subtitleText = subtitle?.trim();
+                final resolvedSubtitleStyle = subtitleStyle ??
+                    theme.textTheme.labelSmall?.copyWith(
+                      color: AppColors.mutedFor(brightness),
+                      fontWeight: FontWeight.w600,
+                    );
+                Widget buildSubtitle(String text) => Text(
+                      text,
+                      style: resolvedSubtitleStyle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      softWrap: false,
+                    );
                 final contentWidget =
                     subtitleText == null || subtitleText.isEmpty
                         ? titleWidget
@@ -75,17 +95,19 @@ class AppBackHeader extends StatelessWidget {
                             children: [
                               titleWidget,
                               const SizedBox(height: 2),
-                              Text(
-                                subtitleText,
-                                style: subtitleStyle ??
-                                    theme.textTheme.labelSmall?.copyWith(
-                                      color: AppColors.mutedFor(brightness),
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                softWrap: false,
-                              ),
+                              if (subtitleIcon case final icon?)
+                                Row(mainAxisSize: MainAxisSize.min, children: [
+                                  Icon(icon,
+                                      size: 13,
+                                      color: resolvedSubtitleStyle?.color),
+                                  const SizedBox(width: 5),
+                                  if (hasBoundedWidth)
+                                    Flexible(child: buildSubtitle(subtitleText))
+                                  else
+                                    buildSubtitle(subtitleText),
+                                ])
+                              else
+                                buildSubtitle(subtitleText),
                             ],
                           );
 
@@ -95,15 +117,17 @@ class AppBackHeader extends StatelessWidget {
                   children: [
                     if (showLeadingIcon) ...[
                       SizedBox(
-                        width: 34,
-                        height: 34,
+                        width: toolbar ? 48 : 34,
+                        height: toolbar ? 48 : 34,
                         child: Icon(
-                          Icons.arrow_back_rounded,
-                          size: 20,
+                          leadingIcon,
+                          size: toolbar ? 22 : 20,
                           color: theme.iconTheme.color,
                         ),
                       ),
-                      const SizedBox(width: AppSpacing.compact),
+                      SizedBox(
+                          width:
+                              toolbar ? AppSpacing.micro : AppSpacing.compact),
                     ],
                     if (hasBoundedWidth)
                       Flexible(child: contentWidget)

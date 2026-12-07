@@ -25,16 +25,22 @@ class WorkspaceConversationActions extends StatelessWidget {
       {super.key,
       required this.client,
       this.enabled = true,
+      this.showNewButton = true,
       this.projectId,
       this.onConversationOpened,
       this.projects = const []});
   final BridgeClient client;
   final bool enabled;
+  final bool showNewButton;
   final String? projectId;
   final List<ProjectSummary> projects;
   final VoidCallback? onConversationOpened;
 
   Future<void> _open(BuildContext context, String action) async {
+    if (action == 'new') {
+      client.startWorkspaceConversation();
+      return;
+    }
     final selected = await showWorkspaceConversationLibrary(context,
         client: client,
         memories: action == 'memories',
@@ -49,6 +55,7 @@ class WorkspaceConversationActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Row(mainAxisSize: MainAxisSize.min, children: [
+        if (showNewButton)
         IconButton(
             key: const Key('main-agent-new-conversation'),
             tooltip: _text(context, '新会话', 'New conversation'),
@@ -61,6 +68,9 @@ class WorkspaceConversationActions extends StatelessWidget {
             icon: const Icon(Icons.history_rounded, size: 20),
             onSelected: (action) => _open(context, action),
             itemBuilder: (_) => [
+                  if (!showNewButton)
+                    PopupMenuItem(value: 'new',
+                        child: Text(_text(context, '新会话', 'New conversation'))),
                   PopupMenuItem(
                       value: 'history',
                       child:

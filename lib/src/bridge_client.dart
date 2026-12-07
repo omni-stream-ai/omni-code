@@ -3,22 +3,63 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'package:crypto/crypto.dart';
+import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import 'bridge_speech_models.dart';
+import 'agent_plugin_models.dart';
+import 'agent_runtime_plugin_models.dart';
+import 'bridge_compatibility.dart';
 import 'acceptance_models.dart';
 import 'project_runtime_models.dart';
 import 'models.dart';
+import 'omni_plugin_models.dart';
+import 'scheduled_tasks.dart';
+import 'session_status.dart';
+import 'usage_models.dart';
 import 'settings/app_settings.dart';
 import 'relay/relay_settings.dart';
 import 'relay/relay_http_client.dart';
 import 'relay/resource_gateway.dart';
+import 'services/agent_file_updates.dart';
+import 'services/ag_ui_session_events.dart';
+import 'services/request_device_model.dart';
+import 'services/local_desktop_access.dart';
 import 'services/sentry_service.dart';
+import 'services/session_outbox/outbox_store.dart';
+import 'services/session_outbox/session_outbox.dart';
+
+const _agentCatalogTimeout = Duration(seconds: 8);
 
 Map<String, dynamic> _decodeJsonObject(String source) =>
     jsonDecode(source) as Map<String, dynamic>;
+
+class SessionInputRejected implements Exception {
+  const SessionInputRejected(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}
+
+typedef BridgeApprovalPolicy = ({
+  bool enabled,
+  String baseUrl,
+  String model,
+  String maxRisk,
+  String prompt,
+});
+
+typedef BridgeComputerInfo = ({bool connected, String? name});
+
+typedef BridgeAgentRuntimePolicy = ({
+  String lifecycle,
+  int idleTimeoutSeconds,
+  int shutdownGraceSeconds,
+  int maxProcessesPerPlugin,
+});
 
 class WorkspaceAgentUnavailableException implements Exception {
   const WorkspaceAgentUnavailableException();
@@ -72,22 +113,40 @@ class MessageListPage {
   final String? nextCursor;
 }
 
+typedef AdbPhone = ({String id, String address, String model});
+
 class BridgeClient {
+  final _hiddenSessionIds = <String>{};
   static String newClientSessionId() => const Uuid().v4();
+  static bool isFirstWorkSessionId(String id) => id.startsWith('first-work-');
   static const int _maxCachedMessageSessions = 8;
   static const int _maxCachedMessagesPerSession = 200;
+  static const int _maxCachedAgentCommandCatalogs = 48;
   static final RegExp _internalAcceptanceSessionId = RegExp(
     r'^acceptance-[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
   );
   static bool _isInternalAcceptanceSession(SessionSummary session) =>
       _internalAcceptanceSessionId.hasMatch(session.id);
 
-  static List<SessionSummary> _visibleSessions(
+  List<SessionSummary> _visibleSessions(
     Iterable<SessionSummary> sessions,
   ) =>
       sessions
-          .where((session) => !_isInternalAcceptanceSession(session))
+          .where((session) =>
+              !_isInternalAcceptanceSession(session) &&
+              !_hiddenSessionIds.contains(session.id))
           .toList();
+
+  Map<String, dynamic> _readSessionDirectory(String body) {
+    final payload = jsonDecode(body) as Map<String, dynamic>;
+    if (payload['hidden_session_ids'] case final List<dynamic> hidden) {
+      _hiddenSessionIds
+        ..clear()
+        ..addAll(hidden.whereType<String>());
+      _purgeInternalAcceptanceSessions();
+    }
+    return payload;
+  }
 
   void _purgeInternalAcceptanceSessions() {
     var changed = false;
@@ -114,14 +173,30 @@ class BridgeClient {
 
   BridgeClient({
     http.Client? httpClient,
+    OutboxStore? outboxStore,
   }) : _httpClient = RelayHttpClient(httpClient ?? http.Client()) {
+    sessionOutbox = outboxStore == null
+        ? null
+        : SessionOutbox(
+            store: outboxStore, transport: _BridgeOutboxTransport(this));
     _settingsChanged();
     appSettingsController.addListener(_settingsChanged);
   }
 
+  late final SessionOutbox? sessionOutbox;
   String? _connectionScope;
+  String? _outboxScope;
   int _connectionRevision = 0;
   int get connectionRevision => _connectionRevision;
+  final _agentFileUpdates = StreamController<AgentFileUpdate>.broadcast();
+  Stream<AgentFileUpdate> get agentFileUpdates => _agentFileUpdates.stream;
+
+  void reportAgentFileUpdate(Map<String, dynamic> event) {
+    if (_agentFileUpdates.isClosed || !_agentFileUpdates.hasListener) return;
+    final update = AgentFileUpdate.fromDomainEvent(event);
+    if (update != null) _agentFileUpdates.add(update);
+  }
+
   String _workspaceConversationId = const Uuid().v4();
   String get workspaceConversationId => _workspaceConversationId;
   final workspaceConversationRevision = ValueNotifier<int>(0);
@@ -167,16 +242,47 @@ class BridgeClient {
 
   void _settingsChanged() {
     final settings = appSettingsController.settings;
-    final scope =
-        '${settings.connectionUrl}\n${settings.relay.enabled ? settings.relay.token : settings.bridgeToken}\n${settings.clientId}';
+    final relay = settings.relay;
+    final credential = relay.enabled ? relay.token : settings.bridgeToken;
+    final scope = jsonEncode([
+      settings.connectionUrl,
+      settings.clientId,
+      credential,
+      if (relay.enabled) ...[relay.clientId, relay.clientKey, relay.expiresAt],
+    ]);
     if (_connectionScope == scope) return;
     _connectionScope = scope;
+    final outboxIdentity = jsonEncode([
+      settings.connectionUrl,
+      settings.clientId,
+      if (relay.enabled &&
+          relay.clientId.isNotEmpty &&
+          relay.clientKey.isNotEmpty)
+        [relay.clientId, relay.clientKey]
+      else
+        credential,
+    ]);
+    _outboxScope = sha256.convert(utf8.encode(outboxIdentity)).toString();
     _connectionRevision++;
+    if (sessionOutbox case final outbox?) {
+      unawaited(outbox.bind(_outboxScope!, connectionChanged: true));
+    }
+    _httpClient.resetCompatibility();
+    _hiddenSessionIds.clear();
+    _adbPromptSessions.clear();
+    setMobileAdbAddress(null);
+    _agentsCache = null;
+    _agentCommandsCache.clear();
+    _agentCommandsRequests.clear();
     startWorkspaceConversation();
     _closeResourceGateways();
     _projectsCache = null;
+    _hasProjectDirectory = false;
+    _hasSessionDirectory = false;
+    _navigationLoad = null;
+    _visitedProjectIds.clear();
     _sessionsCache = null;
-    _agentsCache = null;
+    _providerModelsCache.clear();
     _projectSessionsCache.clear();
     _sessionMessagesCache.clear();
     _agentDescriptors.clear();
@@ -185,36 +291,128 @@ class BridgeClient {
   }
 
   void dispose() {
+    sessionOutbox?.dispose();
     _closeResourceGateways();
+    unawaited(_agentFileUpdates.close());
     appSettingsController.removeListener(_settingsChanged);
     _httpClient.close();
+    _agentCommandsRequests.clear();
     sessionCacheRevision.dispose();
+    omniPluginsRevision.dispose();
+    agentResourcesRevision.dispose();
     workspaceConversationRevision.dispose();
+    mobileAdbAddress.dispose();
   }
 
   Map<String, String> get transportHeaders => _defaultHeaders;
+  bool get hasWorkspaceConnection => _hasProjectDirectory;
+
+  Future<BridgeComputerInfo> inspectComputer() async {
+    final revision = connectionRevision;
+    try {
+      final headers = _defaultHeaders;
+      if (!headers.containsKey('Authorization')) {
+        return (connected: hasWorkspaceConnection, name: null);
+      }
+      final origin = baseUrl.replaceFirst(RegExp(r'/$'), '');
+      final request = http.Request('GET', Uri.parse('$origin/v2/connection'))
+        ..followRedirects = false
+        ..headers.addAll(headers);
+      final response = await _httpClient
+          .send(request)
+          .then(http.Response.fromStream)
+          .timeout(const Duration(seconds: 5));
+      if (revision != connectionRevision) {
+        return (connected: false, name: null);
+      }
+      if (response.statusCode == 404 || response.statusCode == 405) {
+        return (connected: hasWorkspaceConnection, name: null);
+      }
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data is Map && data.containsKey('computer_name')) {
+          return (connected: true, name: data['computer_name'] as String?);
+        }
+        return (connected: hasWorkspaceConnection, name: null);
+      }
+    } catch (_) {
+      // The connection entry can still open when its current computer is unavailable.
+    }
+    return (connected: false, name: null);
+  }
+
+  String? get relayHostOrigin {
+    final configured = appSettingsController.settings.bridgeUrl.trim();
+    final origin = isLocalDesktopOrigin(configured)
+        ? Uri.parse(configured).origin
+        : 'http://127.0.0.1:8787';
+    return localDesktopKey(origin) == null ? null : origin;
+  }
+
   Future<Map<String, dynamic>> relayHostRequest(String path,
-      {Map<String, dynamic>? body}) async {
-    if (appSettingsController.settings.relay.enabled) {
+      {Map<String, dynamic>? body, RelaySettings? session}) async {
+    const enablePath = '/relay/enable/from-session';
+    if (!const {'/relay/status', enablePath, '/relay/disable'}.contains(path) ||
+        (path == enablePath) != (session != null)) {
       throw const RelayException('host_management_denied');
     }
-    if (!path.startsWith('/relay/')) throw const RelayException('invalid_path');
-    final request =
-        http.Request(body == null ? 'GET' : 'POST', Uri.parse('$baseUrl$path'))
-          ..followRedirects = false;
-    request.headers.addAll(_defaultHeaders);
-    if (body != null) {
-      request.headers['Content-Type'] = 'application/json';
-      request.body = jsonEncode(body);
+    final origin = relayHostOrigin;
+    final desktopKey = origin == null ? null : localDesktopKey(origin);
+    if (origin == null || desktopKey == null) {
+      throw const RelayException('host_management_denied');
     }
-    final response = await http.Response.fromStream(
-        await _httpClient.send(request).timeout(const Duration(seconds: 35)));
+    final uri = Uri.parse(origin);
+    final home =
+        Platform.environment[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
+    final directory =
+        Platform.environment['OMNI_CODE_HOME'] ?? '$home/.omni-code';
+    final key =
+        await File('$directory/relay-owner-${uri.port}.key').readAsString();
+    if (!RegExp(r'^[A-Za-z0-9_-]{43}$').hasMatch(key) ||
+        relayHostOrigin != origin) {
+      throw const RelayException('host_management_denied');
+    }
+    if (session != null &&
+        !identical(appSettingsController.settings.relay, session)) {
+      throw const RelayException('connection_changed');
+    }
+    session?.headers;
+    final request = http.Request(
+        path == '/relay/status' ? 'GET' : 'POST', uri.replace(path: path))
+      ..followRedirects = false
+      ..headers.addAll({
+        'Authorization': 'Bearer $desktopKey',
+        'x-omni-code-client-id': appSettingsController.settings.clientId,
+        'x-omni-relay-owner': key,
+        bridgeClientProtocolHeader: bridgeClientProtocol.toString(),
+      });
+    if (path != '/relay/status') {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode({
+        ...?body,
+        if (session != null) ...{
+          'relay': normalizeRelayOrigin(session.origin),
+          'token': session.token,
+        },
+      });
+    }
+    // Host controls stay on the local Bridge while browsing a remote service.
+    final response =
+        await http.Response.fromStream(await _httpClient.client.send(request))
+            .timeout(const Duration(seconds: 35));
+    if (relayHostOrigin != origin) {
+      throw const RelayException('connection_changed');
+    }
     _assertJsonResponse(response);
     return jsonDecode(response.body) as Map<String, dynamic>;
   }
 
-  final http.Client _httpClient;
+  final RelayHttpClient _httpClient;
+  ValueListenable<BridgeCompatibility?> get compatibility =>
+      _httpClient.compatibility;
   final ValueNotifier<int> sessionCacheRevision = ValueNotifier<int>(0);
+  final ValueNotifier<int> omniPluginsRevision = ValueNotifier<int>(0);
+  final ValueNotifier<int> agentResourcesRevision = ValueNotifier<int>(0);
   _CacheEntry<List<ProjectSummary>>? _projectsCache;
   _CacheEntry<List<SessionSummary>>? _sessionsCacheValue;
   final Map<String, DateTime> _recentSessionActivityAt = {};
@@ -237,6 +435,12 @@ class BridgeClient {
   }
 
   _CacheEntry<List<AgentSummary>>? _agentsCache;
+  final _agentCommandsCache =
+      LinkedHashMap<(Uri, String?), List<AgentCommand>>();
+  final _agentCommandsRequests =
+      <(Uri, String?), ((int, int), Future<List<AgentCommand>>)>{};
+  final _providerModelsCache =
+      <(String, String, ApiFormat, String), _CacheEntry<List<String>>>{};
   final Map<String, _CacheEntry<List<SessionSummary>>> _projectSessionsCache =
       {};
   final LinkedHashMap<String, List<ChatMessage>> _sessionMessagesCache =
@@ -310,6 +514,113 @@ class BridgeClient {
         : 'http://127.0.0.1:8787';
   }
 
+  final mobileAdbAddress = ValueNotifier<String?>(null);
+  final _adbPromptSessions = <String, AdbPhone>{};
+
+  void setMobileAdbAddress(String? address) {
+    if (mobileAdbAddress.value == address) return;
+    _adbPromptSessions.removeWhere((_, phone) => phone.id == 'local');
+    mobileAdbAddress.value = address;
+  }
+
+  void toggleAdbPrompt(String sessionId, bool enabled) {
+    final address = mobileAdbAddress.value;
+    selectAdbPhone(
+        sessionId,
+        enabled && address != null
+            ? (id: 'local', address: address, model: '')
+            : null);
+  }
+
+  AdbPhone? selectedAdbPhone(String sessionId) => _adbPromptSessions[sessionId];
+
+  void selectAdbPhone(String sessionId, AdbPhone? phone) {
+    if (phone == null) {
+      _adbPromptSessions.remove(sessionId);
+    } else {
+      _adbPromptSessions[sessionId] = phone;
+    }
+  }
+
+  Future<List<AdbPhone>> listAdbPhones() async {
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .get(Uri.parse('$baseUrl/v2/mobile-adb/devices'),
+            headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 8));
+    final phones = <AdbPhone>[];
+    if (response.statusCode != 404) {
+      _assertJsonResponse(response);
+      for (final row in jsonDecode(response.body) as List) {
+        final address = row['address'] as String;
+        if (!RegExp(r'^127\.0\.0\.1:[0-9]{1,5}$').hasMatch(address)) continue;
+        phones.add((
+          id: row['id'] as String,
+          address: address,
+          model: row['model'] as String
+        ));
+      }
+    }
+    if (revision != connectionRevision)
+      throw StateError('Bridge connection changed');
+    final local = mobileAdbAddress.value;
+    if (local != null) {
+      final model =
+          phones.where((p) => p.address == local).firstOrNull?.model ?? '';
+      phones.removeWhere((p) => p.address == local);
+      phones.insert(0, (id: 'local', address: local, model: model));
+    }
+    _adbPromptSessions.removeWhere((_, selected) =>
+        !phones.contains(selected) &&
+        !phones
+            .any((p) => p.id == selected.id && p.address == selected.address));
+    return phones;
+  }
+
+  Future<String?> liveAdbPrompt(String sessionId) async {
+    final phone = selectedAdbPhone(sessionId);
+    if (phone == null) return null;
+    if (phone.id != 'local') {
+      await listAdbPhones();
+      if (selectedAdbPhone(sessionId) != phone) {
+        throw StateError('ADB device disconnected or selection changed');
+      }
+    }
+    return adbPrompt(sessionId);
+  }
+
+  String? adbPrompt(String sessionId) {
+    final phone = selectedAdbPhone(sessionId);
+    if (phone == null) return null;
+    return 'The user selected an Android phone connected to this Bridge. '
+        'For ADB operations on this phone, select the transport with adb -s ${phone.address}.';
+  }
+
+  Uri? get mobileAdbHttpOrigin {
+    final endpoint = Uri.parse(baseUrl);
+    if (endpoint.scheme == 'http' &&
+        !['127.0.0.1', 'localhost', '::1'].contains(endpoint.host)) {
+      return Uri.parse(endpoint.origin);
+    }
+    return null;
+  }
+
+  Future<WebSocket> openMobileAdb({Uri? approvedHttpOrigin}) {
+    final endpoint = Uri.parse('$baseUrl/v2/mobile-adb');
+    if (!['https', 'http'].contains(endpoint.scheme) ||
+        (mobileAdbHttpOrigin != null &&
+            mobileAdbHttpOrigin != approvedHttpOrigin)) {
+      throw StateError('Unapproved Bridge address');
+    }
+    return WebSocket.connect(
+      endpoint
+          .replace(scheme: endpoint.scheme == 'https' ? 'wss' : 'ws')
+          .toString(),
+      headers: _defaultHeaders,
+      compression: CompressionOptions.compressionOff,
+    );
+  }
+
   Map<String, String> get _defaultHeaders {
     final settings = appSettingsController.settings;
     if (settings.relay.enabled) {
@@ -322,8 +633,13 @@ class BridgeClient {
       'X-Omni-Code-Client-Id': settings.clientId,
       'Accept-Language': _preferredLanguage(settings.appLanguage),
     };
-    if (settings.bridgeToken.trim().isNotEmpty) {
-      headers['Authorization'] = 'Bearer ${settings.bridgeToken.trim()}';
+    final local = localDesktopKey(baseUrl);
+    final token = local ??
+        (settings.bridgeToken == localDesktopMarker
+            ? ''
+            : settings.bridgeToken.trim());
+    if (token.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $token';
     }
     return headers;
   }
@@ -404,6 +720,31 @@ class BridgeClient {
               '/v2/projects/${Uri.encodeComponent(projectId)}/runtime')
           as Map<String, dynamic>);
 
+  Future<List<ProjectRuntimeStatusGroup>?> listProjectRuntimeStatus({
+    String? projectId,
+  }) async {
+    final revision = _connectionRevision;
+    final uri = Uri.parse('$baseUrl/v2/project-runtimes').replace(
+      queryParameters: projectId == null ? null : {'project_id': projectId},
+    );
+    final response = await _httpClient
+        .get(uri, headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 20));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading project runtimes');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    final data = _decodeJsonObject(response.body)['data'] as List;
+    return data
+        .map((item) =>
+            ProjectRuntimeStatusGroup.fromJson(item as Map<String, dynamic>))
+        .toList(growable: false);
+  }
+
   Future<void> saveProjectRuntimeTarget(
       String projectId, AcceptanceBuildTarget target, String name,
       {bool create = false}) async {
@@ -456,6 +797,7 @@ class BridgeClient {
           {bool agent = false,
           bool generalPurpose = false,
           bool allTargets = false,
+          bool runtimeReview = false,
           String? targetDirectory,
           String? sessionId,
           String requirements = '',
@@ -467,6 +809,7 @@ class BridgeClient {
           body: {
             'agent': agent,
             if (allTargets) 'all_targets': true,
+            if (runtimeReview) 'runtime_review': true,
             'current': current.toJson(),
             if (targetDirectory != null) 'target_directory': targetDirectory,
             if (sessionId != null) 'session_id': sessionId,
@@ -478,12 +821,18 @@ class BridgeClient {
 
   Future<AcceptanceEnvironmentSettings> saveAcceptanceEnvironment(
           String projectId, AcceptanceEnvironmentConfig config,
-          {bool rebuild = false, bool generalPurpose = false}) async =>
+          {bool rebuild = false,
+          bool generalPurpose = false,
+          List<AcceptanceBuildTarget>? expectedRuntimeTargets}) async =>
       AcceptanceEnvironmentSettings.fromJson(await _acceptanceRequest(
           '/v2/projects/${Uri.encodeComponent(projectId)}/${generalPurpose ? 'environment' : 'acceptance-environment'}',
           body: {
             ...config.toJson(),
-            'rebuild': rebuild
+            'rebuild': rebuild,
+            if (expectedRuntimeTargets != null)
+              'expected_runtime_targets': expectedRuntimeTargets
+                  .map((target) => target.toJson())
+                  .toList(),
           }) as Map<String, dynamic>);
 
   Future<AcceptanceRun> saveAcceptanceEvidence(String id) async =>
@@ -674,6 +1023,283 @@ class BridgeClient {
         .toList();
   }
 
+  Future<List<OmniPlugin>> getOmniPlugins() async {
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .get(Uri.parse('$baseUrl/plugins/built-in'), headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 12));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    RelayHttpClient.ensureCurrent(response);
+    if (response.statusCode == 404 || response.statusCode == 405) return [];
+    _assertJsonResponse(response);
+    return _decodeApiListData(response.body)
+        .whereType<Map<String, dynamic>>()
+        .map(OmniPlugin.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<List<AgentRuntimePlugin>> getAgentRuntimePlugins() async {
+    final response = await _agentRuntimePluginRequest('GET', '');
+    if (response.statusCode == 404 || response.statusCode == 405) return [];
+    _assertJsonResponse(response);
+    return _decodeApiListData(response.body)
+        .whereType<Map<String, dynamic>>()
+        .map(AgentRuntimePlugin.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<void> installAgentRuntimePlugin(
+    String id, {
+    Map<String, dynamic>? manifest,
+  }) =>
+      _mutateAgentRuntimePlugin(
+        'POST',
+        manifest == null ? '/${Uri.encodeComponent(id)}/install' : '',
+        body: manifest,
+      );
+
+  Future<void> enableAgentRuntimePlugin(String id, bool enabled) =>
+      _mutateAgentRuntimePlugin(
+        'PATCH',
+        '/${Uri.encodeComponent(id)}',
+        body: {'enabled': enabled},
+      );
+
+  Future<void> uninstallAgentRuntimePlugin(String id) =>
+      _mutateAgentRuntimePlugin('DELETE', '/${Uri.encodeComponent(id)}');
+
+  Future<void> configureAcpAgentRuntime(
+    String id, {
+    String? authToken,
+    required String defaultModel,
+    String? profile,
+    String? endpoint,
+    String? command,
+    List<String>? args,
+  }) =>
+      _mutateAgentRuntimePlugin(
+        'PATCH',
+        '/${Uri.encodeComponent(id)}/config',
+        body: {
+          if (profile != null) 'profile': profile,
+          if (endpoint != null) 'endpoint': endpoint,
+          if (command != null) 'command': command,
+          if (args != null) 'args': args,
+          if (authToken != null) 'auth_token': authToken,
+          'default_model': defaultModel,
+        },
+      );
+
+  Future<void> configureAgentRuntimePolicy(
+    String id, {
+    required String lifecycle,
+    required int idleTimeoutSeconds,
+    required int shutdownGraceSeconds,
+    required int maxProcessesPerPlugin,
+  }) =>
+      _mutateAgentRuntimePlugin(
+        'PATCH',
+        '/${Uri.encodeComponent(id)}/policy',
+        body: {
+          'lifecycle': lifecycle,
+          'idle_timeout_seconds': idleTimeoutSeconds,
+          'shutdown_grace_seconds': shutdownGraceSeconds,
+          'max_processes_per_plugin': maxProcessesPerPlugin,
+        },
+      );
+
+  Future<void> updateAgentRuntimeDefaults({
+    required String lifecycle,
+    required int idleTimeoutSeconds,
+    required int shutdownGraceSeconds,
+    required int maxProcessesPerPlugin,
+    Map<String, Map<String, dynamic>>? overrides,
+  }) async {
+    final response = await _httpClient.put(
+      Uri.parse('$baseUrl/settings'),
+      headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'agent_runtime_policy': {
+          'lifecycle': lifecycle,
+          'idle_timeout_seconds': idleTimeoutSeconds,
+          'shutdown_grace_seconds': shutdownGraceSeconds,
+          'max_processes_per_plugin': maxProcessesPerPlugin,
+        },
+        if (overrides != null) 'agent_runtime_policy_overrides': overrides,
+      }),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_extractErrorMessage(response));
+    }
+  }
+
+  Future<Map<String, dynamic>> probeAgentRuntimePlugin(String id) async {
+    final response = await _agentRuntimePluginRequest(
+      'POST',
+      '/${Uri.encodeComponent(id)}/probe',
+    );
+    _assertJsonResponse(response);
+    return _decodeApiData(response.body);
+  }
+
+  Future<AgentRuntimeAuthStatus> getAgentRuntimeAuth(String id) async {
+    final response = await _agentRuntimePluginRequest(
+      'GET',
+      '/${Uri.encodeComponent(id)}/auth',
+    );
+    _assertJsonResponse(response);
+    return AgentRuntimeAuthStatus.fromJson(_decodeApiData(response.body));
+  }
+
+  Future<AgentRuntimeLogin> startAgentRuntimeAuth(String id) async {
+    final response = await _agentRuntimePluginRequest(
+      'POST',
+      '/${Uri.encodeComponent(id)}/auth/start',
+    );
+    _assertJsonResponse(response);
+    return AgentRuntimeLogin.fromJson(_decodeApiData(response.body));
+  }
+
+  Future<void> cancelAgentRuntimeAuth(String id, String loginId) =>
+      _mutateAgentRuntimePlugin(
+        'POST',
+        '/${Uri.encodeComponent(id)}/auth/cancel',
+        body: {'login_id': loginId},
+      );
+
+  Future<void> logoutAgentRuntimeAuth(String id) => _mutateAgentRuntimePlugin(
+      'POST', '/${Uri.encodeComponent(id)}/auth/logout');
+
+  Future<void> _mutateAgentRuntimePlugin(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final response = await _agentRuntimePluginRequest(method, path, body: body);
+    _assertJsonResponse(response);
+    _agentsCache = null;
+  }
+
+  Future<http.Response> _agentRuntimePluginRequest(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final revision = connectionRevision;
+    final request = http.Request(
+      method,
+      Uri.parse('$baseUrl/v2/agent-runtime-plugins$path'),
+    );
+    request.headers.addAll(_defaultHeaders);
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+    final response = await _httpClient
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 120));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    RelayHttpClient.ensureCurrent(response);
+    return response;
+  }
+
+  Future<OmniPlugin> updateOmniPlugin(
+    String id, {
+    required bool enabled,
+    required OmniPluginOverview? overview,
+  }) async {
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .put(
+          Uri.parse('$baseUrl/plugins/built-in/${Uri.encodeComponent(id)}'),
+          headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'enabled': enabled,
+            if (overview != null) 'overview': overview.toJson(),
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    _assertJsonResponse(response);
+    final plugin = OmniPlugin.fromJson(_decodeApiData(response.body));
+    omniPluginsRevision.value++;
+    return plugin;
+  }
+
+  Future<OmniPlugin> installOmniPlugin(String id) =>
+      _applyOmniPluginPackage(id, 'install');
+
+  Future<OmniPlugin> updateOmniPluginPackage(String id) =>
+      _applyOmniPluginPackage(id, 'update');
+
+  Future<OmniPlugin> _applyOmniPluginPackage(
+      String id, String operation) async {
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .post(
+          Uri.parse(
+              '$baseUrl/plugins/built-in/${Uri.encodeComponent(id)}/$operation'),
+          headers: _defaultHeaders,
+        )
+        .timeout(const Duration(seconds: 12));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    RelayHttpClient.ensureCurrent(response);
+    _assertJsonResponse(response);
+    final plugin = OmniPlugin.fromJson(_decodeApiData(response.body));
+    omniPluginsRevision.value++;
+    return plugin;
+  }
+
+  Future<AgentPluginCatalog?> getAgentPlugins(PluginAgent agent,
+      {bool available = false, String? runtimePluginId}) async {
+    final revision = connectionRevision;
+    final uri = Uri.parse('$baseUrl/v2/agent-plugins/${agent.name}').replace(
+      queryParameters: {
+        if (available) 'available': 'true',
+        if (runtimePluginId != null) 'runtime_plugin_id': runtimePluginId,
+      },
+    );
+    final response = await _httpClient
+        .get(uri, headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 95));
+    if (revision != connectionRevision)
+      throw StateError('Bridge connection changed');
+    RelayHttpClient.ensureCurrent(response);
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    return AgentPluginCatalog.fromJson(_decodeApiData(response.body));
+  }
+
+  Future<bool> changeAgentPlugin(
+      PluginAgent agent, String id, AgentPluginAction operation,
+      {String? runtimePluginId}) async {
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .post(
+          Uri.parse('$baseUrl/v2/agent-plugins/${agent.name}').replace(
+            queryParameters: {
+              if (runtimePluginId != null) 'runtime_plugin_id': runtimePluginId,
+            },
+          ),
+          headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+          body: jsonEncode({'id': id, 'operation': operation.name}),
+        )
+        .timeout(const Duration(seconds: 95));
+    if (revision != connectionRevision)
+      throw StateError('Bridge connection changed');
+    _assertJsonResponse(response);
+    return _decodeApiData(response.body)['needs_auth'] == true;
+  }
+
   Future<PiPlugin> installPiPlugin(
       {required PiPluginSource source,
       String? id,
@@ -771,24 +1397,106 @@ class BridgeClient {
   }
 
   Future<ClientAuthRequest> registerClient() async {
+    return registerDirectClientAt(baseUrl);
+  }
+
+  Future<void> verifyDirectBridge(String origin) async {
+    final request = http.Request('GET', Uri.parse('$origin/health'))
+      ..followRedirects = false;
+    final response =
+        await http.Response.fromStream(await _httpClient.send(request));
+    final body = response.statusCode == 200 ? jsonDecode(response.body) : null;
+    if (body is! Map ||
+        body['ok'] != true ||
+        body['service'] != 'omni-code-bridge') {
+      throw const FormatException('Not an available Omni Code Bridge');
+    }
+    final status =
+        BridgeCompatibility.fromJson(Map<String, dynamic>.from(body));
+    if (status.isIncompatible) throw BridgeProtocolException(status);
+  }
+
+  Future<void> refreshCompatibility() async {
+    final scope = bridgeConnectionScope();
+    try {
+      final url = baseUrl.replaceFirst(RegExp(r'/$'), '');
+      final request = http.Request('GET', Uri.parse('$url/health'))
+        ..followRedirects = false;
+      if (appSettingsController.settings.relay.enabled) {
+        request.headers.addAll(_defaultHeaders);
+      }
+      final response =
+          await http.Response.fromStream(await _httpClient.send(request))
+              .timeout(const Duration(seconds: 5));
+      if (response.statusCode != 200 || scope != bridgeConnectionScope())
+        return;
+      final data = jsonDecode(response.body);
+      if (data is Map<String, dynamic> &&
+          data['ok'] == true &&
+          data['service'] == 'omni-code-bridge') {
+        final status = BridgeCompatibility.fromJson(data);
+        if (compatibility.value?.isIncompatible == true &&
+            status.minimumProtocol == null &&
+            status.maximumProtocol == null) {
+          return;
+        }
+        _httpClient.updateCompatibility(scope, status);
+      }
+    } catch (_) {
+      // Keep the last verified range when this connection is unreachable.
+    }
+  }
+
+  Future<void> verifyLocalDesktopAccess(String origin) async {
+    final key = localDesktopKey(origin);
+    if (key == null) throw StateError('Update or restart the local Bridge.');
+    final probe = http.Request('GET', Uri.parse('$origin/workspace-agent'))
+      ..followRedirects = false
+      ..headers.addAll({
+        'Authorization': 'Bearer $key',
+        'X-Omni-Code-Client-Id': appSettingsController.settings.clientId
+      });
+    final client = http.Client();
+    try {
+      final response = await http.Response.fromStream(await client.send(probe))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200 || jsonDecode(response.body) is! Map)
+        throw StateError('Local access was not confirmed.');
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<ClientAuthRequest> registerDirectClientAt(String origin) async {
+    if (isLocalDesktopOrigin(origin))
+      throw StateError('Local desktop access does not use device pairing.');
     if (appSettingsController.settings.relay.enabled) {
       throw const RelayException('login_required');
     }
     final settings = appSettingsController.settings;
-    final response = await _httpClient.post(
-      Uri.parse('$baseUrl/client-auth/requests'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'client_id': settings.clientId,
-        'device_name': _deviceName(),
-      }),
-    );
-    if (response.statusCode >= 400) {
+    final request =
+        http.Request('POST', Uri.parse('$origin/client-auth/requests'))
+          ..followRedirects = false
+          ..headers[bridgeClientProtocolHeader] =
+              bridgeClientProtocol.toString()
+          ..headers['Content-Type'] = 'application/json'
+          ..body = jsonEncode({
+            'client_id': settings.clientId,
+            ...await _requestDeviceMetadata(),
+          });
+    final response =
+        await http.Response.fromStream(await _httpClient.send(request));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_extractErrorMessage(response));
     }
     try {
       final payload = jsonDecode(response.body) as Map<String, dynamic>;
       final data = payload['data'] as Map<String, dynamic>? ?? payload;
+      if (data['status'] is! String ||
+          data['request_id'] is! String ||
+          (data['request_id'] as String).trim().isEmpty) {
+        throw const FormatException('Invalid client authorization response');
+      }
       return ClientAuthRequest.fromJson(data);
     } catch (e) {
       throw Exception('Invalid response from server: ${response.body}');
@@ -796,21 +1504,70 @@ class BridgeClient {
   }
 
   Future<ClientAuthRequest> checkClientAuthStatus(String requestId) async {
+    return _directAuthRequest(requestId, withdraw: false);
+  }
+
+  Future<ClientAuthRequest> withdrawClientAuthRequest(String requestId) async {
+    return _directAuthRequest(requestId, withdraw: true);
+  }
+
+  Future<ClientAuthRequest> _directAuthRequest(String requestId,
+      {required bool withdraw}) async {
     if (appSettingsController.settings.relay.enabled) {
       throw const RelayException('login_required');
     }
-    final url = '$baseUrl/client-auth/requests/$requestId';
-    final response = await _httpClient.get(Uri.parse(url));
-    if (response.statusCode >= 400) {
-      throw Exception(_extractErrorMessage(response));
+    final uri = Uri.parse(
+        '$baseUrl/client-auth/requests/${Uri.encodeComponent(requestId)}');
+    final request = http.Request(withdraw ? 'DELETE' : 'GET', uri)
+      ..followRedirects = false;
+    final response = await _httpClient
+        .send(request)
+        .then(http.Response.fromStream)
+        .timeout(const Duration(seconds: 15));
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(
+          'Direct authorization status not confirmed (${response.statusCode})');
     }
     try {
       final payload = jsonDecode(response.body) as Map<String, dynamic>;
       final data = payload['data'] as Map<String, dynamic>? ?? payload;
+      if (data['request_id'] != requestId ||
+          !const {
+            'pending',
+            'approved',
+            'withdrawn',
+            'expired',
+            'rejected',
+            'disabled'
+          }.contains(data['status'])) {
+        throw const FormatException();
+      }
       return ClientAuthRequest.fromJson(data);
-    } catch (e) {
-      throw Exception('Invalid response from server: ${response.body}');
+    } catch (_) {
+      throw const FormatException('Invalid direct authorization status');
     }
+  }
+
+  Future<Map<String, String?>> _requestDeviceMetadata() async {
+    String? model;
+    try {
+      final info = DeviceInfoPlugin();
+      if (!kIsWeb)
+        model = await (switch (defaultTargetPlatform) {
+          TargetPlatform.iOS => info.iosInfo.then((value) => value.model),
+          TargetPlatform.macOS =>
+            info.macOsInfo.then((value) => value.modelName),
+          TargetPlatform.android =>
+            info.androidInfo.then((value) => value.model),
+          _ => Future<String?>.value(),
+        })
+            .timeout(const Duration(seconds: 1));
+    } catch (_) {
+      model = null;
+    }
+    final device =
+        requestDeviceModel(defaultTargetPlatform, model, _deviceName());
+    return {'device_name': device.name, 'device_kind': device.kind};
   }
 
   String _deviceName() {
@@ -839,26 +1596,162 @@ class BridgeClient {
         return cache.value;
       }
     }
+    final revision = _connectionRevision;
     final response = await _httpClient.get(
       Uri.parse('$baseUrl/v2/sessions'),
       headers: _defaultHeaders,
     );
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading sessions');
+    }
     if (_isUnauthorized(response)) {
       throw ClientUnauthorizedException(response.body);
     }
     _assertJsonResponse(response);
-    final payload = jsonDecode(response.body) as Map<String, dynamic>;
+    final payload = _readSessionDirectory(response.body);
     final items = payload['data'] as List<dynamic>;
     final sessions = _reconcileSessionList(_visibleSessions(
       items
           .map((item) => SessionSummary.fromJson(item as Map<String, dynamic>)),
     ));
+    _hasSessionDirectory = true;
     _sessionsCache = _CacheEntry(sessions);
     sessionCacheRevision.value++;
     for (final session in sessions) {
       _upsertProjectSessionCache(session);
     }
     return sessions;
+  }
+
+  Future<SessionStatusOverview?> loadSessionStatus() async {
+    final revision = _connectionRevision;
+    final response = await _httpClient
+        .get(Uri.parse('$baseUrl/v2/session-status'), headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 10));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading session status');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    final data =
+        _decodeJsonObject(response.body)['data'] as Map<String, dynamic>;
+    return SessionStatusOverview.fromJson(data);
+  }
+
+  Future<AgentScheduledTasks?> loadScheduledTasks() async {
+    final revision = _connectionRevision;
+    final response = await _httpClient
+        .get(Uri.parse('$baseUrl/v2/scheduled-tasks'), headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 10));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading scheduled tasks');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    final data =
+        _decodeJsonObject(response.body)['data'] as Map<String, dynamic>;
+    return AgentScheduledTasks.fromJson(data);
+  }
+
+  Future<UsageSummary?> loadUsageSummary({
+    DateTime? since,
+    DateTime? until,
+    String? projectId,
+    String? sessionId,
+  }) async {
+    final revision = _connectionRevision;
+    final query = <String, String>{
+      if (since != null) 'since': since.toUtc().toIso8601String(),
+      if (until != null) 'until': until.toUtc().toIso8601String(),
+      if (projectId != null && projectId.isNotEmpty) 'project_id': projectId,
+      if (sessionId != null && sessionId.isNotEmpty) 'session_id': sessionId,
+    };
+    final uri = Uri.parse('$baseUrl/v2/usage')
+        .replace(queryParameters: query.isEmpty ? null : query);
+    final response = await _httpClient
+        .get(uri, headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 60));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading usage');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    final data =
+        _decodeJsonObject(response.body)['data'] as Map<String, dynamic>;
+    return UsageSummary.fromJson(data);
+  }
+
+  Future<SessionActivity?> loadSessionActivity(
+    String sessionId, {
+    String? outputFor,
+  }) async {
+    final revision = _connectionRevision;
+    final uri = Uri.parse(
+      '$baseUrl/v2/sessions/${Uri.encodeComponent(sessionId)}/activity-status',
+    ).replace(
+        queryParameters: outputFor == null ? null : {'output_for': outputFor});
+    final response = await _httpClient
+        .get(uri, headers: _defaultHeaders)
+        .timeout(const Duration(seconds: 10));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading session activity');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    _assertJsonResponse(response);
+    final data =
+        _decodeJsonObject(response.body)['data'] as Map<String, dynamic>;
+    return SessionActivity.fromJson(data);
+  }
+
+  Future<void> updateSessionGoal(
+      String sessionId, SessionGoal expected, String action,
+      {String? objective}) {
+    return _postSessionActivityAction(sessionId, 'goal', {
+      'action': action,
+      'expected_objective': expected.objective,
+      'expected_status': expected.status,
+      if (objective != null) 'objective': objective,
+    });
+  }
+
+  Future<void> stopSessionBackgroundTask(String sessionId, String taskId) {
+    return _postSessionActivityAction(
+        sessionId, 'background-tasks/stop', {'task_id': taskId});
+  }
+
+  Future<void> _postSessionActivityAction(
+      String sessionId, String path, Map<String, Object> body) async {
+    final revision = _connectionRevision;
+    final response = await _httpClient
+        .post(
+          Uri.parse(
+              '$baseUrl/v2/sessions/${Uri.encodeComponent(sessionId)}/$path'),
+          headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+          body: jsonEncode(body),
+        )
+        .timeout(const Duration(seconds: 20));
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while applying a session action');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw SessionCommandHttpException(
+          response.statusCode, _extractErrorMessage(response));
+    }
   }
 
   Future<List<SessionSummary>> listDomainSessions({
@@ -877,6 +1770,7 @@ class BridgeClient {
         return cache.value;
       }
     }
+    final revision = _connectionRevision;
     final response = await _httpClient.get(
       Uri.parse('$baseUrl/v2/sessions').replace(
         queryParameters: {
@@ -891,11 +1785,14 @@ class BridgeClient {
       ),
       headers: _defaultHeaders,
     );
+    if (revision != _connectionRevision) {
+      throw StateError('Connection changed while loading domain sessions');
+    }
     if (_isUnauthorized(response)) {
       throw ClientUnauthorizedException(response.body);
     }
     _assertJsonResponse(response);
-    final payload = jsonDecode(response.body) as Map<String, dynamic>;
+    final payload = _readSessionDirectory(response.body);
     final sessions = _reconcileSessionList(_visibleSessions(
       (payload['data'] as List<dynamic>)
           .map((item) => SessionSummary.fromJson(item as Map<String, dynamic>)),
@@ -943,6 +1840,38 @@ class BridgeClient {
 
   List<ProjectSummary>? peekProjects() => _projectsCache?.value;
 
+  bool _hasProjectDirectory = false;
+  bool _hasSessionDirectory = false;
+  Future<void>? _navigationLoad;
+
+  Future<void> loadNavigationDirectory() {
+    if (!appSettingsController.settings.relay.enabled &&
+        !_defaultHeaders.containsKey('Authorization')) return Future.value();
+    final revision = _connectionRevision;
+    return _navigationLoad ??= Future.wait([
+      if (!_hasProjectDirectory) listProjects(forceRefresh: true),
+      if (!_hasSessionDirectory) listSessions(forceRefresh: true),
+    ]).then<void>((_) {}).whenComplete(() {
+      if (revision == _connectionRevision) _navigationLoad = null;
+    });
+  }
+
+  final _visitedProjectIds = <String>[];
+
+  void recordProjectVisit(String projectId) {
+    if (_visitedProjectIds.firstOrNull == projectId) return;
+    _visitedProjectIds.remove(projectId);
+    _visitedProjectIds.insert(0, projectId);
+    if (_visitedProjectIds.length > 5) _visitedProjectIds.removeLast();
+  }
+
+  List<ProjectSummary> peekRecentProjects() => [
+        for (final id in _visitedProjectIds)
+          if (peekProject(id) case final project?) project,
+        for (final project in peekProjects() ?? const <ProjectSummary>[])
+          if (!_visitedProjectIds.contains(project.id)) project,
+      ].take(5).toList();
+
   List<SessionSummary>? peekSessions() {
     _purgeInternalAcceptanceSessions();
     return _sessionsCache?.value;
@@ -953,9 +1882,12 @@ class BridgeClient {
 
   /// Sidebar activity advances when a reply finishes, not for each streamed token.
   List<SessionSummary>? peekRecentSessions() {
-    final sessions = peekSessions();
+    // This method is called while building the navigation sidebar. Keep it
+    // read-only so a cache cleanup cannot synchronously notify the widgets
+    // that are currently reading the cache.
+    final sessions = _sessionsCache?.value;
     if (sessions == null) return null;
-    return sessions.toList()
+    return _visibleSessions(sessions)
       ..sort((left, right) {
         final order = (_recentSessionActivityAt[right.id] ?? right.updatedAt)
             .compareTo(_recentSessionActivityAt[left.id] ?? left.updatedAt);
@@ -1049,6 +1981,43 @@ class BridgeClient {
     };
   }
 
+  int _automaticAnalysisEdit = 0;
+
+  Future<bool> setAutomaticTaskAnalysis(bool enabled,
+      {bool initializeOnly = false}) async {
+    final revision = connectionRevision;
+    final edit =
+        initializeOnly ? _automaticAnalysisEdit : ++_automaticAnalysisEdit;
+    final response = await _httpClient
+        .put(
+          Uri.parse('$baseUrl/workspace-agent/automatic-analysis'),
+          headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+          body: jsonEncode(
+              {'enabled': enabled, 'initialize_only': initializeOnly}),
+        )
+        .timeout(const Duration(seconds: 8));
+    bool current() =>
+        revision == connectionRevision && edit == _automaticAnalysisEdit;
+    if (!current()) return false;
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      if (initializeOnly) return false;
+      throw const WorkspaceAgentIncompatibleException();
+    }
+    if ([502, 503, 504].contains(response.statusCode)) {
+      throw const WorkspaceAgentUnavailableException();
+    }
+    _assertJsonResponse(response);
+    final saved = (jsonDecode(response.body)['data'] as Map)['enabled'] as bool;
+    await appSettingsController.updateIf(
+      (settings) => current() && settings.autoTaskAnalysisEnabled != saved,
+      (settings) => settings.copyWith(autoTaskAnalysisEnabled: saved),
+    );
+    return current();
+  }
+
   Future<dynamic> workspaceAgentRequest({
     String action = '',
     String method = 'GET',
@@ -1082,7 +2051,7 @@ class BridgeClient {
       'DELETE' => _httpClient.delete(uri, headers: headers),
       _ => _httpClient.get(uri, headers: headers),
     })
-        .timeout(const Duration(seconds: 100));
+        .timeout(Duration(seconds: action == '/dispatch' ? 10 : 100));
     if (revision != _connectionRevision) {
       throw StateError(
           'Connection changed while the workspace agent was responding');
@@ -1130,10 +2099,13 @@ class BridgeClient {
         return cache.value;
       }
     }
+    final revision = _connectionRevision;
     final response = await _httpClient.get(
       Uri.parse('$baseUrl/projects'),
       headers: _defaultHeaders,
     );
+    if (revision != _connectionRevision)
+      throw StateError('Connection changed while loading projects');
     if (_isUnauthorized(response)) {
       throw ClientUnauthorizedException(response.body);
     }
@@ -1150,6 +2122,10 @@ class BridgeClient {
       incoming: projects,
     );
     _projectsCache = _CacheEntry(merged);
+    if (!_hasProjectDirectory) {
+      _hasProjectDirectory = true;
+      sessionCacheRevision.value++;
+    }
     return merged;
   }
 
@@ -1181,6 +2157,22 @@ class BridgeClient {
       gitStatus: detail.gitStatus,
       diffs: detail.diffs,
     );
+  }
+
+  Future<SessionInformation?> getSessionInformation(String sessionId) async {
+    final response = await _httpClient
+        .get(
+          Uri.parse(
+            '$baseUrl/v2/sessions/${Uri.encodeComponent(sessionId)}/information',
+          ),
+          headers: _defaultHeaders,
+        )
+        .timeout(const Duration(seconds: 12));
+    if (_isUnauthorized(response))
+      throw ClientUnauthorizedException(response.body);
+    if (response.statusCode == 404) return null;
+    _assertJsonResponse(response);
+    return SessionInformation.fromJson(_decodeApiData(response.body));
   }
 
   Future<ProjectSummary> getProject(
@@ -1286,6 +2278,38 @@ class BridgeClient {
     return response;
   }
 
+  Future<void> writeFile(
+    String path,
+    Uint8List bytes, {
+    String? sessionId,
+    String? projectId,
+  }) async {
+    if (projectId != null && sessionId != null) {
+      throw ArgumentError(
+        'projectId and sessionId cannot be set at the same time.',
+      );
+    }
+    final request = http.Request(
+      'PUT',
+      Uri.parse('$baseUrl/files').replace(queryParameters: {
+        'path': path,
+        if (sessionId != null) 'session_id': sessionId,
+        if (projectId != null) 'project_id': projectId,
+      }),
+    )
+      ..headers.addAll({
+        ..._defaultHeaders,
+        'Content-Type': 'text/plain; charset=utf-8',
+      })
+      ..bodyBytes = bytes;
+    final response = await _httpClient.send(request);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(
+        _extractErrorMessageFromBody(await response.stream.bytesToString()),
+      );
+    }
+  }
+
   Future<BridgeFileResponse> readFile(
     String path, {
     String? projectId,
@@ -1341,16 +2365,36 @@ class BridgeClient {
       throw ArgumentError('path cannot be empty.');
     }
 
+    return _uploadAttachment(
+        await http.MultipartFile.fromPath('file', trimmedPath));
+  }
+
+  Future<BridgeUploadResponse> uploadFileBytes(
+      String fileName, Uint8List bytes) {
+    return _uploadAttachment(
+        http.MultipartFile.fromBytes('file', bytes, filename: fileName));
+  }
+
+  Future<BridgeUploadResponse> _uploadAttachment(
+    http.MultipartFile file, {
+    String? sessionId,
+  }) async {
     final request = http.MultipartRequest(
       'POST',
       Uri.parse('$baseUrl/uploads'),
-    )..headers.addAll(_defaultHeaders);
-    request.files.add(await http.MultipartFile.fromPath('file', trimmedPath));
+    )
+      ..headers.addAll(_defaultHeaders)
+      ..files.add(file);
 
+    if (sessionId != null) request.fields['session_id'] = sessionId;
     final streamedResponse = await _httpClient.send(request);
     final response = await http.Response.fromStream(streamedResponse);
     if (response.statusCode < 200 || response.statusCode >= 300) {
-      throw Exception(_extractErrorMessage(response));
+      final message = _extractErrorMessage(response);
+      if (sessionId != null) {
+        throw SessionCommandHttpException(response.statusCode, message);
+      }
+      throw Exception(message);
     }
 
     final data = _decodeApiData(response.body);
@@ -1358,6 +2402,34 @@ class BridgeClient {
       data['absolute_url'] = _resolveUrl(data['url'] as String);
     }
     return BridgeUploadResponse.fromJson(data);
+  }
+
+  static bool isScopedUpload(String id) => id.startsWith('session-upload-');
+
+  static String? scopedUploadId(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null || uri.hasScheme || uri.hasAuthority) return null;
+    final segments = uri.pathSegments;
+    return segments.length == 2 &&
+            segments.first == 'uploads' &&
+            isScopedUpload(segments.last)
+        ? segments.last
+        : null;
+  }
+
+  Future<BridgeFileResponse> readUpload(String id, {String? claim}) async {
+    final url = Uri.parse('$baseUrl/uploads/${Uri.encodeComponent(id)}');
+    final response = await _httpClient.get(url, headers: {
+      ..._defaultHeaders,
+      if (claim != null) 'x-omni-upload-claim': claim,
+    });
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_extractErrorMessage(response));
+    }
+    return BridgeFileResponse(
+      bytes: response.bodyBytes,
+      contentType: response.headers['content-type'] ?? _guessContentType(id),
+    );
   }
 
   Future<List<SessionSummary>> listProjectSessions(
@@ -1380,11 +2452,10 @@ class BridgeClient {
       throw ClientUnauthorizedException(response.body);
     }
     _assertJsonResponse(response);
-    final payload = jsonDecode(response.body) as Map<String, dynamic>;
+    final payload = _readSessionDirectory(response.body);
     final items = payload['data'] as List<dynamic>;
-    final sessions = items
-        .map((item) => SessionSummary.fromJson(item as Map<String, dynamic>))
-        .toList()
+    final sessions = _visibleSessions(items
+        .map((item) => SessionSummary.fromJson(item as Map<String, dynamic>)))
       ..sort((left, right) => right.updatedAt.compareTo(left.updatedAt));
     _projectSessionsCache[projectId] = _CacheEntry(sessions);
     _sessionsCache = _CacheEntry(
@@ -1484,6 +2555,11 @@ class BridgeClient {
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_extractErrorMessage(response));
     }
+    if (profileId != null) {
+      _agentCommandsRequests.removeWhere(
+        (key, _) => key.$1.queryParameters['session_id'] == sessionId,
+      );
+    }
   }
 
   Future<bool> cancelReply(String sessionId, {String? expectedTurnId}) async {
@@ -1504,6 +2580,19 @@ class BridgeClient {
     return data['cancelled'] as bool? ?? true;
   }
 
+  Future<Map<String, dynamic>> requestDomainCancel(
+    String sessionId,
+    String turnId,
+    String commandId,
+    String epoch,
+  ) =>
+      _postSessionEnvelope(sessionId, {
+        'command_id': commandId,
+        'type': 'cancel',
+        'log_epoch': epoch,
+        'payload': {'turn_id': turnId},
+      });
+
   Future<void> submitApproval(
     String sessionId,
     String requestId,
@@ -1522,6 +2611,25 @@ class BridgeClient {
       throw Exception(_extractErrorMessage(response));
     }
   }
+
+  Future<Map<String, dynamic>> submitDomainApproval(
+    String sessionId,
+    String turnId,
+    String requestId,
+    String commandId,
+    String epoch,
+    String choice,
+  ) =>
+      _postSessionEnvelope(sessionId, {
+        'command_id': commandId,
+        'type': 'decide',
+        'log_epoch': epoch,
+        'payload': {
+          'turn_id': turnId,
+          'request_id': requestId,
+          'choice': choice
+        },
+      });
 
   Future<void> submitPiExtensionUiResponse(
     String sessionId,
@@ -1544,6 +2652,29 @@ class BridgeClient {
       throw Exception(_extractErrorMessage(response));
     }
   }
+
+  Future<Map<String, dynamic>> submitDomainAnswer(
+    String sessionId,
+    String turnId,
+    String requestId,
+    String commandId,
+    String epoch, {
+    Object? value,
+    required bool cancelled,
+  }) =>
+      _postSessionEnvelope(sessionId, {
+        'command_id': commandId,
+        'type': 'answer',
+        'log_epoch': epoch,
+        'payload': {
+          'turn_id': turnId,
+          'request_id': requestId,
+          'response': {
+            if (value != null) 'value': value,
+            'cancelled': cancelled
+          },
+        },
+      });
 
   Future<List<PiExtensionUiRequest>> listPendingPiExtensionUi(
     String sessionId,
@@ -1662,6 +2793,44 @@ class BridgeClient {
     return ProjectAiApprovalSettings.fromJson(_decodeApiData(response.body));
   }
 
+  Future<Map<String, dynamic>> agentResourcesRequest({
+    String? agentId,
+    String? projectId,
+    String? sessionId,
+    Map<String, dynamic>? policy,
+  }) async {
+    final revision = connectionRevision;
+    final path = sessionId != null
+        ? 'sessions/${Uri.encodeComponent(sessionId)}/agent-resources'
+        : agentId != null
+            ? 'agent-resources/defaults'
+            : 'agent-resources';
+    final uri = Uri.parse('$baseUrl/v2/$path').replace(queryParameters: {
+      if (agentId != null) 'agent': agentDescriptorFor(agentId).engineId,
+      if (projectId != null) 'project_id': projectId,
+    });
+    final response = policy == null
+        ? await _httpClient.get(uri, headers: _defaultHeaders)
+        : await _httpClient.put(uri,
+            headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+            body: jsonEncode(policy));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(response.statusCode == 404
+          ? 'Skill and MCP settings are unavailable on this Bridge.'
+          : _extractErrorMessage(response));
+    }
+    _assertJsonResponse(response);
+    final resources = _decodeApiData(response.body);
+    if (policy != null) agentResourcesRevision.value++;
+    return resources;
+  }
+
   Future<Map<String, dynamic>> mcpRequest(String path,
       {String method = 'GET',
       Map<String, dynamic>? body,
@@ -1691,6 +2860,56 @@ class BridgeClient {
   }
 
   Future<List<ModelProviderConfig>> getModelProviders() async {
+    final data = await _readBridgeSettings();
+    final providers = data['model_providers'] as List<dynamic>? ?? [];
+    return providers
+        .map((p) => ModelProviderConfig.fromJson(p as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<List<ModelProviderConfig>> getAcpAgentProviders() async {
+    final data = await _readBridgeSettings();
+    return (data['acp_agent_providers'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(ModelProviderConfig.fromJson)
+        .toList(growable: false);
+  }
+
+  Future<BridgeAgentRuntimePolicy> getAgentRuntimePolicy() async {
+    final data = await _readBridgeSettings();
+    final policy = data['agent_runtime_policy'];
+    if (policy is! Map<String, dynamic>) {
+      throw const FormatException(
+          'The Bridge did not return an agent runtime policy.');
+    }
+    return (
+      lifecycle: policy['lifecycle'] as String? ?? 'session',
+      idleTimeoutSeconds:
+          (policy['idle_timeout_seconds'] as num?)?.toInt() ?? 600,
+      shutdownGraceSeconds:
+          (policy['shutdown_grace_seconds'] as num?)?.toInt() ?? 5,
+      maxProcessesPerPlugin:
+          (policy['max_processes_per_plugin'] as num?)?.toInt() ?? 2,
+    );
+  }
+
+  Future<BridgeApprovalPolicy> getAiApprovalPolicy() async {
+    final data = await _readBridgeSettings();
+    final policy = data['ai_approval'];
+    if (policy is! Map<String, dynamic>) {
+      throw const FormatException(
+          'The Bridge did not return an approval policy.');
+    }
+    return (
+      enabled: policy['enabled'] == true,
+      baseUrl: (policy['base_url'] as String? ?? '').trim(),
+      model: (policy['model'] as String? ?? '').trim(),
+      maxRisk: (policy['max_risk'] as String? ?? '').trim(),
+      prompt: (policy['prompt'] as String? ?? '').trim(),
+    );
+  }
+
+  Future<Map<String, dynamic>> _readBridgeSettings() async {
     final response = await _httpClient.get(
       Uri.parse('$baseUrl/settings'),
       headers: _defaultHeaders,
@@ -1699,25 +2918,40 @@ class BridgeClient {
       throw Exception(_extractErrorMessage(response));
     }
     final payload = jsonDecode(response.body) as Map<String, dynamic>;
-    final data = payload['data'] as Map<String, dynamic>? ?? payload;
-    final providers = data['model_providers'] as List<dynamic>? ?? [];
-    return providers
-        .map((p) => ModelProviderConfig.fromJson(p as Map<String, dynamic>))
-        .toList();
+    return payload['data'] as Map<String, dynamic>? ?? payload;
+  }
+
+  List<String>? peekProviderModels(ModelProviderConfig provider) {
+    final entry = _providerModelsCache[(
+      provider.id,
+      provider.baseUrl,
+      provider.format,
+      provider.apiKey
+    )];
+    return entry?.isFresh == true ? entry!.value : null;
   }
 
   Future<List<String>> getProviderModels(ModelProviderConfig provider) async {
-    final modelsUrl = provider.baseUrl.endsWith('/')
-        ? '${provider.baseUrl}models'
-        : '${provider.baseUrl}/models';
-    final response = await _httpClient.get(
-      Uri.parse(modelsUrl),
-      headers: {
+    final revision = connectionRevision;
+    final anthropic = provider.format == ApiFormat.anthropicMessages;
+    final base = Uri.parse(provider.baseUrl.trim());
+    final path = base.path.replaceFirst(RegExp(r'/+$'), '');
+    final prefix = anthropic && base.host == 'api.anthropic.com' && path.isEmpty
+        ? '/v1'
+        : path;
+    final request = http.Request('GET', base.replace(path: '$prefix/models'))
+      ..followRedirects = false
+      ..headers.addAll({
+        'Accept': 'application/json',
+        if (anthropic) 'anthropic-version': '2023-06-01',
         if (provider.apiKey.isNotEmpty)
-          'Authorization': 'Bearer ${provider.apiKey}',
-        'Content-Type': 'application/json',
-      },
-    );
+          if (anthropic)
+            'x-api-key': provider.apiKey
+          else
+            'Authorization': 'Bearer ${provider.apiKey}',
+      });
+    final response =
+        await http.Response.fromStream(await _httpClient.send(request));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_extractErrorMessage(response));
     }
@@ -1725,13 +2959,21 @@ class BridgeClient {
     final data = payload['data'] as List<dynamic>? ?? const [];
     final models = data
         .whereType<Map<String, dynamic>>()
-        .map((item) => item['id'] as String?)
+        .map((item) => item['id'])
         .whereType<String>()
         .map((model) => model.trim())
         .where((model) => model.isNotEmpty)
         .toSet()
         .toList()
       ..sort();
+    if (revision == connectionRevision) {
+      _providerModelsCache[(
+        provider.id,
+        provider.baseUrl,
+        provider.format,
+        provider.apiKey
+      )] = _CacheEntry(List.unmodifiable(models));
+    }
     return models;
   }
 
@@ -1740,10 +2982,13 @@ class BridgeClient {
     if (!forceRefresh && cache != null) {
       return cache.value;
     }
-    final response = await _httpClient.get(
-      Uri.parse('$baseUrl/agents'),
-      headers: _defaultHeaders,
-    );
+    final revision = connectionRevision;
+    final response = await _httpClient
+        .get(Uri.parse('$baseUrl/agents'), headers: _defaultHeaders)
+        .timeout(_agentCatalogTimeout);
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
     if (_isUnauthorized(response)) {
       throw ClientUnauthorizedException(response.body);
     }
@@ -1757,20 +3002,83 @@ class BridgeClient {
     return agents;
   }
 
-  Future<List<AgentCommand>> listAgentCommands(
-      {String? sessionId, String? projectId}) async {
-    final uri = Uri.parse('$baseUrl/agents/commands').replace(
+  Uri _agentCommandsUri({
+    String? sessionId,
+    String? projectId,
+    String? agent,
+  }) {
+    final descriptor = agent == null ? null : agentDescriptorFor(agent.trim());
+    return Uri.parse('$baseUrl/agents/commands').replace(
       queryParameters: {
         if (sessionId?.trim().isNotEmpty == true)
           'session_id': sessionId!.trim(),
         if (projectId?.trim().isNotEmpty == true)
           'project_id': projectId!.trim(),
+        if (agent?.trim().isNotEmpty == true) 'agent': descriptor!.engineId,
+        if (sessionId == null && descriptor?.engineId != 'acp')
+          if (descriptor?.runtimePluginId case final id?)
+            'runtime_plugin_id': id,
       },
     );
-    final response = await _httpClient.get(
-      uri,
-      headers: _defaultHeaders,
+  }
+
+  /// Returns the last successful catalog while a refresh is in progress.
+  List<AgentCommand>? peekAgentCommands({
+    String? sessionId,
+    String? projectId,
+    String? agent,
+    String? profileId,
+  }) {
+    final uri = _agentCommandsUri(
+      sessionId: sessionId,
+      projectId: projectId,
+      agent: agent,
     );
+    return _agentCommandsCache[(uri, profileId)];
+  }
+
+  Future<List<AgentCommand>> listAgentCommands({
+    String? sessionId,
+    String? projectId,
+    String? agent,
+    String? profileId,
+  }) {
+    final uri = _agentCommandsUri(
+      sessionId: sessionId,
+      projectId: projectId,
+      agent: agent,
+    );
+    final key = (uri, profileId);
+    (int, int) revisions() =>
+        (omniPluginsRevision.value, agentResourcesRevision.value);
+    final revision = revisions();
+    final pending = _agentCommandsRequests[key];
+    if (pending != null && pending.$1 == revision) {
+      return pending.$2;
+    }
+
+    late final Future<List<AgentCommand>> request;
+    bool current() => identical(_agentCommandsRequests[key]?.$2, request);
+    request = _fetchAgentCommands(uri).then((commands) {
+      if (current() && revision == revisions()) {
+        _agentCommandsCache.remove(key);
+        _agentCommandsCache[key] = commands;
+        if (_agentCommandsCache.length > _maxCachedAgentCommandCatalogs) {
+          _agentCommandsCache.remove(_agentCommandsCache.keys.first);
+        }
+      }
+      return commands;
+    }).whenComplete(() {
+      if (current()) _agentCommandsRequests.remove(key);
+    });
+    _agentCommandsRequests[key] = (revision, request);
+    return request;
+  }
+
+  Future<List<AgentCommand>> _fetchAgentCommands(Uri uri) async {
+    final response = await _httpClient
+        .get(uri, headers: _defaultHeaders)
+        .timeout(_agentCatalogTimeout);
     if (_isUnauthorized(response)) {
       throw ClientUnauthorizedException(response.body);
     }
@@ -1858,22 +3166,37 @@ class BridgeClient {
     String? title,
     required String agent,
     String? clientSessionId,
+    bool publishOnCreate = true,
     bool? briefReplyMode,
     ApprovalMode? approvalMode,
     String? providerId,
     ReasoningEffort? reasoningEffort,
     String? model,
   }) async {
+    var descriptor = agentDescriptorFor(agent);
+    if (agent.startsWith('plugin:') && descriptor.runtimePluginId == null) {
+      await listAgents(forceRefresh: true);
+      descriptor = agentDescriptorFor(agent);
+      if (descriptor.runtimePluginId == null) {
+        throw const SessionInputRejected(
+            'Agent runtime plugin is unavailable.');
+      }
+    }
+    final runtimePluginId = descriptor.runtimePluginId;
     final body = <String, dynamic>{
       'project_id': projectId,
       'title': title,
-      'agent': agent,
+      'agent': descriptor.engineId,
+      if (runtimePluginId != null && descriptor.engineId != 'acp')
+        'runtime_plugin_id': runtimePluginId,
       'client_session_id': clientSessionId ?? newClientSessionId(),
       if (approvalMode != null) 'approval_mode': approvalMode.name,
       'brief_reply_mode': briefReplyMode ??
           appSettingsController.settings.compressAssistantReplies,
     };
-    if (providerId != null && providerId.isNotEmpty) {
+    if (runtimePluginId != null && descriptor.engineId == 'acp') {
+      body['provider_id'] = agent;
+    } else if (providerId != null && providerId.isNotEmpty) {
       body['provider_id'] = providerId;
     }
     if (reasoningEffort != null) {
@@ -1890,9 +3213,32 @@ class BridgeClient {
       },
       body: jsonEncode(body),
     );
+    if (response.statusCode == 400 || response.statusCode == 422) {
+      throw SessionInputRejected(_extractErrorMessage(response));
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw Exception(_extractErrorMessage(response));
+    }
     final payload = jsonDecode(response.body) as Map<String, dynamic>;
     final session =
         SessionSummary.fromJson(payload['data'] as Map<String, dynamic>);
+    if (publishOnCreate) _upsertSession(session);
+    return session;
+  }
+
+  Future<SessionSummary> forkCodexSession(String sessionId) async {
+    final revision = connectionRevision;
+    final response = await _httpClient.post(
+      Uri.parse('$baseUrl/v2/sessions/$sessionId/fork'),
+      headers: _defaultHeaders,
+    );
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    if (response.statusCode != 201) {
+      throw SessionInputRejected(_extractErrorMessage(response));
+    }
+    final session = SessionSummary.fromJson(_decodeApiData(response.body));
     _upsertSession(session);
     return session;
   }
@@ -1901,16 +3247,34 @@ class BridgeClient {
     String sessionId, {
     int limit = 50,
     int? beforeSequence,
+  }) =>
+      _getSessionState(sessionId, limit: limit, beforeSequence: beforeSequence);
+
+  Future<DomainSessionState> getAgUiSessionState(String sessionId,
+          {int limit = 50, int? beforeSequence}) =>
+      _getSessionState(sessionId,
+          limit: limit, beforeSequence: beforeSequence, format: 'ag-ui-v1');
+
+  Future<DomainSessionState> _getSessionState(
+    String sessionId, {
+    required int limit,
+    int? beforeSequence,
+    String? format,
   }) async {
     final response = await _httpClient.get(
       Uri.parse('$baseUrl/v2/sessions/$sessionId/state').replace(
         queryParameters: {
           'limit': '$limit',
+          if (format != null) 'format': format,
           if (beforeSequence != null) 'before_sequence': '$beforeSequence',
         },
       ),
       headers: _defaultHeaders,
     );
+    if ([401, 403].contains(response.statusCode)) {
+      throw SessionAccessException(
+          response.statusCode, _extractErrorMessage(response));
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(_extractErrorMessage(response));
     }
@@ -1966,6 +3330,7 @@ class BridgeClient {
     required String commandId,
     required String userMessageId,
     List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
   }) async {
     final response = await _httpClient.post(
       Uri.parse('$baseUrl/v2/sessions/$sessionId/turns/$turnId/steer'),
@@ -1975,6 +3340,8 @@ class BridgeClient {
         'user_message_id': userMessageId,
         'content': content,
         'attachments': attachments.map((item) => item.toJson()).toList(),
+        if (bodyParts != null)
+          'body_parts': bodyParts.map((part) => part.toJson()).toList(),
       }),
     );
     if ([404, 405, 501].contains(response.statusCode)) {
@@ -1987,6 +3354,115 @@ class BridgeClient {
     return SessionSteeringResult.accepted;
   }
 
+  Future<DomainQueuedTurn> enqueueDomainTurn(
+    String sessionId, {
+    required String commandId,
+    required String messageId,
+    required String content,
+    required String inputMode,
+    List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
+    String? systemPrompt,
+    String? providerId,
+    ReasoningEffort? reasoningEffort,
+    String? model,
+  }) async {
+    final receipt = await _postSessionCommand(sessionId, commandId, 'enqueue', {
+      'message_id': messageId,
+      'content': content,
+      'input_mode': inputMode,
+      'attachments': attachments.map((item) => item.toJson()).toList(),
+      if (bodyParts != null)
+        'body_parts': bodyParts.map((part) => part.toJson()).toList(),
+      if (systemPrompt != null) 'system_prompt': systemPrompt,
+      if (providerId != null) 'provider_id': providerId,
+      if (reasoningEffort != null) 'reasoning_effort': reasoningEffort.apiValue,
+      if (model != null) 'model': model,
+    });
+    return DomainQueuedTurn.fromJson(
+        receipt['queued_turn'] as Map<String, dynamic>);
+  }
+
+  Future<void> retryDomainReply(
+      String sessionId, String commandId, String failedTurnId) async {
+    await _postSessionCommand(
+      sessionId,
+      commandId,
+      'retry_reply',
+      {'failed_turn_id': failedTurnId},
+    );
+  }
+
+  Future<DomainQueuedTurn> withdrawDomainQueuedTurn(
+      String sessionId, String commandId, String queueId) async {
+    final receipt = await _postSessionCommand(
+        sessionId, commandId, 'withdraw', {'queue_id': queueId});
+    return DomainQueuedTurn.fromJson(
+        receipt['queued_turn'] as Map<String, dynamic>);
+  }
+
+  Future<Map<String, dynamic>> _postSessionCommand(
+    String sessionId,
+    String commandId,
+    String type,
+    Map<String, dynamic> payload,
+  ) =>
+      _postSessionEnvelope(sessionId, {
+        'command_id': commandId,
+        'type': type,
+        'payload': payload,
+      });
+
+  Future<Map<String, dynamic>> _postSessionEnvelope(
+      String sessionId, Map<String, dynamic> command) async {
+    final response = await _httpClient.post(
+      Uri.parse('$baseUrl/v2/sessions/$sessionId/commands'),
+      headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
+      body: jsonEncode(command),
+    );
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw SessionCommandHttpException(
+        response.statusCode,
+        _extractErrorMessage(response),
+        attachmentIds: _rejectedAttachmentIds(response),
+      );
+    }
+    return _decodeApiData(response.body);
+  }
+
+  List<String> _rejectedAttachmentIds(http.Response response) {
+    if (response.statusCode != 422) return const [];
+    try {
+      final payload = jsonDecode(response.body);
+      if (payload is Map &&
+          payload['code'] == 'attachments_unavailable' &&
+          payload['attachment_ids'] is List) {
+        return (payload['attachment_ids'] as List).whereType<String>().toList();
+      }
+    } on FormatException {
+      return const [];
+    }
+    return const [];
+  }
+
+  Future<Map<String, dynamic>?> getSessionCommandResult(
+    String sessionId,
+    String commandId,
+  ) async {
+    final response = await _httpClient.get(
+      Uri.parse('$baseUrl/v2/sessions/$sessionId/commands/$commandId'),
+      headers: _defaultHeaders,
+    );
+    if (response.statusCode == 404 || response.statusCode == 405) return null;
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw SessionCommandHttpException(
+        response.statusCode,
+        _extractErrorMessage(response),
+      );
+    }
+    return _decodeApiData(response.body);
+  }
+
   Future<Map<String, dynamic>> createDomainTurn(
     String sessionId,
     String content, {
@@ -1994,6 +3470,7 @@ class BridgeClient {
     required String turnId,
     required String userMessageId,
     List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
     String inputMode = 'text',
     String? systemPrompt,
     String? providerId,
@@ -2006,6 +3483,8 @@ class BridgeClient {
       'user_message_id': userMessageId,
       'content': content,
       'attachments': attachments.map((item) => item.toJson()).toList(),
+      if (bodyParts != null)
+        'body_parts': bodyParts.map((part) => part.toJson()).toList(),
       'input_mode': inputMode,
     };
     if (systemPrompt != null && systemPrompt.trim().isNotEmpty) {
@@ -2029,8 +3508,14 @@ class BridgeClient {
           headers: {..._defaultHeaders, 'Content-Type': 'application/json'},
           body: jsonEncode(body),
         );
+        if (response.statusCode == 400 || response.statusCode == 422) {
+          throw SessionInputRejected(_extractErrorMessage(response));
+        }
         if (response.statusCode < 200 || response.statusCode >= 300) {
-          throw Exception(_extractErrorMessage(response));
+          throw SessionCommandHttpException(
+            response.statusCode,
+            _extractErrorMessage(response),
+          );
         }
         return jsonDecode(response.body) as Map<String, dynamic>;
       },
@@ -2048,11 +3533,42 @@ class BridgeClient {
           .replace(queryParameters: {'after': '$after'}),
     )..headers.addAll({..._defaultHeaders, 'Accept': 'text/event-stream'});
     final response = await _httpClient.send(request);
+    if ([401, 403].contains(response.statusCode)) {
+      throw SessionAccessException(response.statusCode,
+          _extractErrorMessageFromBody(await response.stream.bytesToString()));
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw Exception(
           _extractErrorMessageFromBody(await response.stream.bytesToString()));
     }
-    yield* _decodeSseResponse(response);
+    yield* _decodeSseResponse(response, flushAtEof: false);
+  }
+
+  Stream<Map<String, dynamic>> subscribeToAgUiSessionEvents(
+    String sessionId, {
+    required String after,
+    required VoidCallback onConnected,
+  }) async* {
+    final request = http.Request(
+      'GET',
+      Uri.parse('$baseUrl/v2/sessions/$sessionId/events')
+          .replace(queryParameters: {'format': 'ag-ui-v1', 'after': after}),
+    )..headers.addAll({..._defaultHeaders, 'Accept': 'text/event-stream'});
+    final response = await _httpClient.send(request);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      final body = await response.stream.bytesToString();
+      final message = _extractErrorMessageFromBody(body);
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        throw SessionAccessException(response.statusCode, message);
+      }
+      if (response.statusCode == 409 || response.statusCode == 410) {
+        throw SessionCursorExpired(message);
+      }
+      throw SessionCommandHttpException(response.statusCode, message);
+    }
+    onConnected();
+    yield* _decodeSseResponse(response,
+        flushAtEof: false, inactivityTimeout: const Duration(seconds: 45));
   }
 
   Stream<Map<String, dynamic>> subscribeToSessionEvents(
@@ -2070,45 +3586,62 @@ class BridgeClient {
   }
 
   Stream<Map<String, dynamic>> _decodeSseResponse(
-    http.StreamedResponse response,
-  ) async* {
-    final lines =
-        response.stream.transform(utf8.decoder).transform(const LineSplitter());
+    http.StreamedResponse response, {
+    bool flushAtEof = true,
+    Duration? inactivityTimeout,
+  }) {
+    final bytes = inactivityTimeout == null
+        ? response.stream
+        : response.stream.timeout(inactivityTimeout);
+    final lines = bytes.transform(utf8.decoder).transform(const LineSplitter());
     String? eventId;
     String? eventName;
     final data = <String>[];
-    Future<Map<String, dynamic>?> flush() async {
-      if (data.isEmpty) return null;
-      final value = _decodeJsonObject(data.join('\n'));
+    void flush(EventSink<Map<String, dynamic>> sink) {
+      if (data.isEmpty) {
+        if (!flushAtEof) {
+          eventId = null;
+          eventName = null;
+        }
+        return;
+      }
+      final encoded = data.join('\n');
       data.clear();
       final rawEventId = eventId;
-      final id = int.tryParse(rawEventId ?? '');
+      final rawEventName = eventName;
       eventId = null;
-      final result = {
-        ...value,
-        'data': value,
-        'event_id': id,
-        if (rawEventId != null) 'id': rawEventId,
-        if (eventName != null) 'event': eventName,
-      };
       eventName = null;
-      return result;
-    }
-
-    await for (final line in lines) {
-      if (line.isEmpty) {
-        final event = await flush();
-        if (event != null) yield event;
-      } else if (line.startsWith('id:')) {
-        eventId = _readSseFieldValue(line.substring(3));
-      } else if (line.startsWith('event:')) {
-        eventName = _readSseFieldValue(line.substring(6));
-      } else if (line.startsWith('data:')) {
-        data.add(_readSseFieldValue(line.substring(5)));
+      try {
+        final value = _decodeJsonObject(encoded);
+        sink.add({
+          ...value,
+          'data': value,
+          'event_id': int.tryParse(rawEventId ?? ''),
+          if (rawEventId != null) 'id': rawEventId,
+          if (rawEventName != null) 'event': rawEventName,
+        });
+      } catch (error, stack) {
+        sink.addError(error, stack);
       }
     }
-    final event = await flush();
-    if (event != null) yield event;
+
+    return lines.transform(StreamTransformer.fromHandlers(
+      handleData: (line, sink) {
+        if (line.isEmpty) {
+          flush(sink);
+        } else if (line.startsWith('id:')) {
+          eventId = _readSseFieldValue(line.substring(3));
+        } else if (line.startsWith('event:')) {
+          eventName = _readSseFieldValue(line.substring(6));
+        } else if (line.startsWith('data:')) {
+          data.add(_readSseFieldValue(line.substring(5)));
+        }
+      },
+      handleDone: (sink) {
+        if (flushAtEof) flush(sink);
+        sink.close();
+      },
+    ));
   }
 
   Future<ProjectSummary> createProject({
@@ -2137,6 +3670,9 @@ class BridgeClient {
     String? appVersion,
     String? fcmToken,
     String? miPushRegId,
+    Set<SettingsNotification> disabledNotifications = const {},
+    NotificationSoundMode? notificationSoundMode,
+    String? bridgeTarget,
   }) async {
     final response = await _httpClient.post(
       Uri.parse('$baseUrl/devices/register'),
@@ -2151,6 +3687,11 @@ class BridgeClient {
         'app_version': appVersion,
         'fcm_token': fcmToken,
         'mi_push_reg_id': miPushRegId,
+        'disabled_notifications':
+            disabledNotifications.map((kind) => kind.name).toList(),
+        if (notificationSoundMode != null)
+          'notification_sound_mode': notificationSoundMode.name,
+        if (bridgeTarget != null) 'bridge_target': bridgeTarget,
       }),
     );
 
@@ -2518,9 +4059,17 @@ class BridgeClient {
   void _upsertSession(
     SessionSummary session, {
     bool authoritative = false,
+    bool publishFirstWork = false,
   }) {
-    if (_isInternalAcceptanceSession(session)) {
+    if (_isInternalAcceptanceSession(session) ||
+        _hiddenSessionIds.contains(session.id)) {
       _purgeInternalAcceptanceSessions();
+      return;
+    }
+    // First-work sessions become visible when their first request is accepted.
+    if (isFirstWorkSessionId(session.id) &&
+        !publishFirstWork &&
+        peekSessionById(session.id) == null) {
       return;
     }
     final current = _visibleSessions(
@@ -2562,7 +4111,8 @@ class BridgeClient {
     SessionSummary session, {
     bool authoritative = false,
   }) {
-    if (_isInternalAcceptanceSession(session)) {
+    if (_isInternalAcceptanceSession(session) ||
+        _hiddenSessionIds.contains(session.id)) {
       _purgeInternalAcceptanceSessions();
       return;
     }
@@ -2582,8 +4132,10 @@ class BridgeClient {
   void syncSessionSummary(
     SessionSummary session, {
     bool authoritative = false,
+    bool publishFirstWork = false,
   }) {
-    _upsertSession(session, authoritative: authoritative);
+    _upsertSession(session,
+        authoritative: authoritative, publishFirstWork: publishFirstWork);
   }
 
   @visibleForTesting
@@ -2625,6 +4177,7 @@ class BridgeClient {
       final existing = merged[session.id];
       if (existing == null || session.updatedAt.isAfter(existing.updatedAt)) {
         merged[session.id] = session.copyWith(
+          appCreated: session.appCreated ?? existing?.appCreated,
           profileId: session.profileId ?? existing?.profileId,
           profileName: session.profileName ?? existing?.profileName,
         );
@@ -2633,15 +4186,21 @@ class BridgeClient {
 
       if (session.updatedAt.isAtSameMomentAs(existing.updatedAt)) {
         merged[session.id] = session.copyWith(
+          appCreated: session.appCreated ?? existing.appCreated,
           unreadCount: max(session.unreadCount, existing.unreadCount),
           lastMessagePreview: _preferNonEmptyPreview(
             session.lastMessagePreview,
             existing.lastMessagePreview,
           ),
-          pendingApproval: session.pendingApproval ?? existing.pendingApproval,
+          pendingApproval: session.pendingApproval ??
+              (session.status == SessionStatus.awaitingApproval
+                  ? existing.pendingApproval
+                  : null),
           profileId: session.profileId ?? existing.profileId,
           profileName: session.profileName ?? existing.profileName,
         );
+      } else if (session.appCreated != null) {
+        merged[session.id] = existing.copyWith(appCreated: session.appCreated);
       }
     }
 
@@ -2823,7 +4382,137 @@ class _CacheEntry<T> {
   bool get isFresh => DateTime.now().difference(_createdAt) < _ttl;
 }
 
-final bridgeClient = BridgeClient();
+final bridgeClient = BridgeClient(outboxStore: createOutboxStore());
+
+class _BridgeOutboxTransport implements OutboxTransport {
+  const _BridgeOutboxTransport(this.client);
+
+  final BridgeClient client;
+
+  @override
+  Future<String> discoverLogEpoch(String scope, String sessionId) async {
+    try {
+      return await _request(scope, () async {
+        final state = await client.getAgUiSessionState(sessionId, limit: 1);
+        if (!state.hasDurableSessionEvents || state.agUiCursor == null) {
+          throw const OutboxRejected(
+              'This project device does not support sending from the outbox.');
+        }
+        return AgUiCursor.parse(state.agUiCursor).epoch;
+      });
+    } on SessionAccessException catch (error) {
+      throw OutboxRejected(error.message, authorization: true);
+    }
+  }
+
+  void _checkScope(String scope) {
+    if (scope != client._outboxScope) {
+      throw StateError('Bridge connection changed');
+    }
+  }
+
+  Future<T> _request<T>(
+    String scope,
+    Future<T> Function() operation, {
+    bool attachment = false,
+  }) async {
+    _checkScope(scope);
+    final revision = client.connectionRevision;
+    try {
+      final result = await operation().timeout(const Duration(seconds: 35));
+      _checkScope(scope);
+      if (revision != client.connectionRevision) {
+        throw StateError('Bridge connection changed');
+      }
+      return result;
+    } on SessionCommandHttpException catch (error) {
+      if (!attachment && error.statusCode == 412) {
+        throw OutboxCommandUnresolved(error.message);
+      }
+      if (!error.outcomeUnknown || (attachment && error.statusCode == 500)) {
+        throw OutboxRejected(error.message,
+            authorization: error.statusCode == 401 || error.statusCode == 403,
+            attachmentIds: error.attachmentIds);
+      }
+      rethrow;
+    }
+  }
+
+  @override
+  Future<OutboxUpload> upload(
+    String scope,
+    String sessionId,
+    OutboxAttachment attachment,
+    Uint8List bytes,
+  ) async {
+    final result = await _request(
+        scope,
+        () => client._uploadAttachment(
+            http.MultipartFile.fromBytes('file', bytes,
+                filename: attachment.fileName),
+            sessionId: sessionId),
+        attachment: true);
+    return (
+      claim: result.uploadClaim,
+      attachment: DomainAttachment(
+        id: result.id,
+        kind: attachment.isImage ? 'image' : 'file',
+        fileName:
+            result.fileName.isEmpty ? attachment.fileName : result.fileName,
+        contentType: result.contentType,
+        sizeBytes: result.sizeBytes,
+        url: BridgeClient.isScopedUpload(result.id)
+            ? result.url
+            : result.localPath.isNotEmpty
+                ? result.localPath
+                : result.absoluteUrl.isNotEmpty
+                    ? result.absoluteUrl
+                    : result.url,
+        attachmentId: attachment.id,
+        label: attachment.label,
+      )
+    );
+  }
+
+  @override
+  Future<void> submit(
+    String scope,
+    String sessionId,
+    Map<String, dynamic> command,
+  ) async {
+    await _request(
+        scope, () => client._postSessionEnvelope(sessionId, command));
+  }
+
+  @override
+  Future<bool> hasReceipt(
+      String scope, String sessionId, String commandId) async {
+    final result = await _request(
+        scope, () => client.getSessionCommandResult(sessionId, commandId));
+    return result != null;
+  }
+
+  @override
+  Future<DomainQueuedTurn?> withdraw(
+      String scope, String sessionId, Map<String, dynamic> command,
+      {required bool lookupOnly}) async {
+    final result = await _request(
+        scope,
+        () => lookupOnly
+            ? client.getSessionCommandResult(
+                sessionId, command['command_id'] as String)
+            : client._postSessionEnvelope(sessionId, command));
+    if (result == null) return null;
+    if (result['status'] == 'claimed') {
+      throw const OutboxRejected('The task was already taken from the queue');
+    }
+    final item = result['queued_turn'];
+    if (result['status'] != 'withdrawn' || item is! Map<String, dynamic>) {
+      throw const FormatException('Invalid queue withdrawal receipt');
+    }
+    return DomainQueuedTurn.fromJson(item);
+  }
+}
 
 class SynthesizedSpeech {
   const SynthesizedSpeech({
@@ -2860,6 +4549,7 @@ class BridgeUploadResponse {
     required this.url,
     required this.absoluteUrl,
     this.localPath = '',
+    this.uploadClaim,
   });
 
   factory BridgeUploadResponse.fromJson(Map<String, dynamic> json) {
@@ -2871,6 +4561,7 @@ class BridgeUploadResponse {
       url: json['url'] as String? ?? '',
       absoluteUrl: json['absolute_url'] as String? ?? '',
       localPath: json['local_path'] as String? ?? '',
+      uploadClaim: json['upload_claim'] as String?,
     );
   }
 
@@ -2881,6 +4572,40 @@ class BridgeUploadResponse {
   final String url;
   final String absoluteUrl;
   final String localPath;
+  final String? uploadClaim;
+}
+
+class SessionCommandHttpException implements Exception {
+  const SessionCommandHttpException(this.statusCode, this.message,
+      {this.attachmentIds = const []});
+  final int statusCode;
+  final String message;
+  final List<String> attachmentIds;
+
+  bool get outcomeUnknown =>
+      (statusCode >= 500 && statusCode != 501) ||
+      statusCode == 408 ||
+      statusCode == 429;
+
+  @override
+  String toString() => message;
+}
+
+class SessionAccessException implements Exception {
+  const SessionAccessException(this.statusCode, this.message);
+  final int statusCode;
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+class SessionCursorExpired implements Exception {
+  const SessionCursorExpired(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
 }
 
 class ClientUnauthorizedException implements Exception {

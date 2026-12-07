@@ -49,14 +49,15 @@ void main() {
         httpClient: MockClient((_) async => fixtures.ok({
               ...fixtures.snapshot(chat: messages),
               'dispatch_tasks': [
-                {
-                  'id': 't1',
-                  'request_id': 'r1',
-                  'title': 'Inspect CSV',
-                  'status': 'running',
-                  'project_id': 'p',
-                  'session_id': 's1'
-                },
+                for (var i = 1; i <= 5; i++)
+                  {
+                    'id': 'csv-$i',
+                    'request_id': 'r1',
+                    'title': 'Inspect CSV $i',
+                    'status': 'completed',
+                    'project_id': 'p',
+                    'session_id': 'csv-session-$i',
+                  },
                 {
                   'id': 't2',
                   'request_id': 'r2',
@@ -81,14 +82,16 @@ void main() {
         greaterThan(tester.getTopLeft(find.text('Checking export.')).dy));
     expect(tester.getTopLeft(first).dy,
         lessThan(tester.getTopLeft(find.text('Check search')).dy));
-    await tester.ensureVisible(first);
-    await tester
-        .tap(find.descendant(of: first, matching: find.text('Working')));
-    await tester.pumpAndSettle();
-    expect(find.descendant(of: first, matching: find.text('Inspect CSV')),
-        findsOneWidget);
+    expect(find.text('View work details'), findsNothing);
+    expect(find.text('Show all scheduled tasks'), findsNothing);
+    for (var i = 1; i <= 5; i++) {
+      expect(find.descendant(of: first, matching: find.text('Inspect CSV $i')),
+          findsOneWidget);
+    }
     expect(find.descendant(of: first, matching: find.text('Inspect index')),
         findsNothing);
+    expect(find.descendant(of: second, matching: find.text('Inspect index')),
+        findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     client.dispose();
@@ -166,19 +169,22 @@ void main() {
         greaterThan(tester.getTopLeft(find.text('I will check export.')).dy));
     expect(tester.getTopLeft(first).dy,
         lessThan(tester.getTopLeft(find.text('Explain search')).dy));
-    expect(find.text('Inspect CSV'), findsNothing);
+    expect(find.text('Working'), findsNothing);
+    expect(find.descendant(of: first, matching: find.text('Inspect CSV')),
+        findsOneWidget);
+    expect(find.descendant(of: first, matching: find.text('Inspect index')),
+        findsNothing);
+    expect(find.descendant(of: second, matching: find.text('Inspect index')),
+        findsOneWidget);
     final before = reads;
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(reads - before, 1,
         reason: 'one shared poll, not a poll for each reply');
-    await tester
-        .tap(find.descendant(of: first, matching: find.text('Working')));
+    final pause = find.descendant(of: first, matching: find.text('Pause'));
+    await tester.ensureVisible(pause);
     await tester.pumpAndSettle();
-    expect(find.descendant(of: first, matching: find.text('Inspect CSV')),
-        findsOneWidget);
-    expect(find.text('Inspect index'), findsNothing);
-    await tester.tap(find.descendant(of: first, matching: find.text('Pause')));
+    await tester.tap(pause);
     await tester.pumpAndSettle();
     expect(find.descendant(of: first, matching: find.text('Resume')),
         findsOneWidget);

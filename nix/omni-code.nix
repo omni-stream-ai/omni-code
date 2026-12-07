@@ -15,6 +15,8 @@
   writeShellScriptBin,
   zlib,
   libpulseaudio,
+  pulseaudio,
+  ffmpeg-headless,
   lz4,
   libGL,
   libx11,
@@ -132,6 +134,7 @@ flutter.buildFlutterApplication {
 
   postInstall = ''
     makeWrapper $out/app/$pname/omni_code $out/bin/omni-code \
+      --prefix PATH : ${lib.makeBinPath [ pulseaudio ffmpeg-headless ]} \
       --prefix GST_PLUGIN_SYSTEM_PATH_1_0 : ${
         lib.makeSearchPath "lib/gstreamer-1.0" [ gst_all_1.gst-plugins-base ]
       }
@@ -140,6 +143,8 @@ flutter.buildFlutterApplication {
       $out/share/applications/omni-code.desktop
     install -Dm644 ${./omni-code.metainfo.xml} \
       $out/share/metainfo/com.omnistreamai.code.metainfo.xml
+    install -Dm644 ${../assets/app-icon.svg} \
+      $out/share/icons/hicolor/scalable/apps/com.omnistreamai.code.svg
     install -Dm644 ${../web/icons/Icon-512.png} \
       $out/share/icons/hicolor/512x512/apps/com.omnistreamai.code.png
     install -Dm644 ${../LICENSE} \

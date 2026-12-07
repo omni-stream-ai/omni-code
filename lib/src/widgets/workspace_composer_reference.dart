@@ -4,9 +4,11 @@ class WorkspaceComposerReference {
     required this.projectId,
     required this.projectName,
     required this.value,
+    this.agentId,
   });
 
   final String kind, projectId, projectName, value;
+  final String? agentId;
   String get token => kind == 'skill'
       ? r'$' + value
       : value.contains(RegExp(r'\s'))

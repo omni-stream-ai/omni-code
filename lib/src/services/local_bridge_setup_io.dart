@@ -6,7 +6,9 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:pub_semver/pub_semver.dart';
 
+import '../bridge_compatibility.dart';
 import 'local_bridge_setup.dart';
+import 'local_desktop_access.dart';
 import 'local_bridge_startup.dart';
 
 typedef BridgeCommandRunner = Future<ProcessResult> Function(
@@ -21,7 +23,8 @@ LocalBridgeSetupService createLocalBridgeSetupService() => _sharedSetupService;
 final LocalBridgeSetupService _sharedSetupService =
     NativeLocalBridgeSetupService();
 
-class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
+class NativeLocalBridgeSetupService
+    implements LocalBridgeSetupService, LocalDeviceAccess, LocalRelayAccess {
   NativeLocalBridgeSetupService({
     http.Client? httpClient,
     String? operatingSystem,
@@ -40,7 +43,7 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
   static const _origin = 'http://127.0.0.1:8787';
   static const _requestTimeout = Duration(seconds: 30);
   // This client is validated against the workspace-agent API in this release.
-  static final _minimumVersion = Version.parse('0.8.0-beta.3');
+  static final _minimumVersion = Version.parse(localBridgeMinimumVersion);
   final http.Client? _providedClient;
   final String _os;
   final Map<String, String> _environment;
@@ -52,6 +55,101 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
 
   @override
   bool get isSupported => const ['linux', 'macos', 'windows'].contains(_os);
+
+  @override
+  Future<List<String>> localNetworkAddresses() async {
+    final interfaces =
+        await NetworkInterface.list(type: InternetAddressType.IPv4);
+    return {
+      for (final interface in interfaces)
+        for (final address in interface.addresses)
+          if (!address.isLoopback && !address.isLinkLocal) address.address
+    }.toList()
+      ..sort();
+  }
+
+  Future<ProcessResult> _deviceCommand(List<String> arguments,
+      {String command = 'client-auth', bool mutates = false}) async {
+    final home = _environment[_os == 'windows' ? 'USERPROFILE' : 'HOME'];
+    if (!isSupported || home == null)
+      throw StateError('Local Bridge unavailable');
+    if (mutates) await _checkLocalCompatibility();
+    final directory = '$home/.omni-code-bridge';
+    final managed = File(
+        '$directory/bin/omni-code-bridge${_os == 'windows' ? '.exe' : ''}');
+    final executable =
+        await managed.exists() ? managed : await _installedExecutable(home);
+    if (executable == null) throw StateError('Local Bridge unavailable');
+    final result = await _run(executable.path, [command, ...arguments],
+        workingDirectory: home);
+    if (result.exitCode != 0)
+      throw StateError('Local Bridge did not confirm the operation');
+    return result;
+  }
+
+  Future<void> _checkLocalCompatibility() async {
+    final client = _providedClient ?? http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse('$_origin/health'))
+        ..followRedirects = false;
+      final response = await http.Response.fromStream(await client.send(request))
+          .timeout(const Duration(seconds: 3));
+      if (response.statusCode != 200) return;
+      final value = jsonDecode(response.body);
+      if (value is! Map<String, dynamic> ||
+          value['ok'] != true ||
+          value['service'] != 'omni-code-bridge') {
+        return;
+      }
+      final status = BridgeCompatibility.fromJson(value);
+      if (status.isIncompatible) throw BridgeProtocolException(status);
+    } on BridgeProtocolException {
+      rethrow;
+    } catch (_) {
+      // Local CLI access also works with legacy installations without a health response.
+    } finally {
+      if (_providedClient == null) client.close();
+    }
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> listDevices() async {
+    final result = await _deviceCommand(['list', '--json']);
+    return (jsonDecode(result.stdout as String) as List)
+        .cast<Map<String, dynamic>>();
+  }
+
+  @override
+  Future<Map<String, dynamic>> relayHostStatus() async {
+    final result = await _deviceCommand(['status'], command: 'relay');
+    return jsonDecode(result.stdout as String) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<Map<String, dynamic>> relayDevices(String service) async {
+    final result = await _deviceCommand(['clients', service], command: 'relay');
+    return jsonDecode(result.stdout as String) as Map<String, dynamic>;
+  }
+
+  @override
+  Future<void> manageRelayDevice(
+      String service, String action, String target) async {
+    await _deviceCommand(['manage', service, action, target],
+        command: 'relay', mutates: true);
+  }
+
+  @override
+  Future<void> decide(String requestId, {required bool allow}) async {
+    await _deviceCommand(
+        [allow ? 'approve' : 'reject', '--request-id', requestId],
+        mutates: true);
+  }
+
+  @override
+  Future<void> changeGrant(String requestId, DirectGrantAction action) async {
+    await _deviceCommand(['grant', action.name, '--request-id', requestId],
+        mutates: true);
+  }
 
   @override
   Future<LocalBridgeSetupResult> installAndStart({
@@ -180,8 +278,6 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
       report(LocalBridgeSetupStage.authorizing);
       return await _authorize(client,
           clientId: clientId,
-          executable: executable.path,
-          workingDirectory: directory.path,
           environment: startup.environment);
     } on LocalBridgeSetupException {
       rethrow;
@@ -210,13 +306,6 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
       throw const LocalBridgeSetupException(
           LocalBridgeSetupFailure.unsupportedPlatform);
     }
-    final directory = Directory('$home/.omni-code-bridge');
-    await directory.create(recursive: true);
-    var executable = File(
-        '${directory.path}/bin/omni-code-bridge${_os == 'windows' ? '.exe' : ''}');
-    if (!await executable.exists()) {
-      executable = await _installedExecutable(home) ?? executable;
-    }
     final client = _providedClient ?? http.Client();
     try {
       if (!await _healthy(client)) {
@@ -225,8 +314,6 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
       }
       return await _authorize(client,
           clientId: clientId,
-          executable: executable.path,
-          workingDirectory: directory.path,
           environment: {'OMNI_CODE_HOME': '$home/.omni-code'});
     } on LocalBridgeSetupException {
       rethrow;
@@ -241,65 +328,28 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
   Future<LocalBridgeSetupResult> _authorize(
     http.Client client, {
     required String clientId,
-    required String executable,
-    required String workingDirectory,
     required Map<String, String> environment,
   }) async {
-    final response = await client
-        .post(
-          Uri.parse('$_origin/client-auth/requests'),
-          headers: {'Content-Type': 'application/json'},
-          body: jsonEncode({
-            'client_id': clientId,
-            'device_name': Platform.localHostname,
-            'platform': _os,
-          }),
-        )
-        .timeout(_requestTimeout);
-    final request = _responseData(response);
-    final requestId = request['request_id'] as String?;
-    if (requestId == null || requestId.isEmpty) {
-      throw const LocalBridgeSetupException(
-        LocalBridgeSetupFailure.authorizationFailed,
-      );
-    }
-    if (request['status'] != 'approved') {
-      // Approve only the request created for this desktop client. Remote
-      // devices retain the existing host approval flow.
-      await _checked(
-        executable,
-        ['client-auth', 'approve', '--request-id', requestId],
-        workingDirectory: workingDirectory,
-        environment: environment,
-      );
-    }
-    final status = _responseData(await client
-        .get(
-          Uri.parse(
-              '$_origin/client-auth/requests/${Uri.encodeComponent(requestId)}'),
-        )
-        .timeout(_requestTimeout));
-    final token = status['token'] as String?;
-    if (status['status'] != 'approved' || token == null || token.isEmpty) {
-      throw const LocalBridgeSetupException(
-        LocalBridgeSetupFailure.authorizationFailed,
-      );
-    }
+    final token = localDesktopKey(_origin, directory: environment['OMNI_CODE_HOME']);
+    if (token == null) throw const LocalBridgeSetupException(LocalBridgeSetupFailure.authorizationFailed,
+        diagnostic: 'Local user access unavailable. Update or restart the local Bridge.');
     // A running old service can differ from the executable on disk. Verify the
     // authenticated API before persisting this connection or opening the home.
-    final workspace = await client.get(
-      Uri.parse('$_origin/workspace-agent'),
-      headers: {
+    final probe = http.Request('GET', Uri.parse('$_origin/workspace-agent'))..followRedirects = false
+      ..headers.addAll({
         'X-Omni-Code-Client-Id': clientId,
         'Authorization': 'Bearer $token',
-      },
-    ).timeout(_requestTimeout);
+      });
+    final workspace = await http.Response.fromStream(await client.send(probe).timeout(_requestTimeout));
     if (workspace.statusCode == 404 || workspace.statusCode == 405) {
-      throw const LocalBridgeSetupException(
-          LocalBridgeSetupFailure.incompatibleVersion);
+      throw LocalBridgeSetupException(
+        LocalBridgeSetupFailure.workspaceAgentUnavailable,
+        diagnostic:
+            'GET /workspace-agent returned HTTP ${workspace.statusCode}.',
+      );
     }
     _responseData(workspace);
-    return LocalBridgeSetupResult(url: _origin, token: token);
+    return LocalBridgeSetupResult(url: _origin, token: localDesktopMarker);
   }
 
   Future<void> _checkExecutableVersion(
@@ -308,10 +358,18 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
         await _run(executable, ['--version'], workingDirectory: directory);
     final text = result.stdout.toString().trim().split(RegExp(r'\s+')).last;
     final version = _releaseVersion(text);
-    if (result.exitCode != 0 || version == null || version < _minimumVersion) {
+    if (result.exitCode != 0 || version == null) {
       throw LocalBridgeSetupException(
-          LocalBridgeSetupFailure.incompatibleVersion,
-          diagnostic: 'Bridge must be at least $_minimumVersion.');
+        LocalBridgeSetupFailure.versionCheckFailed,
+        diagnostic: result.exitCode != 0
+            ? 'Bridge --version exited with code ${result.exitCode}.'
+            : 'Bridge --version did not report a valid version.',
+      );
+    }
+    if (version < _minimumVersion) {
+      throw LocalBridgeSetupException(LocalBridgeSetupFailure.versionTooOld,
+          diagnostic:
+              'Installed Bridge is $version. Bridge must be at least $_minimumVersion.');
     }
   }
 
@@ -416,7 +474,7 @@ class NativeLocalBridgeSetupService implements LocalBridgeSetupService {
     throw LocalBridgeSetupException(
         hasCompatibleRelease
             ? LocalBridgeSetupFailure.downloadFailed
-            : LocalBridgeSetupFailure.incompatibleVersion,
+            : LocalBridgeSetupFailure.noCompatibleRelease,
         diagnostic:
             'No matching release for $name at or above $_minimumVersion.');
   }

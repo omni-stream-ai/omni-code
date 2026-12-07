@@ -12,6 +12,7 @@ class AnchoredOverlayPanel extends StatelessWidget {
     this.maxWidth,
     this.maxHeight = 280,
     this.preferBelow = true,
+    this.alignRight = false,
   });
 
   final GlobalKey targetKey;
@@ -21,6 +22,7 @@ class AnchoredOverlayPanel extends StatelessWidget {
   final double? maxWidth;
   final double maxHeight;
   final bool preferBelow;
+  final bool alignRight;
 
   Rect? _targetRect() {
     final renderObject = targetKey.currentContext?.findRenderObject();
@@ -61,6 +63,7 @@ class AnchoredOverlayPanel extends StatelessWidget {
         (showBelow ? availableBelow : availableAbove).clamp(0, maxHeight).toDouble();
     final maxLeft = (safeRight - panelWidth).clamp(safeLeft, safeRight).toDouble();
     final left = switch ((rect.left, rect.right - panelWidth)) {
+      (_, final rightAlignedLeft) when alignRight => rightAlignedLeft.clamp(safeLeft, maxLeft).toDouble(),
       (final leftEdge, _) when leftEdge >= safeLeft && leftEdge + panelWidth <= safeRight =>
         leftEdge,
       (_, final rightAlignedLeft)

@@ -4,14 +4,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../l10n/app_locale.dart';
+import '../shortcuts/desktop_shortcut.dart';
+import '../shortcuts/desktop_shortcut_scope.dart';
+import '../shortcuts/shortcut_keycaps.dart';
 import '../theme/app_colors.dart';
 import 'desktop_window_header.dart';
 
 /// Integrates Linux window controls with the application header.
 class DesktopWindowAppearance extends StatefulWidget {
-  const DesktopWindowAppearance({required this.child, super.key});
+  const DesktopWindowAppearance(
+      {required this.child, this.documentTitle, super.key});
 
   final Widget child;
+  final String? documentTitle;
 
   @override
   State<DesktopWindowAppearance> createState() =>
@@ -98,16 +104,50 @@ class _DesktopWindowAppearanceState extends State<DesktopWindowAppearance> {
   }
 
   @override
-  Widget build(BuildContext context) => !_supported
-      ? widget.child
-      : Column(children: [
-          DesktopWindowHeader(
-            maximized: _maximized,
-            onDrag: () => unawaited(_windowAction('startDragging')),
-            onMinimize: () => unawaited(_windowAction('minimize')),
-            onToggleMaximize: () => unawaited(_windowAction('toggleMaximize')),
-            onClose: () => unawaited(_windowAction('close')),
-          ),
-          Expanded(child: DesktopWindowHeaderScope(child: widget.child)),
-        ]);
+  Widget build(BuildContext context) {
+    if (kIsWeb || !supportsDesktopShortcuts) return widget.child;
+    final shortcuts = DesktopShortcutScope.maybeOf(context);
+    final zenMode = shortcuts?.zenMode ?? false;
+    return Overlay.wrap(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (_supported)
+            Column(children: [
+              if (!zenMode)
+                DesktopWindowHeader(
+                  maximized: _maximized,
+                  documentTitle: widget.documentTitle,
+                  onDrag: () => unawaited(_windowAction('startDragging')),
+                  onMinimize: () => unawaited(_windowAction('minimize')),
+                  onToggleMaximize: () =>
+                      unawaited(_windowAction('toggleMaximize')),
+                  onClose: () => unawaited(_windowAction('close')),
+                ),
+              Expanded(child: DesktopWindowHeaderScope(child: widget.child)),
+            ])
+          else
+            widget.child,
+          if (zenMode && shortcuts != null)
+            PositionedDirectional(
+              top: 4,
+              end: 4,
+              child: Material(
+                type: MaterialType.transparency,
+                child: IconButton(
+                  key: const Key('desktop-exit-zen-mode'),
+                  tooltip: shortcutTooltip(
+                    context.l10n.shortcutExitZenMode,
+                    DesktopShortcutAction.exitZenMode,
+                  ),
+                  icon: const Icon(Icons.fullscreen_exit_rounded, size: 18),
+                  onPressed: () =>
+                      shortcuts.onInvoke(DesktopShortcutAction.exitZenMode),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }

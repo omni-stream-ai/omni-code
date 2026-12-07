@@ -1,9 +1,18 @@
+import '../services/call_spoken_reply.dart';
+import '../services/conversation_voice_call.dart';
+import '../services/ag_ui_session_events.dart';
+import '../services/session_outbox/session_outbox.dart';
+import '../widgets/outbox_attachment_preview.dart';
+import '../widgets/reply_recovery_card.dart';
 import '../widgets/app_snack_bar.dart';
 import '../widgets/workspace_agent_panel.dart';
 import '../widgets/model_selection_panel.dart';
 import '../widgets/composer_settings_dropdown.dart';
 import '../widgets/approval_mode_selector.dart';
 import '../widgets/message_composer.dart';
+import '../widgets/message_bubble.dart';
+import '../widgets/message_media_card.dart';
+import '../widgets/attachment_draft_controller.dart';
 import '../widgets/message_markdown.dart';
 import 'acceptance_screen.dart';
 import 'dart:async';
@@ -11,28 +20,35 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:uuid/uuid.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:super_clipboard/super_clipboard.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../app_routes.dart';
+import '../widgets/agent_skill_input.dart';
+import '../widgets/skill_suggestion_status.dart';
 import '../services/session_file_access.dart';
+import '../services/composer_attachments.dart';
 import '../widgets/session_file_preview.dart';
+import '../widgets/session_file_preview_host.dart';
+import '../widgets/session_attachment_preview.dart';
+import '../widgets/agent_question_dialog.dart';
 import '../widgets/mcp_elicitation_dialog.dart';
 import '../widgets/mcp_content_view.dart';
-import 'mcp_servers_screen.dart';
+import 'agent_resources_screen.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../message_file_citation.dart';
 import '../message_image_paths.dart';
 import '../models.dart';
 import '../responsive/app_responsive_layout.dart';
 import '../session_controller.dart';
+import '../plugins/omni_plugin_labels.dart';
 import '../plugins/speech_plugin_models.dart';
 import '../plugins/speech_plugin_registry.dart';
 import '../services/cloud_speech_service.dart';
@@ -45,17 +61,27 @@ import '../services/speech_input_service.dart';
 import '../services/tts_service.dart';
 import '../settings/app_settings.dart';
 import '../shortcuts/recent_session_shortcuts.dart';
+import '../shortcuts/desktop_shortcut_scope.dart';
+import '../services/desktop_window_service.dart';
+import '../services/session_preview_destination.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../widgets/anchored_overlay_panel.dart';
 import '../widgets/app_back_header.dart';
+import '../widgets/app_page_header.dart';
 import '../widgets/app_navigation_scaffold.dart';
 import '../widgets/app_skeleton.dart';
+import '../widgets/link_context_menu.dart';
 import '../widgets/new_session_flow.dart';
 import '../widgets/session_call_mode_view.dart';
-import '../widgets/session_cache_scope.dart';
+import '../widgets/session_activity.dart';
+import '../widgets/project_runtime_status_strip.dart';
 import '../widgets/session_execution_status_card.dart';
-import 'project_ai_approval_prompt_screen.dart';
+import '../widgets/session_information_panel.dart';
+import '../widgets/session_agent_options.dart';
+import '../services/agent_file_updates.dart';
+import '../widgets/workspace_assistant_style.dart';
+import 'project_runtime_screen.dart';
 import '../../l10n/generated/app_localizations.dart';
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\\''")}'";
@@ -172,6 +198,7 @@ class SessionDetailScreen extends StatefulWidget {
     super.key,
     required this.session,
     this.sessionInitializer,
+    this.initialDraft,
     this.client,
     this.enableSpeechServices = true,
     this.audioRecordingService,
@@ -182,12 +209,14 @@ class SessionDetailScreen extends StatefulWidget {
     this.pickImages,
     this.readClipboardText,
     this.readClipboardAttachments,
+    this.openPreviewWindow,
   });
 
   static const routeName = '/session';
 
   final SessionSummary session;
-  final Future<SessionSummary>? sessionInitializer;
+  final String? initialDraft;
+  final Future<SessionSummary> Function()? sessionInitializer;
   final BridgeClient? client;
   final bool enableSpeechServices;
   final AudioRecordingService? audioRecordingService;
@@ -198,21 +227,35 @@ class SessionDetailScreen extends StatefulWidget {
   final Future<List<String>> Function()? pickImages;
   final Future<String?> Function()? readClipboardText;
   final Future<List<String>> Function()? readClipboardAttachments;
+  final Future<void> Function(Uri)? openPreviewWindow;
 
   @override
   State<SessionDetailScreen> createState() => _SessionDetailScreenState();
 }
 
 enum _ComposerSettingsPanelSection {
+  agent,
   profile,
   provider,
   reasoning,
   model,
 }
 
+typedef _AgentCommandsScope = ({
+  BridgeClient client,
+  int revision,
+  String sessionId,
+  String projectId,
+  String agentId,
+  String? profileId,
+  bool draft,
+});
+
 class _SessionDetailScreenState extends State<SessionDetailScreen>
     with WidgetsBindingObserver, SingleTickerProviderStateMixin {
-  static const double _desktopRailWidth = 320;
+  static int _webSessionCount = 0;
+  static const double _desktopRailWidth = 340;
+  static const double _minConversationWidthForInlineRail = 460;
   static const double _desktopContentMaxWidth = 860;
   static const double _desktopComposerMaxWidth = 760;
   static const double _bottomAutoScrollThreshold = 96;
@@ -231,7 +274,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   static const String _defaultReasoningEffortMenuValue =
       '__session_default_reasoning_effort__';
   static const String _defaultModelMenuValue = '__session_default_model__';
-  final _controller = TextEditingController();
+  late final _controller = AttachmentDraftController(text: widget.initialDraft)
+    ..onOpenAttachment =
+        ((_, attachment) => unawaited(_openDraftAttachment(attachment)))
+    ..onAttachmentMenu = ((context, attachment) =>
+        unawaited(_showDraftAttachmentMenu(context, attachment)));
   final _modelCustomController = TextEditingController();
   final _messageInputFocusNode = FocusNode(
     debugLabel: 'session-message-input-focus',
@@ -256,6 +303,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     debugLabel: 'session-approval-primary-focus',
   );
   final _scrollController = ScrollController();
+  final _filePreviewHost = GlobalKey<SessionFilePreviewHostState>();
   late final AudioRecordingService _audioRecordingService;
   late final SpeechInputService _speechInputService;
   late final TtsService _ttsService;
@@ -263,13 +311,38 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   late final LocalVadService _localVadService;
   final Set<String> _autoSpokenAssistantMessageIds = <String>{};
   final Set<String> _notifiedAssistantMessageIds = <String>{};
-  final Set<String> _hoveredAssistantMessageIds = <String>{};
   final Map<String, Timer> _pendingAssistantNotificationTimers = {};
   final Set<String> _streamingAssistantMessageIds = <String>{};
   final Map<String, String> _transientLiveMessageTurnUserIds =
       <String, String>{};
   final Map<String, _LocalMessageDraft> _localMessageStates = {};
+  final _projectedOutboxIds = <String>{};
+  final _outboxRecoveryRequested = <String>{};
+  bool _savingOutboxMessage = false;
+  bool _terminalBusy = false;
+  bool _forkingSession = false;
+  OutboxMessage? _savedComposerDraft;
+  OutboxMessage? _applyingComposerDraft;
+  String _savedComposerText = '';
+  bool _applyingSavedComposerText = false;
+  Future<void> _composerDraftWrites = Future<void>.value();
+  int _composerDraftGeneration = 0;
+  int _composerDraftApplyVersion = 0;
+  int? _composerDraftConnectionRevision;
+  final _shownWithdrawalFailures = <String>{};
   final Map<String, DomainEntityState> _domainInputStates = {};
+  final Map<String, DomainQueuedTurn> _domainQueuedMessages = {};
+  final _domainAttachmentMessages = <String,
+      ({
+    List<MessageBodyPart>? parts,
+    List<DomainAttachment> attachments,
+  })>{};
+  final Set<String> _withdrawingQueueIds = {};
+  final Set<String> _retryingReplyIds = {};
+  final Set<String> _knownRetriedTurnIds = {};
+  final Map<String, String> _retryReplyCommandIds = {};
+  final Map<String, String> _retryReplyRequestErrors = {};
+  final Map<String, String> _withdrawalCommandIds = {};
   final Set<String> _dismissedFailedInputIds = {};
   bool _steeringUnavailable = false;
   final Map<String, Future<File>> _videoFileFutures = {};
@@ -277,8 +350,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       {};
   late SessionSummary _session;
   SessionController? _domainController;
+  ({String turnId, DateTime progressAt})? _requestedExecutionDetails;
   final _conversationRevision = ValueNotifier<int>(0);
   final List<ChatMessage> _messages = [];
+  final Map<String, int> _messageIndexById = <String, int>{};
+  final Map<String, ChatMessage> _messageById = <String, ChatMessage>{};
   final List<_SessionDiffEntry> _sessionDiffs = <_SessionDiffEntry>[];
   late String _speechRouteSignature;
   bool _autoTaskAnalysisEnabled =
@@ -286,6 +362,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   List<_ConversationTurn>? _cachedTurns;
   int? _cachedTurnsFingerprint;
   final List<Map<String, dynamic>> _pendingBridgeEventsDuringRestore = [];
+  bool _domainProjectionScheduled = false;
+  int? _domainProjectionCallbackId;
   StreamSubscription<Map<String, dynamic>>? _eventsSubscription;
   Timer? _eventsReconnectTimer;
   late final AnimationController _callModeOrbController;
@@ -307,8 +385,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   bool _composerDraftFromVoice = false;
   bool _composerTextHasSendableDraft = false;
   bool _markNextComposerChangeAsVoice = false;
-  final List<_PendingAttachment> _pendingAttachments = <_PendingAttachment>[];
-  final List<DomainAttachment> _retainedDraftAttachments = <DomainAttachment>[];
+  List<String> _visibleDraftAttachmentIds = const [];
 
   String? _recordingPath;
   String _recognizedSpeech = '';
@@ -328,6 +405,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   String? _speakingMessageId;
   bool _callModeEnabled = false;
   bool _callModeSubtitlesVisible = true;
+  bool _callModeMuted = false;
+  int _callGeneration = 0;
+  int _callInputGeneration = 0;
+  ConversationVoiceCall? _directVoiceCall;
   bool _callModeAwaitingPlaybackCompletion = false;
   String? _callModeSpokenReplyText;
   String? _callModeCurrentTtsText;
@@ -356,10 +437,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   ApprovalRequest? _pendingApproval;
   final Set<String> _handledPiUiRequestIds = <String>{};
   final Map<String, DialogRoute<Object?>> _piUiDialogRoutes = {};
-  List<AgentCommand> _agentCommands = const [];
+  List<AgentCommand>? _agentCommands;
+  List<AgentCommand> _piExtensionCommands = const [];
   bool _loadingAgentCommands = false;
-  String? _agentCommandsSessionId;
-  Timer? _agentCommandsRetryTimer;
+  bool _agentCommandsLoadFailed = false;
+  _AgentCommandsScope? _agentCommandsScope;
+  int _agentCommandsRequest = 0;
+  bool? _agentCommandsRouteVisible;
   Timer? _sessionDetailRetryTimer;
   List<FileCompletionItem> _fileCompletions = const [];
   int _selectedCommandSuggestionIndex = 0;
@@ -379,12 +463,24 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   int _readStateUpdateGeneration = 0;
   int _diffRevision = 0;
   bool _creatingSession = false;
+  bool _resourcePanelOpen = false;
+  late final SessionActivityController _sessionActivity;
+  Object? _sessionCreationError;
   bool _submittingApproval = false;
   String? _submittingApprovalChoice;
   String? _submittedApprovalRequestId;
+  bool _approvalServerPending = false;
+  String? _approvalServerError;
+  final _approvalCommandIds = <(String, String, String), String>{};
+  final _answerCommandIds = <(String, String, String), String>{};
+  final _settledOrSubmittedQuestions = <String>{};
   bool _sessionIdCopied = false;
   bool _resumeCommandCopied = false;
   bool _cancellingReply = false;
+  bool _nativeStopPending = false;
+  String? _stopCommandId;
+  String? _stopCommandTurnId;
+  String? _stopRequestError;
   bool _showScrollToBottomAction = false;
   bool? _pendingShowScrollToBottomAction;
   bool _hasMoreOlderMessages = false;
@@ -401,6 +497,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   List<ModelProviderConfig> _providers = const [];
   List<CodexProfileSummary> _profiles = const [];
   GitStatusDetail? _gitStatus;
+  final _informationRevision = ValueNotifier<int>(0);
+  SessionInformation? _information;
+  StreamSubscription<AgentFileUpdate>? _informationUpdates;
+  Timer? _informationDebounce;
+  int _informationRequest = 0;
+  bool _informationLoading = false;
+  bool _informationFailed = false;
+  int? _informationConnectionRevision;
   final MenuController _sessionHeaderMenuController = MenuController();
   _ComposerSettingsPanelSection? _composerSettingsPanelSection;
   bool _savingApprovalMode = false;
@@ -413,38 +517,113 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _client.peekSessionById(_session.id)?.title ?? _session.title;
 
   void _handleSessionCacheChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    if (_agentCommandsScope case final scope?
+        when scope.revision != _client.connectionRevision) {
+      _piExtensionCommands = const [];
+      if (!_creatingSession && _session.agentId == 'pi') {
+        unawaited(_loadPiExtensionCommands());
+      }
+      unawaited(_loadAgentCommands());
+    }
+    if (_informationConnectionRevision != null &&
+        _informationConnectionRevision != _client.connectionRevision) {
+      _information = null;
+      _gitStatus = null;
+      _informationDebounce?.cancel();
+      unawaited(_loadSessionInformation());
+    }
+    setState(() {});
   }
 
   String? get _gitStatusLabel {
-    final status = _gitStatus;
-    if (status == null) {
-      return null;
+    final repositories = _information?.repositories;
+    if (repositories != null && repositories.length > 1) {
+      return agentText(
+        context,
+        'Git · ${repositories.length} 个仓库',
+        'Git · ${repositories.length} repositories',
+      );
     }
-    final l10n = context.l10n;
-    final parts = <String>[];
-    final branch = _client.peekProject(_session.projectId)?.gitBranch;
-    if (branch != null && branch.isNotEmpty) {
-      parts.add(branch);
-    }
-    final aheadCount = status.ahead;
-    if (aheadCount != null && aheadCount > 0) {
-      parts.add(l10n.gitAhead(aheadCount));
-    }
-    final behindCount = status.behind;
-    if (behindCount != null && behindCount > 0) {
-      parts.add(l10n.gitBehind(behindCount));
-    }
-    final changedCount = status.changedCount;
-    if (changedCount != null && changedCount > 0) {
-      parts.add(l10n.gitChangedCount(changedCount));
-    } else if (status.dirty) {
-      parts.add(l10n.gitDirty);
-    } else {
-      parts.add(l10n.gitClean);
-    }
-    return parts.join(' · ');
+    final status =
+        _information == null ? _gitStatus : repositories?.firstOrNull?.status;
+    if (status == null) return null;
+    final branch = status.branch ??
+        (_information == null
+            ? _client.peekProject(_session.projectId)?.gitBranch
+            : null);
+    return [
+      if (branch != null && branch.isNotEmpty) branch,
+      sessionGitSummary(context, status),
+    ].join(' · ');
   }
+
+  void _observeSessionInformation() {
+    unawaited(_informationUpdates?.cancel());
+    _informationUpdates = _client.agentFileUpdates.listen((update) {
+      if (update.sessionId != _session.id &&
+          update.projectId != _session.projectId) {
+        return;
+      }
+      _scheduleSessionInformationRefresh();
+    });
+  }
+
+  void _scheduleSessionInformationRefresh() {
+    _informationDebounce?.cancel();
+    _informationDebounce = Timer(
+      const Duration(milliseconds: 450),
+      _loadSessionInformation,
+    );
+  }
+
+  void _handleOmniPluginsChanged() {
+    _scheduleSessionInformationRefresh();
+    unawaited(_loadAgentCommands());
+  }
+
+  Future<void> _loadSessionInformation() async {
+    if (_creatingSession) return;
+    final request = ++_informationRequest;
+    final id = _session.id;
+    final client = _client;
+    final revision = client.connectionRevision;
+    _informationConnectionRevision = revision;
+    if (!_informationLoading) {
+      _informationLoading = true;
+      _informationRevision.value++;
+    }
+    SessionInformation? result;
+    var failed = false;
+    try {
+      result = await client.getSessionInformation(id);
+    } catch (_) {
+      failed = true;
+    }
+    if (!mounted ||
+        request != _informationRequest ||
+        id != _session.id ||
+        client != _client ||
+        revision != client.connectionRevision) {
+      return;
+    }
+    setState(() {
+      if (!failed) _information = result;
+      _informationFailed = failed;
+      _informationLoading = false;
+    });
+    _informationRevision.value++;
+  }
+
+  List<String> get _sessionChangedPaths =>
+      _information?.changedFiles ??
+      _sessionDiffs.reversed
+          .expand((diff) => diff.files)
+          .toSet()
+          .toList(growable: false);
+
+  List<String> get _sessionMarkdownPaths =>
+      _sessionChangedPaths.where(isMarkdownFile).toList(growable: false);
 
   String _systemSpeechUnavailableLabel() =>
       context.l10n.systemSpeechUnavailable;
@@ -455,8 +634,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           ? _speechStatus
           : null;
   String? get _callModeUnavailableMessage {
+    if (_terminalBusy) return context.l10n.sessionTerminalBusy;
     if (!widget.enableSpeechServices) {
       return context.l10n.callModeUnavailable;
+    }
+    final realtime = appSettingsController.settings.realtimeVoice;
+    if (!kIsWeb && realtime.enabled) {
+      return realtime.isConfigured ? null : context.l10n.callModeUnavailable;
     }
     if (_shouldUseSystemSpeechForInput() && _systemAsrUnavailable) {
       return _systemSpeechUnavailableLabel();
@@ -761,6 +945,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   @override
   void initState() {
     super.initState();
+    if (kIsWeb && _webSessionCount++ == 0) {
+      unawaited(BrowserContextMenu.disableContextMenu());
+    }
     _callModeOrbController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2600),
@@ -781,14 +968,23 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         BridgeRealtimeAsrService(client: _client);
     _localVadService = widget.localVadService ?? LocalVadService();
     _session = widget.session;
+    _client.sessionOutbox?.addListener(_handleOutboxChanged);
     _client.sessionCacheRevision.addListener(_handleSessionCacheChanged);
+    _client.omniPluginsRevision.addListener(_handleOmniPluginsChanged);
+    _client.agentResourcesRevision.addListener(_loadAgentCommands);
     _speechRouteSignature = _currentSpeechRouteSignature();
     _voiceComposerMode = appSettingsController.settings.voiceComposerMode;
     _overrideProviderId = _session.providerId;
     _overrideReasoningEffort = _session.reasoningEffort;
     _overrideModel = _session.model;
     _pendingApproval = _session.pendingApproval;
+    if (_pendingApproval != null) _requestApprovalFocusAfterFrame();
     _creatingSession = widget.sessionInitializer != null;
+    _sessionActivity = SessionActivityController(
+      isVisible: (panelOpen) =>
+          _appInForeground &&
+          (panelOpen || ModalRoute.isCurrentOf(context) == true),
+    )..bind(_client, _creatingSession ? null : _session.id);
     _scrollController.addListener(_handleMessageScrollChanged);
     _controller.addListener(_handleComposerTextChanged);
     _messageInputFocusNode.addListener(_handleComposerFocusChanged);
@@ -801,11 +997,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _initializeSpeech();
       _initializeTts();
     }
+    _observeSessionInformation();
     if (_creatingSession) {
       _loadingMessages = false;
       unawaited(_createSessionAndHydrate());
     } else {
       _startDomainController();
+      _handleOutboxChanged();
       _subscribeToPiExtensionEvents();
       unawaited(_loadSessionDetail());
     }
@@ -821,9 +1019,23 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   void _startDomainController() {
+    _cancelScheduledDomainProjection();
     _disposeDomainController();
+    _requestedExecutionDetails = null;
     _steeringUnavailable = false;
+    _nativeStopPending = false;
+    _stopCommandId = null;
+    _stopCommandTurnId = null;
+    _stopRequestError = null;
+    _approvalServerPending = false;
+    _approvalServerError = null;
+    _approvalCommandIds.clear();
+    _answerCommandIds.clear();
+    _settledOrSubmittedQuestions.clear();
     _domainInputStates.clear();
+    _domainQueuedMessages.clear();
+    _domainAttachmentMessages.clear();
+    _withdrawalCommandIds.clear();
     _dismissedFailedInputIds.clear();
     final controller =
         SessionController(client: _client, sessionId: _session.id)
@@ -862,28 +1074,27 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Future<void> _loadPiExtensionCommands() async {
+    final client = _client;
+    final revision = client.connectionRevision;
     final sessionId = _session.id;
     try {
-      final commands = await _client.listPiExtensionCommands(sessionId);
-      if (!mounted || _session.id != sessionId || _session.agentId != 'pi') {
+      final commands = await client.listPiExtensionCommands(sessionId);
+      if (!mounted ||
+          _client != client ||
+          client.connectionRevision != revision ||
+          _session.id != sessionId ||
+          _session.agentId != 'pi') {
         return;
       }
-      _mergePiExtensionCommands(commands);
+      _setPiExtensionCommands(commands);
     } catch (_) {
       // The live command snapshot event remains the fallback.
     }
   }
 
-  void _mergePiExtensionCommands(List<AgentCommand> commands) {
-    if (commands.isEmpty) return;
-    final names = commands.map((item) => item.name).toSet();
+  void _setPiExtensionCommands(List<AgentCommand> commands) {
     setState(() {
-      _agentCommands = [
-        ..._agentCommands.where(
-          (item) => item.agentId != 'pi' || !names.contains(item.name),
-        ),
-        ...commands,
-      ];
+      _piExtensionCommands = commands;
     });
     _syncComposerSuggestionsOverlayAfterFrame();
   }
@@ -896,7 +1107,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         return;
       }
       for (final request in requests) {
-        if (_handledPiUiRequestIds.add(request.requestId)) {
+        if (!_settledOrSubmittedQuestions.contains(request.requestId) &&
+            _handledPiUiRequestIds.add(request.requestId)) {
           unawaited(_showPiExtensionUi(request));
         }
       }
@@ -915,6 +1127,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   void _disposeDomainController() {
+    _cancelScheduledDomainProjection();
     final controller = _domainController;
     if (controller == null) return;
     controller.removeListener(_handleDomainStateChanged);
@@ -922,7 +1135,330 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     _domainController = null;
   }
 
+  void _reindexMessages() {
+    _messageIndexById.clear();
+    for (var index = 0; index < _messages.length; index += 1) {
+      _messageIndexById.putIfAbsent(_messages[index].id, () => index);
+    }
+    _messageById
+      ..clear()
+      ..addEntries(_messages.map((message) => MapEntry(message.id, message)));
+  }
+
+  int _messageIndex(String messageId) =>
+      _messageIndexById[messageId] ??
+      _messages.indexWhere((message) => message.id == messageId);
+
+  void _replaceMessageAt(int index, ChatMessage message) {
+    final previous = _messages[index];
+    _messages[index] = message;
+    if (previous.id != message.id) {
+      _reindexMessages();
+      return;
+    }
+    _messageById[message.id] = message;
+    if (!_messageIndexById.containsKey(message.id)) {
+      _messageIndexById[message.id] = index;
+    }
+  }
+
+  List<OutboxMessage> get _outboxMessages =>
+      _client.sessionOutbox?.forSession(_session.id) ?? const [];
+
+  OutboxMessage? _outboxMessage(String id) =>
+      _outboxMessages.where((item) => item.id == id).firstOrNull;
+
+  Iterable<ChatMessage> _projectOutbox(Set<String> visibleServerIds) sync* {
+    _projectedOutboxIds.clear();
+    final outbox = _client.sessionOutbox;
+    if (outbox == null) return;
+    for (final message in _outboxMessages) {
+      if (visibleServerIds.contains(message.id)) {
+        if (message.phase == OutboxPhase.accepted ||
+            message.phase == OutboxPhase.submitting ||
+            message.phase == OutboxPhase.needsReconciliation) {
+          unawaited(outbox.confirmVisible(message.id).catchError((Object _) {
+            // Keep the original command available for reconciliation.
+          }));
+          _outboxRecoveryRequested.remove(message.id);
+        }
+        continue;
+      }
+      if (message.phase == OutboxPhase.accepted &&
+          _outboxRecoveryRequested.add(message.id)) {
+        // A command can be acknowledged before its event arrives.
+        scheduleMicrotask(() {
+          if (mounted && _session.id == message.sessionId) {
+            unawaited(_domainController?.recover());
+          }
+        });
+      }
+      _projectedOutboxIds.add(message.id);
+      yield ChatMessage(
+        id: message.id,
+        sessionId: message.sessionId,
+        role: MessageRole.user,
+        content: message.content,
+        createdAt: message.createdAt,
+      );
+    }
+  }
+
+  void _handleOutboxChanged() {
+    if (!mounted) return;
+    _restoreSavedComposerDraft();
+    final outbox = _client.sessionOutbox;
+    if (outbox != null) {
+      for (final failure in outbox.withdrawalFailures(_session.id).toList()) {
+        if (!_shownWithdrawalFailures.add(failure.id)) continue;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _session.id != failure.sessionId) return;
+          setState(() =>
+              _speechError = context.l10n.sendFailed(failure.error ?? ''));
+          unawaited(outbox.acknowledgeWithdrawalFailure(failure.id));
+          unawaited(_domainController?.recover());
+        });
+      }
+    }
+    if (_domainController?.state != null) {
+      _handleDomainStateChanged();
+      return;
+    }
+    final priorIds = _projectedOutboxIds.toSet();
+    _messages.removeWhere((message) => priorIds.contains(message.id));
+    final visibleServerIds = _messages.map((message) => message.id).toSet();
+    _messages.addAll(_projectOutbox(visibleServerIds));
+    _reindexMessages();
+    if (_projectedOutboxIds.isNotEmpty) _loadingMessages = false;
+    _conversationRevision.value++;
+  }
+
+  void _resetSavedComposerDraft({required bool clear}) {
+    _composerDraftGeneration++;
+    _savedComposerDraft = null;
+    _applyingComposerDraft = null;
+    _shownWithdrawalFailures.clear();
+    _savedComposerText = '';
+    if (clear) _controller.clear();
+  }
+
+  void _restoreSavedComposerDraft() {
+    final revision = _client.connectionRevision;
+    if (_composerDraftConnectionRevision != null &&
+        _composerDraftConnectionRevision != revision) {
+      _resetSavedComposerDraft(
+          clear: _savedComposerDraft != null || _applyingComposerDraft != null);
+    }
+    _composerDraftConnectionRevision = revision;
+    final outbox = _client.sessionOutbox;
+    final draft = outbox?.draftForSession(_session.id);
+    if (outbox == null ||
+        draft == null ||
+        identical(draft, _savedComposerDraft) ||
+        identical(draft, _applyingComposerDraft)) {
+      return;
+    }
+    _applyingComposerDraft = draft;
+    final generation = _composerDraftGeneration;
+    unawaited(_applySavedComposerDraft(outbox, draft, generation)
+        .catchError((Object error) {
+      if (mounted && generation == _composerDraftGeneration) {
+        setState(() => _speechError = context.l10n.sendFailed('$error'));
+      }
+    }).whenComplete(() {
+      if (identical(_applyingComposerDraft, draft)) {
+        _applyingComposerDraft = null;
+      }
+    }));
+  }
+
+  Future<void> _applySavedComposerDraft(
+      SessionOutbox outbox, OutboxMessage draft, int generation) async {
+    final previous = _savedComposerDraft;
+    final attachmentList = <DraftAttachment>[];
+    for (final file in draft.attachments) {
+      ComposerAttachment? local;
+      try {
+        local = ComposerAttachment.persisted(
+            file.fileName, await outbox.readAttachment(draft.id, file.id));
+      } catch (_) {
+        if (file.uploaded == null) rethrow;
+      }
+      attachmentList.add(DraftAttachment.persisted(
+          file.id, file.label, local, file.uploaded,
+          uploadClaim: file.uploadClaim));
+    }
+    if (!mounted ||
+        generation != _composerDraftGeneration ||
+        !identical(outbox.draftForSession(draft.sessionId), draft)) {
+      return;
+    }
+    final hasEditorChanges = _controller.text != _savedComposerText;
+    var parts = draft.textParts;
+    var attachments = attachmentList;
+    if (hasEditorChanges && previous != null && previous.id == draft.id) {
+      final base = previous.textParts;
+      if (parts.length < base.length ||
+          !List.generate(base.length,
+                  (i) => mapEquals(base[i].toJson(), parts[i].toJson()))
+              .every((match) => match)) {
+        return; // Another editor replaced the saved content. Preserve current edits.
+      }
+      parts = parts.skip(base.length + (previous.hasContent ? 1 : 0)).toList();
+      attachments = attachmentList.skip(previous.attachments.length).toList();
+    }
+    _savedComposerDraft = draft;
+    _composerDraftApplyVersion++;
+    _applyingSavedComposerText = true;
+    try {
+      _controller.applySavedDraft(parts, attachments,
+          images: draft.options['images'] as int? ?? 0,
+          files: draft.options['files'] as int? ?? 0,
+          append: hasEditorChanges);
+    } finally {
+      _applyingSavedComposerText = false;
+    }
+    if (hasEditorChanges) {
+      _scheduleComposerDraftSave();
+    } else {
+      _savedComposerText = _controller.text;
+    }
+    setState(() {});
+    if ((draft.options['applied_withdrawals'] as List?)?.isNotEmpty == true) {
+      _requestComposerFocusAfterFrame(consumeReturnRequest: false);
+      unawaited(_domainController?.recover());
+    }
+  }
+
+  Future<void> _saveComposerDraft({bool force = false}) async {
+    final client = _client;
+    final outbox = client.sessionOutbox;
+    final generation = _composerDraftGeneration;
+    final applyVersion = _composerDraftApplyVersion;
+    if (outbox == null) return;
+    final sessionId = _session.id;
+    final connectionRevision = client.connectionRevision;
+    final cursor = _domainController?.state?.agUiCursor;
+    final logEpoch = cursor == null ? null : AgUiCursor.parse(cursor).epoch;
+    final draftText = _controller.text;
+    final parts = _controller.bodyParts;
+    final references = _controller.attachments;
+    final attachments = references.map(_outboxAttachmentFor).toList();
+    final images = _controller.imageNumber;
+    final files = _controller.fileNumber;
+    final saved = _composerDraftWrites.then((_) async {
+      if (generation != _composerDraftGeneration ||
+          _savingOutboxMessage ||
+          connectionRevision != client.connectionRevision) {
+        return;
+      }
+      if (applyVersion != _composerDraftApplyVersion) {
+        if (force) {
+          throw StateError('The draft changed while preparing the withdrawal');
+        }
+        return;
+      }
+      final previous = _savedComposerDraft;
+      if (!force && (previous == null || draftText == _savedComposerText)) {
+        return;
+      }
+      final savedFiles = previous?.attachments.map((file) => file.id).toSet() ??
+          const <String>{};
+      final blobs = <String, Uint8List>{};
+      for (final reference in references) {
+        if (reference.local case final local?
+            when !savedFiles.contains(reference.id)) {
+          blobs[reference.id] = await local.file.readAsBytes();
+        }
+      }
+      if (generation != _composerDraftGeneration ||
+          connectionRevision != client.connectionRevision) {
+        return;
+      }
+      if (applyVersion != _composerDraftApplyVersion) {
+        if (force) {
+          throw StateError('The draft changed while preparing the withdrawal');
+        }
+        return;
+      }
+      final updated = await outbox.saveDraft(
+          sessionId,
+          (
+            parts: parts,
+            attachments: attachments,
+            blobs: blobs,
+            images: images,
+            files: files,
+          ),
+          previous: previous,
+          logEpoch: logEpoch);
+      if (generation == _composerDraftGeneration) {
+        _savedComposerDraft = updated;
+        _savedComposerText = draftText;
+      }
+    });
+    _composerDraftWrites =
+        saved.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    await saved;
+  }
+
+  void _scheduleComposerDraftSave() {
+    unawaited(_saveComposerDraft().catchError((Object error) {
+      if (!mounted) return;
+      _restoreSavedComposerDraft();
+      if (_applyingComposerDraft == null) {
+        setState(() => _speechError = context.l10n.sendFailed('$error'));
+      }
+    }));
+  }
+
   void _handleDomainStateChanged() {
+    if (!mounted) {
+      _cancelScheduledDomainProjection();
+      return;
+    }
+    final state = _domainController?.state;
+    if (state == null) {
+      _cancelScheduledDomainProjection();
+      _applyDomainStateChanged();
+      return;
+    }
+    final isActiveStream = state.session.activeTurnId != null &&
+        state.session.status == DomainSessionStatus.running;
+    if (isActiveStream) {
+      _scheduleDomainProjection();
+      return;
+    }
+    _cancelScheduledDomainProjection();
+    _applyDomainStateChanged();
+  }
+
+  /// Coalesces a burst of streaming state notifications into at most one
+  /// transcript projection per rendered frame. A time-based debounce keeps
+  /// getting pushed back while a fast stream is active, which is exactly when
+  /// the UI needs to make progress.
+  void _scheduleDomainProjection() {
+    if (_domainProjectionScheduled) return;
+    _domainProjectionScheduled = true;
+    _domainProjectionCallbackId =
+        WidgetsBinding.instance.scheduleFrameCallback((_) {
+      _domainProjectionCallbackId = null;
+      _domainProjectionScheduled = false;
+      if (mounted) _applyDomainStateChanged();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  void _cancelScheduledDomainProjection() {
+    final callbackId = _domainProjectionCallbackId;
+    _domainProjectionCallbackId = null;
+    _domainProjectionScheduled = false;
+    if (callbackId != null) {
+      WidgetsBinding.instance.cancelFrameCallbackWithId(callbackId);
+    }
+  }
+
+  void _applyDomainStateChanged() {
     final controller = _domainController;
     final state = controller?.state;
     if (!mounted) return;
@@ -937,20 +1473,36 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return;
     }
     if (state.session.id != _session.id) return;
-    final existingMessagesById = <String, ChatMessage>{
-      for (final message
-          in _client.peekSessionMessages(_session.id) ?? const <ChatMessage>[])
-        message.id: message,
-      for (final message in _messages) message.id: message,
-    };
+    final mergeCachedMessages = _loadingMessages || _messageById.isEmpty;
+    final existingMessagesById = mergeCachedMessages
+        ? <String, ChatMessage>{..._messageById}
+        : _messageById;
+    if (mergeCachedMessages) {
+      for (final message in _client.peekSessionMessages(_session.id) ??
+          const <ChatMessage>[]) {
+        existingMessagesById[message.id] = message;
+      }
+    }
     _domainActivityStates.clear();
     _domainInputStates.clear();
+    _domainAttachmentMessages.clear();
     final messages = <ChatMessage>[];
     final diffsByKey = <String, _SessionDiffEntry>{};
     ApprovalRequest? pendingApproval;
+    bool approvalServerPending = false;
+    String? approvalServerError;
+    final closedQuestions = <String>{};
+    final renderedUserIds = <String>{};
+    _knownRetriedTurnIds
+      ..clear()
+      ..addAll(state.turns.map((turn) => turn.retryOf).whereType<String>());
     for (final turn in state.turns) {
       final queuedInputs = <ChatMessage>[];
-      messages.add(_domainMessageToChat(turn.userMessage, MessageRole.user));
+      final anchor = turn.replyToMessageId ?? turn.userMessage.id;
+      if (renderedUserIds.add(anchor)) {
+        messages.add(_domainMessageToChat(turn.userMessage, MessageRole.user)
+            .copyWith(id: anchor));
+      }
       final projectedAssistantSegments = <String, DomainSegment>{};
       for (final segment in turn.segments) {
         final message = segment.message;
@@ -967,6 +1519,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           }
         }
       }
+      final completedCommentary = projectedAssistantSegments.values
+          .map((segment) => segment.message!)
+          .where((message) =>
+              message.purpose == DomainMessagePurpose.commentary &&
+              message.state == DomainEntityState.completed)
+          .map((message) => message.content.trim())
+          .toSet();
       final visibleAssistantSegmentIds = projectedAssistantSegments.values
           .map((segment) => segment.id)
           .toSet();
@@ -990,13 +1549,22 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           var projected = _domainMessageToChat(message, MessageRole.assistant);
           // Recover streamed text before filtering empty placeholder snapshots.
           final existing = existingMessagesById[projected.id];
-          if (existing != null) {
+          final streamedText = existing?.content.trim() ?? '';
+          final replacedByCommentary = projected.content.isEmpty &&
+              (message.state == DomainEntityState.running ||
+                  message.state == DomainEntityState.completed) &&
+              streamedText.isNotEmpty &&
+              completedCommentary.any((text) => text.startsWith(streamedText));
+          if (existing != null && !replacedByCommentary) {
             projected = _preserveStreamingAssistantContent(
               existing: existing,
               incoming: projected,
             );
           }
-          if (projected.content.trim().isNotEmpty) messages.add(projected);
+          if (projected.content.trim().isNotEmpty) {
+            messages.add(
+                projected.copyWith(replyToMessageId: turn.replyToMessageId));
+          }
         }
         for (final activity in segment.activities) {
           if (turn.id == state.session.activeTurnId &&
@@ -1004,12 +1572,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               activity.id == state.session.pendingApprovalId &&
               activity.payload.isNotEmpty) {
             pendingApproval = ApprovalRequest.fromJson(activity.payload);
+            approvalServerPending =
+                activity.payload['submitted_choice'] != null;
+            approvalServerError =
+                activity.payload['submission_error'] as String?;
           }
         }
         // Keep the complete activity history in the local message projection.
         // The conversation view still groups these into one compact tool entry,
         // while the activity dialog can show every call/result after a reload.
         for (final activity in segment.activities) {
+          if (activity.kind == DomainActivityKind.question) {
+            final relevantTurn =
+                state.session.activeTurnId ?? state.turns.lastOrNull?.id;
+            final requestId = activity.payload['request_id'];
+            if (turn.id == relevantTurn &&
+                requestId is String &&
+                (activity.state != DomainEntityState.pending ||
+                    activity.payload['answer_pending'] != null)) {
+              closedQuestions.add(requestId);
+            }
+            continue;
+          }
           _domainActivityStates[activity.id] = activity.state;
           messages.add(ChatMessage(
             id: activity.id,
@@ -1018,8 +1602,20 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             content: activity.title,
             createdAt: activity.createdAt,
             activityPayload: activity.payload,
+            replyToMessageId: turn.replyToMessageId,
           ));
         }
+      }
+      if (state.queued != null && turn.status == DomainTurnStatus.failed) {
+        messages.add(ChatMessage(
+          id: 'failure:${turn.id}',
+          sessionId: state.session.id,
+          role: MessageRole.system,
+          content: turn.terminalError ?? '',
+          createdAt: turn.userMessage.updatedAt,
+          replyToMessageId: anchor,
+          failedTurnId: turn.id,
+        ));
       }
       messages.addAll(queuedInputs);
       for (final artifact in turn.artifacts) {
@@ -1040,12 +1636,38 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         }
       }
     }
+    _domainQueuedMessages
+      ..clear()
+      ..addEntries((state.queued ?? const <DomainQueuedTurn>[])
+          .map((entry) => MapEntry(entry.messageId, entry)));
+    for (final entry in _domainQueuedMessages.values) {
+      _domainInputStates[entry.messageId] = DomainEntityState.pending;
+      if (entry.attachments
+          .any((file) => BridgeClient.isScopedUpload(file.id))) {
+        _domainAttachmentMessages[entry.messageId] =
+            (parts: entry.bodyParts, attachments: entry.attachments);
+      }
+      messages.add(ChatMessage(
+        id: entry.messageId,
+        sessionId: state.session.id,
+        role: MessageRole.user,
+        content: _contentWithDomainAttachments(entry.content, entry.attachments,
+            bodyParts: entry.bodyParts),
+        createdAt: entry.createdAt,
+      ));
+    }
     final domainStatus = switch (state.session.status) {
       DomainSessionStatus.running => SessionStatus.running,
       DomainSessionStatus.awaitingApproval => SessionStatus.awaitingApproval,
       DomainSessionStatus.failed => SessionStatus.failed,
+      DomainSessionStatus.interrupted => SessionStatus.interrupted,
+      DomainSessionStatus.idle
+          when state.turns.lastOrNull?.status == DomainTurnStatus.cancelled =>
+        SessionStatus.interrupted,
       DomainSessionStatus.idle => SessionStatus.idle,
     };
+    final streamingSession = state.session.activeTurnId != null &&
+        state.session.status == DomainSessionStatus.running;
     final latestTurnStatus = state.turns.lastOrNull?.status;
     final hasTerminalTurn = latestTurnStatus == DomainTurnStatus.completed ||
         latestTurnStatus == DomainTurnStatus.cancelled ||
@@ -1060,6 +1682,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       (entry) =>
           !acceptedUserMessageIds.contains(entry.key) &&
           (entry.value.state == _LocalMessageState.pending ||
+              entry.value.state == _LocalMessageState.unconfirmed ||
               entry.value.state == _LocalMessageState.submitted),
     );
     // A cleared domain approval is authoritative on every connected client.
@@ -1074,7 +1697,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             _session.status == SessionStatus.waiting);
     final status = effectivePendingApproval != null
         ? SessionStatus.awaitingApproval
-        : domainStatus == SessionStatus.idle && hasPendingLocalMessage
+        : (domainStatus == SessionStatus.idle ||
+                    domainStatus == SessionStatus.interrupted) &&
+                hasPendingLocalMessage
             ? SessionStatus.waiting
             : preserveActiveSessionStatus
                 ? _session.status
@@ -1095,6 +1720,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return local != null && !serverMessageIds.contains(message.id);
     });
     messages.addAll(localMessages);
+    messages.addAll(_projectOutbox(serverMessageIds));
+    final refreshSessionInformation = _loadingMessages && _information != null;
     final previousStatus = _session.status;
     final previousApprovalId = _pendingApproval?.requestId;
     final summaryChanged = _session.title != state.session.title ||
@@ -1104,9 +1731,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _session.lastMessagePreview != state.session.lastMessagePreview ||
         !_sameApproval(_pendingApproval, effectivePendingApproval);
     final restoreError = controller?.error?.toString();
+    final activeExecution = state.turns
+        .where((turn) => turn.id == state.session.activeTurnId)
+        .firstOrNull
+        ?.execution;
+    final stopPending = activeExecution?.cancelPending == true;
     final rebuildPage = summaryChanged ||
         _loadingMessages ||
         _sessionRestoreError != restoreError ||
+        _nativeStopPending != stopPending ||
+        _approvalServerPending != approvalServerPending ||
+        _approvalServerError != approvalServerError ||
+        _terminalBusy != state.session.terminalBusy ||
         _callModeEnabled;
     void applyProjection() {
       for (final messageId in serverMessageIds) {
@@ -1115,6 +1751,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _messages
         ..clear()
         ..addAll(messages);
+      _reindexMessages();
+      _settledOrSubmittedQuestions
+        ..clear()
+        ..addAll(closedQuestions);
+      _answerCommandIds
+          .removeWhere((key, _) => key.$1 != state.session.activeTurnId);
+      for (final requestId in closedQuestions) {
+        _handledPiUiRequestIds.remove(requestId);
+        final route = _piUiDialogRoutes.remove(requestId);
+        if (route != null && route.isActive) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (route.isActive) route.navigator?.removeRoute(route);
+          });
+        }
+      }
       _hasMoreOlderMessages = state.hasMoreTurns;
       _olderMessagesCursor = state.nextBeforeSequence?.toString();
       _sessionDiffs
@@ -1131,10 +1782,26 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         clearPendingApproval: effectivePendingApproval == null,
       );
       _pendingApproval = effectivePendingApproval;
+      _approvalServerPending = approvalServerPending;
+      _approvalServerError = approvalServerError;
+      _nativeStopPending = stopPending;
+      _terminalBusy = state.session.terminalBusy;
+      if (_stopCommandTurnId != state.session.activeTurnId ||
+          activeExecution?.cancelError != null) {
+        _stopCommandId = null;
+        _stopRequestError = null;
+      }
       if (previousApprovalId != effectivePendingApproval?.requestId) {
         _submittingApproval = false;
         _submittingApprovalChoice = null;
         _submittedApprovalRequestId = null;
+        _approvalCommandIds.clear();
+      }
+      if (approvalServerPending) {
+        _submittedApprovalRequestId = effectivePendingApproval?.requestId;
+      } else if (approvalServerError != null) {
+        _submittedApprovalRequestId = null;
+        _approvalCommandIds.clear();
       }
       _loadingMessages = false;
       _sessionRestoreError = restoreError;
@@ -1148,8 +1815,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     } else {
       applyProjection();
     }
+    if (_terminalBusy && _callModeEnabled) {
+      unawaited(_disableCallMode());
+    }
     _conversationRevision.value++;
-    _cacheCurrentSessionMessages();
+    if (refreshSessionInformation) _scheduleSessionInformationRefresh();
+    if (streamingSession) {
+      _scheduleStreamingMessageCache();
+    } else {
+      _streamingMessageCacheDebounce?.cancel();
+      _streamingMessageCacheDebounce = null;
+      _cacheCurrentSessionMessages();
+    }
     if (rebuildPage) {
       _syncSessionSummaryCache();
       unawaited(_markVisibleBridgeReplyRead());
@@ -1197,20 +1874,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     DomainMessage message,
     MessageRole role,
   ) {
-    final attachmentMarkdown = message.attachments.map((attachment) {
-      final label =
-          attachment.fileName.isEmpty ? 'attachment' : attachment.fileName;
-      final image = attachment.kind == 'image' ||
-          attachment.contentType.startsWith('image/');
-      return image
-          ? '![$label](${attachment.url})'
-          : '[$label](${attachment.url})';
-    }).join('\n\n');
-    final content = attachmentMarkdown.isEmpty
-        ? message.content
-        : message.content.trim().isEmpty
-            ? attachmentMarkdown
-            : '${message.content}\n\n$attachmentMarkdown';
+    if (role == MessageRole.user &&
+        message.attachments
+            .any((file) => BridgeClient.isScopedUpload(file.id))) {
+      _domainAttachmentMessages[message.id] =
+          (parts: message.bodyParts, attachments: message.attachments);
+    }
+    final content = _contentWithDomainAttachments(
+      message.content,
+      message.attachments,
+      bodyParts: message.bodyParts,
+    );
     return ChatMessage(
       id: message.id,
       sessionId: _session.id,
@@ -1222,9 +1896,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   @override
   void dispose() {
+    if (kIsWeb && --_webSessionCount == 0) {
+      unawaited(BrowserContextMenu.enableContextMenu());
+    }
+    _client.sessionOutbox?.removeListener(_handleOutboxChanged);
+    _sessionActivity.dispose();
     _client.sessionCacheRevision.removeListener(_handleSessionCacheChanged);
+    _client.omniPluginsRevision.removeListener(_handleOmniPluginsChanged);
+    _client.agentResourcesRevision.removeListener(_loadAgentCommands);
     _flushStreamingMessageCache();
-    _agentCommandsRetryTimer?.cancel();
     _sessionDetailRetryTimer?.cancel();
     for (final future in _videoFileFutures.values) {
       unawaited(future.then((file) {
@@ -1233,12 +1913,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         }
       }));
     }
+    _directVoiceCall?.dispose();
     _callModeOrbAnimation.dispose();
     _callModeOrbController.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _eventsSubscription?.cancel();
     _disposeDomainController();
     _conversationRevision.dispose();
+    _informationRevision.dispose();
+    _informationDebounce?.cancel();
+    unawaited(_informationUpdates?.cancel());
     _eventsReconnectTimer?.cancel();
     _speechStatusAutoDismissTimer?.cancel();
     _callModeSpeechHintTimer?.cancel();
@@ -1284,19 +1968,40 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     super.didUpdateWidget(oldWidget);
     final previousClient = oldWidget.client ?? bridgeClient;
     if (previousClient != _client) {
+      previousClient.sessionOutbox?.removeListener(_handleOutboxChanged);
+      _client.sessionOutbox?.addListener(_handleOutboxChanged);
       previousClient.sessionCacheRevision
           .removeListener(_handleSessionCacheChanged);
       _client.sessionCacheRevision.addListener(_handleSessionCacheChanged);
+      previousClient.omniPluginsRevision
+          .removeListener(_handleOmniPluginsChanged);
+      previousClient.agentResourcesRevision.removeListener(_loadAgentCommands);
+      _client.omniPluginsRevision.addListener(_handleOmniPluginsChanged);
+      _client.agentResourcesRevision.addListener(_loadAgentCommands);
+      _observeSessionInformation();
     }
     final previousSession = oldWidget.session;
     final nextSession = widget.session;
     if (oldWidget.client != widget.client ||
         previousSession.id != nextSession.id) {
+      _resourcePanelOpen = false;
+      if (_callModeEnabled) unawaited(_disableCallMode());
+      _directVoiceCall?.dispose();
+      _directVoiceCall = null;
+      _sessionActivity.bind(_client, _creatingSession ? null : nextSession.id);
+      _information = null;
+      _informationRequest++;
+      _informationLoading = false;
+      _informationFailed = false;
+      _informationDebounce?.cancel();
       _approvalModeUpdateGeneration++;
       _savingApprovalMode = false;
       _pendingApprovalModeUpdate = null;
     }
-    if (previousSession.id == nextSession.id &&
+    if (previousClient == _client &&
+        previousSession.id == nextSession.id &&
+        previousSession.projectId == nextSession.projectId &&
+        previousSession.agentId == nextSession.agentId &&
         previousSession.updatedAt.isAtSameMomentAs(nextSession.updatedAt) &&
         previousSession.title == nextSession.title &&
         previousSession.status == nextSession.status &&
@@ -1314,6 +2019,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
 
     final sessionChanged = previousSession.id != nextSession.id;
+    if (sessionChanged || previousClient != _client) {
+      _resetSavedComposerDraft(
+          clear: _savedComposerDraft != null || _applyingComposerDraft != null);
+    }
     if (sessionChanged) {
       _flushStreamingMessageCache();
     }
@@ -1325,7 +2034,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _pendingApproval = nextSession.pendingApproval;
       _reconcileSubmittedApprovalState();
       if (sessionChanged) {
+        _terminalBusy = false;
+        _forkingSession = false;
         _messages.clear();
+        _messageIndexById.clear();
+        _messageById.clear();
         _localMessageStates.clear();
         _unreadToolCounts.clear();
         _hasMoreOlderMessages = false;
@@ -1335,22 +2048,35 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       }
     });
 
-    _syncSessionSummaryCache();
-    if (sessionChanged) {
-      _agentCommands = const [];
-      unawaited(_loadAgentCommands());
+    if (sessionChanged || previousClient != _client) {
+      _piExtensionCommands = const [];
       _startDomainController();
       _subscribeToPiExtensionEvents();
     }
+    _syncSessionSummaryCache();
+    _restoreSavedComposerDraft();
     unawaited(_loadSessionDetail());
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (ModalRoute.of(context)?.isCurrent ?? true) {
+    final visible = ModalRoute.isCurrentOf(context) != false;
+    final returningToSession = visible && _agentCommandsRouteVisible == false;
+    _agentCommandsRouteVisible = visible;
+    if (visible) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_markVisibleBridgeReplyRead());
+        if (!mounted) return;
+        unawaited(_markVisibleBridgeReplyRead());
+        if (returningToSession) unawaited(_loadAgentCommands());
+      });
+    } else if (_callModeEnabled) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _callModeEnabled &&
+            ModalRoute.isCurrentOf(context) == false) {
+          unawaited(_disableCallMode());
+        }
       });
     }
   }
@@ -1359,8 +2085,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _appInForeground = true;
+      unawaited(_sessionActivity.refresh());
       _syncCallModeOrbAnimation();
       unawaited(_markVisibleBridgeReplyRead());
+      if (_agentCommandsRouteVisible != false) unawaited(_loadAgentCommands());
       if (_creatingSession) {
         return;
       }
@@ -1368,6 +2096,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return;
     }
     _appInForeground = false;
+    if (_callModeEnabled &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached)) {
+      unawaited(_disableCallMode());
+    }
     _syncCallModeOrbAnimation();
   }
 
@@ -1406,7 +2140,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   void _syncSessionSummaryCache() {
-    _client.syncSessionSummary(_session);
+    final state = _domainController?.state;
+    if (_agentCommandsScope != null &&
+        _agentCommandsScope != _currentAgentCommandsScope) {
+      unawaited(_loadAgentCommands());
+    }
+    _client.syncSessionSummary(_session,
+        publishFirstWork: state?.turns.isNotEmpty == true);
   }
 
   Future<void> _loadProfiles() async {
@@ -1457,38 +2197,92 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
   }
 
+  _AgentCommandsScope get _currentAgentCommandsScope => (
+        client: _client,
+        revision: _client.connectionRevision,
+        sessionId: _session.id,
+        projectId: _session.projectId,
+        agentId: _session.agentId,
+        profileId: _session.profileId,
+        draft: _creatingSession,
+      );
+
   Future<void> _loadAgentCommands() async {
-    final sessionId = _session.id;
-    if (_loadingAgentCommands && _agentCommandsSessionId == sessionId) {
-      return;
-    }
-    _agentCommandsRetryTimer?.cancel();
-    _agentCommandsSessionId = sessionId;
-    _loadingAgentCommands = true;
-    try {
-      final commands = await _client.listAgentCommands(sessionId: sessionId);
-      if (!mounted || _session.id != sessionId) {
-        return;
+    if (!mounted) return;
+    final scope = _currentAgentCommandsScope;
+    final previous = _agentCommandsScope;
+    final sessionId = scope.draft ? null : scope.sessionId;
+    final projectId = scope.draft ? scope.projectId : null;
+    final agent = scope.draft ? scope.agentId : null;
+    setState(() {
+      if (previous != scope) {
+        final sameProjectDraft = previous != null &&
+            previous.draft &&
+            !scope.draft &&
+            previous.client == scope.client &&
+            previous.revision == scope.revision &&
+            previous.projectId == scope.projectId &&
+            previous.agentId == scope.agentId &&
+            previous.profileId == scope.profileId;
+        _agentCommands = scope.client.peekAgentCommands(
+              sessionId: sessionId,
+              projectId: projectId,
+              agent: agent,
+              profileId: scope.profileId,
+            ) ??
+            (sameProjectDraft ? _agentCommands : null);
       }
+      _agentCommandsScope = scope;
+      _loadingAgentCommands = true;
+      _agentCommandsLoadFailed = false;
+    });
+    final request = ++_agentCommandsRequest;
+    bool current() =>
+        mounted &&
+        request == _agentCommandsRequest &&
+        scope == _currentAgentCommandsScope;
+    try {
+      final commands = await scope.client.listAgentCommands(
+        sessionId: sessionId,
+        projectId: projectId,
+        agent: agent,
+        profileId: scope.profileId,
+      );
+      if (!current()) return;
       setState(() {
+        final selected = _matchingCommandSuggestions
+            .elementAtOrNull(_selectedCommandSuggestionIndex)
+            ?.name;
         _agentCommands = commands;
-        _selectedCommandSuggestionIndex = 0;
+        _loadingAgentCommands = false;
+        final index = _matchingCommandSuggestions
+            .indexWhere((item) => item.name == selected);
+        _selectedCommandSuggestionIndex = index < 0 ? 0 : index;
       });
       _syncComposerSuggestionsOverlayAfterFrame();
     } catch (_) {
-      if (mounted && _session.id == sessionId) {
-        _agentCommandsRetryTimer =
-            Timer(const Duration(seconds: 5), _loadAgentCommands);
-      }
-    } finally {
-      if (_agentCommandsSessionId == sessionId) {
-        _loadingAgentCommands = false;
+      if (current()) {
+        setState(() {
+          _loadingAgentCommands = false;
+          _agentCommandsLoadFailed = true;
+        });
+        _syncComposerSuggestionsOverlayAfterFrame();
       }
     }
   }
 
   void _handleComposerTextChanged() {
-    var needsRebuild = false;
+    if (mounted &&
+        !_applyingSavedComposerText &&
+        !_savingOutboxMessage &&
+        _savedComposerDraft != null &&
+        _controller.text != _savedComposerText) {
+      _scheduleComposerDraftSave();
+    }
+    final attachmentIds =
+        _controller.attachments.map((attachment) => attachment.id).toList();
+    var needsRebuild = !listEquals(_visibleDraftAttachmentIds, attachmentIds);
+    _visibleDraftAttachmentIds = attachmentIds;
     final hasSendableText = _controller.text.trim().isNotEmpty;
     if (hasSendableText != _composerTextHasSendableDraft) {
       _composerTextHasSendableDraft = hasSendableText;
@@ -1511,10 +2305,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _commandSuggestionsDismissed = false;
       _selectedCommandSuggestionIndex = 0;
       needsRebuild = true;
-      if ((query.startsWith('/') && _agentCommands.isEmpty) ||
-          (query.startsWith(r'$') &&
-              !_agentCommands
-                  .any((command) => command.name.startsWith(r'$')))) {
+      if (query.startsWith('/') && (_agentCommands?.isEmpty ?? true)) {
         unawaited(_loadAgentCommands());
       }
     }
@@ -1554,8 +2345,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   String get _commandQuery {
     final text = _controller.text;
-    if (!text.startsWith('/') && !text.startsWith(r'$')) {
-      return '';
+    if (!text.startsWith('/')) {
+      return readLeadingSkillQuery(_controller.value)?.prefix ?? '';
     }
     final firstWhitespace = text.indexOf(RegExp(r'\s'));
     final token =
@@ -1568,11 +2359,23 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (query.isEmpty) {
       return const [];
     }
-    final suggestions = _agentCommands.where((command) {
+    final currentAgent = _client.agentDescriptorFor(_session.agentId).id;
+    final catalog = _agentCommands ?? const <AgentCommand>[];
+    final commands = currentAgent == 'pi' &&
+            query.startsWith('/') &&
+            _piExtensionCommands.isNotEmpty
+        ? [
+            ...catalog.where((command) =>
+                command.agentId != 'pi' ||
+                !_piExtensionCommands.any((item) => item.name == command.name)),
+            ..._piExtensionCommands,
+          ]
+        : catalog;
+    final suggestions = commands.where((command) {
       final agentId = command.agentId?.trim();
       if (agentId != null &&
           agentId.isNotEmpty &&
-          agentId != _session.agentId) {
+          _client.agentDescriptorFor(agentId).id != currentAgent) {
         return false;
       }
       if (command.name.toLowerCase().startsWith(query)) {
@@ -1615,10 +2418,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   bool get _showCommandSuggestions {
-    if (!_messageInputFocusNode.hasFocus || _commandSuggestionsDismissed) {
+    if (!_composerSuggestionsOverlayAvailable ||
+        !_messageInputFocusNode.hasFocus ||
+        _commandSuggestionsDismissed) {
       return false;
     }
-    return _matchingCommandSuggestions.isNotEmpty;
+    return _commandQuery.startsWith(r'$') ||
+        _matchingCommandSuggestions.isNotEmpty;
   }
 
   bool get _showFileSuggestions {
@@ -1638,7 +2444,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _pendingApproval == null;
 
   bool get _hasPendingLocalMessage => _localMessageStates.values.any(
-        (draft) => draft.state == _LocalMessageState.pending,
+        (draft) =>
+            draft.state == _LocalMessageState.pending ||
+            draft.state == _LocalMessageState.unconfirmed,
       );
 
   List<FileCompletionItem> get _matchingFileCompletions {
@@ -1731,21 +2539,30 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   void _applyCommandSuggestion(AgentCommand command) {
-    final text = _controller.text;
-    final firstWhitespace = text.indexOf(RegExp(r'\s'));
-    final suffix =
-        firstWhitespace >= 0 ? text.substring(firstWhitespace).trimLeft() : '';
-    final replacement =
-        suffix.isEmpty ? '${command.name} ' : '${command.name} $suffix';
-    _controller.value = TextEditingValue(
-      text: replacement,
-      selection: TextSelection.collapsed(offset: replacement.length),
-    );
+    if (command.name.startsWith(r'$')) {
+      final value = _controller.value;
+      final skill = readLeadingSkillQuery(value);
+      if (skill == null) return;
+      _controller.value = replaceLeadingSkill(value, skill, command.name);
+    } else {
+      final text = _controller.text;
+      final firstWhitespace = text.indexOf(RegExp(r'\s'));
+      final suffix = firstWhitespace >= 0
+          ? text.substring(firstWhitespace).trimLeft()
+          : '';
+      final replacement =
+          suffix.isEmpty ? '${command.name} ' : '${command.name} $suffix';
+      _controller.value = TextEditingValue(
+        text: replacement,
+        selection: TextSelection.collapsed(offset: replacement.length),
+      );
+    }
     setState(() {
       _commandSuggestionsDismissed = true;
       _selectedCommandSuggestionIndex = 0;
     });
     _syncComposerSuggestionsOverlay();
+    _messageInputFocusNode.requestFocus();
   }
 
   void _applyFileCompletion(FileCompletionItem item) {
@@ -1826,6 +2643,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       key: const Key('session-command-suggestions'),
       deepSurface: deepSurface,
       outlineStrong: outlineStrong,
+      status: suggestions.isEmpty
+          ? SkillSuggestionStatus(
+              loading: _agentCommands == null && _loadingAgentCommands,
+              onRetry: _agentCommands == null && _agentCommandsLoadFailed
+                  ? _loadAgentCommands
+                  : null,
+            )
+          : null,
       itemCount: suggestions.length,
       itemBuilder: (context, index, brightness) {
         final suggestion = suggestions[index];
@@ -1921,6 +2746,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required int itemCount,
     required Widget Function(BuildContext, int, Brightness) itemBuilder,
     bool loading = false,
+    Widget? status,
   }) {
     final brightness = Theme.of(context).brightness;
     return Container(
@@ -1938,23 +2764,24 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           ),
         ],
       ),
-      child: loading
-          ? const Padding(
-              padding: EdgeInsets.all(AppSpacing.card),
-              child: SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-            )
-          : ListView.builder(
-              shrinkWrap: true,
-              primary: false,
-              padding: EdgeInsets.zero,
-              itemCount: itemCount,
-              itemBuilder: (context, index) =>
-                  itemBuilder(context, index, brightness),
-            ),
+      child: status ??
+          (loading
+              ? const Padding(
+                  padding: EdgeInsets.all(AppSpacing.card),
+                  child: SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : ListView.builder(
+                  shrinkWrap: true,
+                  primary: false,
+                  padding: EdgeInsets.zero,
+                  itemCount: itemCount,
+                  itemBuilder: (context, index) =>
+                      itemBuilder(context, index, brightness),
+                )),
     );
   }
 
@@ -2000,7 +2827,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       child: AnchoredOverlayPanel(
         targetKey: _composerTextFieldKey,
         maxWidth: _desktopContentMaxWidth,
-        child: panel,
+        child: TextFieldTapRegion(child: panel),
       ),
     );
   }
@@ -2057,6 +2884,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return;
     }
     _sessionDetailRetryTimer?.cancel();
+    unawaited(_loadSessionInformation());
     final requestToken = ++_sessionDetailRequestToken;
     final sessionId = _session.id;
     try {
@@ -2087,13 +2915,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   @override
   Widget build(BuildContext context) {
-    SessionCacheScope.watch(context);
+    if (ModalRoute.isCurrentOf(context) == true) {
+      _client.recordProjectVisit(_session.projectId);
+    }
     return RecentSessionShortcuts(
       activeProjectId: _session.projectId,
       activeSessionId: _session.id,
       recentSessions: _client.peekRecentSessions() ?? const <SessionSummary>[],
       onOpenSession: _openRecentSession,
-      child: _buildScreen(context),
+      child: SessionFilePreviewHost(
+        key: _filePreviewHost,
+        onClose: _restoreFilePreviewFocus,
+        builder: _buildScreen,
+      ),
     );
   }
 
@@ -2109,20 +2943,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildScreen(BuildContext context) {
+  Widget _buildScreen(BuildContext context, bool filePreviewOpen) {
     _scheduleCallModeOrbAnimationSync();
-    if (_callModeEnabled) {
-      return _buildCallModeScaffold(context);
-    }
     final theme = Theme.of(context);
-    final isSessionBusy = _uploadingAttachments;
+    final isSessionBusy =
+        _uploadingAttachments || _savingOutboxMessage || _terminalBusy;
     final isWaitingForBridgeReply = _session.status == SessionStatus.running ||
         _session.status == SessionStatus.waiting;
     final hasActiveTurn = _session.status == SessionStatus.running ||
         _session.status == SessionStatus.waiting ||
         _session.status == SessionStatus.awaitingApproval ||
         _pendingApproval != null;
-    final canCancelReply = hasActiveTurn && !_cancellingReply;
+    final canCancelReply = !_terminalBusy &&
+        hasActiveTurn &&
+        !_cancellingReply &&
+        !_nativeStopPending;
     final approvalCardMaxHeight = MediaQuery.sizeOf(context).height * 0.36;
     final systemSpeechUnavailableMessage = _systemSpeechUnavailableStatus;
     final callModeUnavailableMessage = _callModeUnavailableMessage;
@@ -2137,9 +2972,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     // Reuse the mobile subtree when only the keyboard's height changes.
     Widget? mobileBody;
     return AppNavigationScaffold(
+      client: _client,
       activeRoute: AppRouteKind.session,
-      recentProjects: _client.peekProjects() ?? const <ProjectSummary>[],
-      recentSessions: _client.peekRecentSessions() ?? const <SessionSummary>[],
       activeProjectId: _session.projectId,
       activeSessionId: _session.id,
       onNavigateHome: () => Navigator.of(context).popUntil(
@@ -2150,18 +2984,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       onNavigateSettings: () =>
           Navigator.of(context).pushNamed(AppRoutes.settings),
       onOpenProject: (project) {
-        Navigator.of(context).pushNamed(
-          AppRoutes.project(project.id),
-          arguments: project,
-        );
+        Navigator.of(context)
+            .pushNamed(AppRoutes.project(project.id), arguments: project);
       },
       onOpenSession: _openRecentSession,
       onNewSession: _startNewSession,
-      onNewSessionForProject: (project) => startNewSessionFlow(
-        context,
-        client: _client,
-        initialProject: project,
-      ),
+      onNewSessionForProject: (project) =>
+          startNewSessionFlow(context, client: _client, projectId: project.id),
       onNewSessionForSession: _startNewSessionFromRecentSession,
       agentLabelFor: _client.agentLabelFor,
       desktopBreakpoint: AppResponsiveLayout.desktopBreakpoint,
@@ -2171,17 +3000,30 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       desktopSidebarCollapsed: desktopSidebarCollapsed,
       onToggleDesktopSidebar: _toggleDesktopSidebarCollapsed,
       bodyBuilder: (context, useDesktopSidebar, constraints) {
-        if (useDesktopSidebar) {
-          return _buildDesktopBody(
-            approvalCardMaxHeight: approvalCardMaxHeight,
-            canCancelReply: canCancelReply,
-            hasActiveTurn: hasActiveTurn,
-            isSessionBusy: isSessionBusy,
-            isWaitingForBridgeReply: isWaitingForBridgeReply,
-            showVoiceInputUnavailableTooltip: showVoiceInputUnavailableTooltip,
-            systemSpeechUnavailableMessage: systemSpeechUnavailableMessage,
-            callModeUnavailableMessage: callModeUnavailableMessage,
-            theme: theme,
+        if (useDesktopSidebar ||
+            (filePreviewOpen &&
+                AppResponsiveLayout.isDesktopWidth(
+                  MediaQuery.sizeOf(this.context).width,
+                ))) {
+          return LayoutBuilder(
+            builder: (context, content) {
+              final canShowInlineInformation = !filePreviewOpen &&
+                  content.maxWidth >=
+                      _desktopRailWidth + _minConversationWidthForInlineRail;
+              return _buildDesktopBody(
+                showDesktopRail: canShowInlineInformation,
+                approvalCardMaxHeight: approvalCardMaxHeight,
+                canCancelReply: canCancelReply,
+                hasActiveTurn: hasActiveTurn,
+                isSessionBusy: isSessionBusy,
+                isWaitingForBridgeReply: isWaitingForBridgeReply,
+                showVoiceInputUnavailableTooltip:
+                    showVoiceInputUnavailableTooltip,
+                systemSpeechUnavailableMessage: systemSpeechUnavailableMessage,
+                callModeUnavailableMessage: callModeUnavailableMessage,
+                theme: theme,
+              );
+            },
           );
         }
         return mobileBody ??= _buildMobileBody(
@@ -2202,24 +3044,46 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   Widget _buildDesktopSessionTopBar({
     required ThemeData theme,
     required String? callModeUnavailableMessage,
+    required bool showInlineInformation,
   }) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.card,
-        AppSpacing.card,
-        AppSpacing.card,
-        AppSpacing.compact,
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: AppColors.outlineFor(theme.brightness)),
+        ),
       ),
-      child: Row(
-        children: [
-          Expanded(child: _buildDesktopSessionHeader(theme)),
-          const SizedBox(width: AppSpacing.compact),
-          _buildCallModeActionButton(
-            unavailableMessage: callModeUnavailableMessage,
-            closeParentRoute: false,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 68),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.block,
+            vertical: 6,
           ),
-          _buildSessionHeaderMoreButton(),
-        ],
+          child: Row(
+            children: [
+              Expanded(child: _buildSessionHeading(theme)),
+              const SizedBox(width: AppSpacing.compact),
+              if (!_creatingSession)
+                IconButton(
+                  key: const Key('session-resources-button'),
+                  tooltip: agentText(context, 'Skill 与 MCP', 'Skills and MCP'),
+                  isSelected: _resourcePanelOpen && showInlineInformation,
+                  icon: const Icon(Icons.tune),
+                  onPressed: () =>
+                      _openSessionResources(inline: showInlineInformation),
+                ),
+              if (!_callModeEnabled)
+                _buildCallModeActionButton(
+                  unavailableMessage: callModeUnavailableMessage,
+                ),
+              _buildSessionHeaderMoreButton(
+                desktop: true,
+                inlineInformation: showInlineInformation,
+              ),
+              _buildInformationButton(inline: showInlineInformation),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2228,56 +3092,30 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required ThemeData theme,
     required String? callModeUnavailableMessage,
   }) {
+    final showDesktopControls = !_isMobilePlatform;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.compact,
-        AppSpacing.compact,
-        AppSpacing.compact,
-        AppSpacing.compact,
-      ),
+      padding: const EdgeInsetsDirectional.only(end: AppSpacing.compact),
       child: Row(
         children: [
+          Expanded(child: _buildSessionHeading(theme, compact: true)),
+          if (!_callModeEnabled)
+            _buildCallModeActionButton(
+              unavailableMessage: callModeUnavailableMessage,
+            ),
+          _buildSessionHeaderMoreButton(desktop: showDesktopControls),
+          if (showDesktopControls) _buildInformationButton(inline: false),
           Builder(
-            builder: (context) => IconButton(
-              tooltip: context.l10n.openNavigation,
-              style: _headerIconButtonStyle(),
-              onPressed: () => Scaffold.of(context).openDrawer(),
-              icon: const Icon(Icons.menu_rounded),
+            builder: (context) => OpenNavigationButton(
+              onPressed: Scaffold.of(context).openDrawer,
             ),
           ),
-          const SizedBox(width: AppSpacing.compact),
-          Expanded(
-            child: Tooltip(
-              message: _sessionRestoreError ?? '',
-              excludeFromSemantics: _sessionRestoreError == null,
-              child: AppBackHeader(
-                key: const Key('session-header-back-title'),
-                title: _sessionTitle,
-                subtitle: _gitStatusLabel,
-                onTap: _goBackFromSession,
-                showLeadingIcon: false,
-                titleStyle: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w800,
-                  height: 1.1,
-                  color: _sessionRestoreError == null
-                      ? null
-                      : AppColors.errorTextFor(theme.brightness),
-                ),
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.compact),
-          _buildCallModeActionButton(
-            unavailableMessage: callModeUnavailableMessage,
-            closeParentRoute: false,
-          ),
-          _buildSessionHeaderMoreButton(),
         ],
       ),
     );
   }
 
-  Widget _buildDesktopSessionHeader(ThemeData theme) {
+  Widget _buildSessionHeading(ThemeData theme, {bool compact = false}) {
+    final muted = AppColors.mutedSoftFor(theme.brightness);
     return Tooltip(
       message: _sessionRestoreError ?? '',
       excludeFromSemantics: _sessionRestoreError == null,
@@ -2285,15 +3123,47 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         key: const Key('session-header-back-title'),
         title: _sessionTitle,
         subtitle: _gitStatusLabel,
+        subtitleIcon: Icons.fork_right_rounded,
+        leadingIcon: Icons.chevron_left_rounded,
         onTap: _goBackFromSession,
-        titleStyle: theme.textTheme.titleLarge?.copyWith(
+        toolbar: compact,
+        titleStyle: theme.textTheme.titleMedium?.copyWith(
+          fontSize: 18,
           fontWeight: FontWeight.w800,
-          height: 1.08,
+          height: 1.12,
           color: _sessionRestoreError == null
-              ? null
+              ? AppColors.textFor(theme.brightness)
               : AppColors.errorTextFor(theme.brightness),
         ),
+        subtitleStyle: theme.textTheme.labelSmall?.copyWith(color: muted),
       ),
+    );
+  }
+
+  Widget _buildInformationButton({required bool inline}) {
+    final brightness = Theme.of(context).brightness;
+    final selected =
+        inline && !appSettingsController.settings.desktopSessionRailCollapsed;
+    return IconButton(
+      key: const Key('session-rail-open-button'),
+      tooltip: agentText(context, '会话信息', 'Session information'),
+      isSelected: selected,
+      style: _headerIconButtonStyle(
+        active: true,
+        activeColor: WorkspaceAssistantStyle.accent(brightness),
+      ).copyWith(
+        backgroundColor: WidgetStatePropertyAll(
+          selected
+              ? WorkspaceAssistantStyle.tint(brightness)
+              : Colors.transparent,
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(9)),
+        ),
+      ),
+      onPressed:
+          inline ? _toggleDesktopSessionRailCollapsed : _showDesktopInformation,
+      icon: const _SessionInformationIcon(),
     );
   }
 
@@ -2306,22 +3176,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     unawaited(navigator.maybePop());
   }
 
-  Future<void> _startNewSessionFromCurrentProject() async {
-    await startNewSessionFlow(
-      context,
-      client: _client,
-      initialProject: _client.peekProject(_session.projectId),
-    );
-  }
-
   Future<void> _startNewSessionFromRecentSession(
     SessionSummary session,
   ) async {
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProjects: _client.peekProjects(),
-      initialProject: _client.peekProject(session.projectId),
+      projectId: session.projectId,
     );
   }
 
@@ -2329,8 +3190,29 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProjects: _client.peekProjects(),
+      projectId: _session.projectId,
     );
+  }
+
+  void _startSessionWithAgent(String agentId) {
+    if (!mounted) return;
+    setState(() {
+      _composerSettingsPanelSection = null;
+      _composerSettingsOverlayController.hide();
+    });
+    if (agentId == _session.agentId) {
+      return;
+    }
+    unawaited(startNewSessionFlow(
+      context,
+      client: _client,
+      projectId: _session.projectId,
+      initialOptions: (
+        agent: agentId,
+        provider: null,
+        model: null,
+      ),
+    ));
   }
 
   Future<void> _toggleDesktopSidebarCollapsed() async {
@@ -2349,7 +3231,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     setState(() {});
   }
 
-  Widget _buildSessionHeaderMoreButton() {
+  Widget _buildSessionHeaderMoreButton({
+    bool desktop = false,
+    bool inlineInformation = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.compact),
       child: MenuAnchor(
@@ -2377,7 +3262,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             ),
             child: SizedBox(
               width: 172,
-              child: _buildSessionHeaderOptionsPanel(),
+              child: ValueListenableBuilder<int>(
+                valueListenable: _conversationRevision,
+                builder: (context, _, child) => _buildSessionHeaderOptionsPanel(
+                  desktop: desktop,
+                  inlineInformation: inlineInformation,
+                ),
+              ),
             ),
           ),
         ],
@@ -2398,17 +3289,131 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildSessionHeaderOptionsPanel() {
+  Future<void> _chooseAdbPhone() async {
+    _sessionHeaderMenuController.close();
+    final sessionId = _session.id;
+    final revision = _client.connectionRevision;
+    final labels = context.l10n;
+    try {
+      final phones = await _client.listAdbPhones();
+      if (!mounted ||
+          sessionId != _session.id ||
+          revision != _client.connectionRevision) return;
+      final selected = _client.selectedAdbPhone(sessionId);
+      final id = await showDialog<String>(
+          context: context,
+          builder: (context) =>
+              SimpleDialog(title: Text(labels.mobileAdbChoose), children: [
+                ListTile(
+                    title: Text(labels.mobileAdbNone),
+                    trailing: selected == null ? const Icon(Icons.check) : null,
+                    onTap: () => Navigator.pop(context, '')),
+                if (phones.isEmpty)
+                  Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                      child: Text(labels.mobileAdbEmpty)),
+                for (final phone in phones)
+                  ListTile(
+                      title: Text(phone.model.isEmpty
+                          ? labels.mobileAdbThisPhone
+                          : phone.model),
+                      subtitle: Text(phone.address),
+                      trailing: selected?.id == phone.id
+                          ? const Icon(Icons.check)
+                          : null,
+                      onTap: () => Navigator.pop(context, phone.id)),
+              ]));
+      if (!mounted ||
+          id == null ||
+          sessionId != _session.id ||
+          revision != _client.connectionRevision) return;
+      final phone = phones.where((p) => p.id == id).firstOrNull;
+      if (phone?.id == 'local' &&
+          phone?.address != _client.mobileAdbAddress.value) return;
+      _client.selectAdbPhone(sessionId, phone);
+    } catch (error) {
+      if (mounted)
+        ScaffoldMessenger.of(context)
+            .showSnackBar(AppSnackBar(isError: true, content: Text('$error')));
+    }
+  }
+
+  bool get _canRunGoalCommand {
+    final domain = _domainController?.state;
+    return _session.agentId == 'codex' &&
+        !_creatingSession &&
+        !_terminalBusy &&
+        domain != null &&
+        domain.session.activeTurnId == null &&
+        !_hasPendingLocalMessage &&
+        _domainQueuedMessages.isEmpty &&
+        _outboxMessages.isEmpty &&
+        _pendingApproval == null &&
+        _session.status != SessionStatus.running &&
+        _session.status != SessionStatus.waiting &&
+        _session.status != SessionStatus.awaitingApproval;
+  }
+
+  Future<void> _runGoalCommand(String command) async {
+    if (!_canRunGoalCommand) {
+      throw const SessionCommandHttpException(
+          409, 'The session is busy. Try again when it is idle.');
+    }
+    await _submitLocalMessage(command,
+        inputMode: 'text', preserveComposer: true);
+  }
+
+  Widget _buildSessionHeaderOptionsPanel(
+      {required bool desktop, required bool inlineInformation}) {
     final runtimeSessionRef = _session.runtimeSessionRef;
     final agentLabel = _client.agentLabelFor(_session.agentId);
-    final showDesktopRailToggle = AppResponsiveLayout.isWideDesktopWidth(
-      MediaQuery.sizeOf(context).width,
-    );
     final desktopRailCollapsed =
         appSettingsController.settings.desktopSessionRailCollapsed;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (!inlineInformation && !_creatingSession)
+          _buildSessionHeaderActionTile(
+            key: const Key('session-header-information'),
+            label: agentText(context, '会话信息', 'Session information'),
+            icon: Icons.view_sidebar_outlined,
+            onTap: () {
+              _sessionHeaderMenuController.close();
+              unawaited(desktop
+                  ? _showDesktopInformation()
+                  : _showSessionInformation());
+            },
+          ),
+        if (_sessionChangedPaths.isNotEmpty)
+          _buildSessionHeaderActionTile(
+            key: const Key('session-header-files'),
+            label: agentText(context, '会话文件', 'Session files'),
+            icon: Icons.folder_open_outlined,
+            onTap: () {
+              _sessionHeaderMenuController.close();
+              unawaited(_showSessionDocuments());
+            },
+          ),
+        if (_activeTurnForExecutionStatus(_domainController?.state)
+            case final turn?)
+          _buildSessionHeaderActionTile(
+            key: const Key('session-header-execution-status'),
+            label: context.l10n.executionStatusTitle,
+            icon: Icons.schedule_outlined,
+            onTap: () {
+              _sessionHeaderMenuController.close();
+              setState(() => _requestedExecutionDetails = (
+                    turnId: turn.id,
+                    progressAt: ExecutionHealth.forTurn(turn).lastProgressAt,
+                  ));
+            },
+          ),
+        _buildSessionHeaderActionTile(
+          key: const Key('session-adb-prompt'),
+          label: context.l10n.mobileAdbChoose,
+          icon: Icons.phonelink_setup,
+          onTap: _chooseAdbPhone,
+        ),
         if (appSettingsController.settings.autoTaskAnalysisEnabled)
           _buildSessionHeaderActionTile(
             key: const Key('session-header-tasks-button'),
@@ -2433,21 +3438,47 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           key: const Key('session-header-new-session-button'),
           label: context.l10n.newSession,
           icon: Icons.add_comment_outlined,
-          onTap: _startNewSessionFromCurrentProject,
+          onTap: _startNewSession,
         ),
-        if (_session.agentId == 'codex')
+        if (!_creatingSession)
           _buildSessionHeaderActionTile(
-            key: const Key('session-header-mcp-button'),
-            label: 'MCP',
-            icon: Icons.hub_outlined,
+            key: const Key('session-header-project-runtime-button'),
+            label: context.l10n.projectRuntimeTitle,
+            icon: Icons.terminal,
             onTap: () {
               _sessionHeaderMenuController.close();
-              Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (_) => McpServersScreen(
-                      client: _client,
-                      sessionId: _session.id,
-                      profileId: _session.profileId ?? 'default')));
+              unawaited(ProjectRuntimeScreen.open(
+                  context, _client, _session.projectId));
             },
+          ),
+        if (_canRunGoalCommand)
+          ValueListenableBuilder(
+            valueListenable: _sessionActivity.view,
+            builder: (context, activity, _) {
+              if (activity.stale ||
+                  activity.goal != null ||
+                  activity.snapshot?.goalActions != true ||
+                  activity.snapshot?.goalAvailable != true) {
+                return const SizedBox.shrink();
+              }
+              return _buildSessionHeaderActionTile(
+                key: const Key('session-header-create-goal'),
+                label: agentText(context, '设置 Goal', 'Set goal'),
+                icon: Icons.track_changes,
+                onTap: () {
+                  _sessionHeaderMenuController.close();
+                  unawaited(_sessionActivity.createGoal(
+                      this.context, _runGoalCommand));
+                },
+              );
+            },
+          ),
+        if (!_creatingSession)
+          _buildSessionHeaderActionTile(
+            key: const Key('session-header-resources-button'),
+            label: agentText(context, 'Skill 与 MCP', 'Skills and MCP'),
+            icon: Icons.tune,
+            onTap: () => _openSessionResources(inline: inlineInformation),
           ),
         _buildSessionHeaderActionTile(
           key: const Key('session-header-acceptance-button'),
@@ -2462,13 +3493,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     sessionId: _session.id)));
           },
         ),
-        if (showDesktopRailToggle) ...[
+        if (inlineInformation && !_creatingSession) ...[
           const SizedBox(height: AppSpacing.micro),
           _buildSessionHeaderActionTile(
             key: const Key('session-header-toggle-rail-button'),
             label: desktopRailCollapsed
-                ? 'Show session details'
-                : 'Hide session details',
+                ? agentText(context, '显示会话信息', 'Show session details')
+                : agentText(context, '隐藏会话信息', 'Hide session details'),
             icon: desktopRailCollapsed
                 ? Icons.info_outline_rounded
                 : Icons.remove_circle_outline_rounded,
@@ -2608,21 +3639,30 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required String? callModeUnavailableMessage,
     required ThemeData theme,
   }) {
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
+    final activityWidth =
+        _isMobilePlatform ? _desktopContentMaxWidth : _desktopComposerMaxWidth;
     return Column(
       children: [
-        _buildMobileSessionTopBar(
-          theme: theme,
-          callModeUnavailableMessage: callModeUnavailableMessage,
-        ),
-        _buildLiveTopBanners(approvalCardMaxHeight: approvalCardMaxHeight),
-        Expanded(
-          child: RepaintBoundary(
-            child: _buildConversationPane(),
+        if (!zenMode)
+          _buildMobileSessionTopBar(
+            theme: theme,
+            callModeUnavailableMessage: callModeUnavailableMessage,
           ),
+        _buildSessionConversationArea(
+          approvalCardMaxHeight,
+          activityWidth,
+          zenMode: zenMode,
         ),
-        if (_pendingApproval != null)
-          _buildComposerApprovalCard(approvalCardMaxHeight),
+        if (!zenMode && !_creatingSession)
+          SessionBackgroundTasks(
+            controller: _sessionActivity,
+            desktop: false,
+            maxWidth: activityWidth,
+          ),
+        if (_callModeEnabled) _buildCallBar(activityWidth),
         RepaintBoundary(
+          key: const ValueKey('session-composer-boundary'),
           child: KeyedSubtree(
             key: const ValueKey('session-composer'),
             child: _buildMessageComposer(
@@ -2640,7 +3680,52 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  void _openSessionResources({required bool inline}) {
+    _sessionHeaderMenuController.close();
+    if (inline) {
+      setState(() => _resourcePanelOpen = !_resourcePanelOpen);
+      return;
+    }
+    final session = _session;
+    final client = _client;
+    Navigator.of(context).push<void>(MaterialPageRoute(builder: (pageContext) {
+      void close() => Navigator.of(pageContext).pop();
+      return Scaffold(
+        appBar: AppBar(
+            title: Text(agentText(pageContext, '会话资源', 'Session resources'))),
+        body: AgentResourcePolicyEditor(
+            client: client, session: session, onCancel: close, onSaved: close),
+      );
+    }));
+  }
+
+  Widget _buildResourceRail() {
+    void close() => setState(() => _resourcePanelOpen = false);
+    return SizedBox(
+        width: 400,
+        child: Material(
+          child: Column(children: [
+            ListTile(
+                title: Text(agentText(context, '会话资源', 'Session resources')),
+                trailing: IconButton(
+                    onPressed: close,
+                    icon: const Icon(Icons.close),
+                    tooltip: agentText(context, '关闭', 'Close'))),
+            const Divider(height: 1),
+            Expanded(
+                child: AgentResourcePolicyEditor(
+              key: ValueKey((_session.id, _session.profileId)),
+              client: _client,
+              session: _session,
+              onCancel: close,
+              onSaved: close,
+            )),
+          ]),
+        ));
+  }
+
   Widget _buildDesktopBody({
+    required bool showDesktopRail,
     required double approvalCardMaxHeight,
     required bool canCancelReply,
     required bool hasActiveTurn,
@@ -2651,9 +3736,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required String? callModeUnavailableMessage,
     required ThemeData theme,
   }) {
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
     final brightness = Theme.of(context).brightness;
-    final showDesktopRail = AppResponsiveLayout.isWideDesktopWidth(
-        MediaQuery.sizeOf(context).width);
     final desktopRailCollapsed =
         appSettingsController.settings.desktopSessionRailCollapsed;
     return Row(
@@ -2662,20 +3746,26 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         Expanded(
           child: Column(
             children: [
-              _buildDesktopSessionTopBar(
-                theme: theme,
-                callModeUnavailableMessage: callModeUnavailableMessage,
-              ),
-              _buildLiveTopBanners(
-                  approvalCardMaxHeight: approvalCardMaxHeight),
-              Expanded(
-                child: RepaintBoundary(
-                  child: _buildConversationPane(),
+              if (!zenMode)
+                _buildDesktopSessionTopBar(
+                  theme: theme,
+                  callModeUnavailableMessage: callModeUnavailableMessage,
+                  showInlineInformation: showDesktopRail,
                 ),
+              _buildSessionConversationArea(
+                approvalCardMaxHeight,
+                _desktopComposerMaxWidth,
+                zenMode: zenMode,
               ),
-              if (_pendingApproval != null)
-                _buildComposerApprovalCard(approvalCardMaxHeight),
+              if (!zenMode && !_creatingSession)
+                SessionBackgroundTasks(
+                  controller: _sessionActivity,
+                  desktop: true,
+                  maxWidth: _desktopComposerMaxWidth,
+                ),
+              if (_callModeEnabled) _buildCallBar(_desktopComposerMaxWidth),
               RepaintBoundary(
+                key: const ValueKey('session-composer-boundary'),
                 child: KeyedSubtree(
                   key: const ValueKey('session-composer'),
                   child: _buildMessageComposer(
@@ -2693,60 +3783,80 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             ],
           ),
         ),
-        if (showDesktopRail && !desktopRailCollapsed)
-          _buildDesktopRailShell(
-            approvalCardMaxHeight: approvalCardMaxHeight,
-            brightness: brightness,
-          ),
+        if (!zenMode && showDesktopRail && _resourcePanelOpen)
+          _buildResourceRail()
+        else if (!zenMode && showDesktopRail && !desktopRailCollapsed)
+          _buildDesktopRailShell(brightness),
       ],
     );
   }
 
-  Widget _buildDesktopRailShell({
-    required double approvalCardMaxHeight,
-    required Brightness brightness,
-  }) {
-    final outline = AppColors.outlineFor(brightness);
-    final iconButtonStyle = IconButton.styleFrom(
-      backgroundColor: Colors.transparent,
-      foregroundColor: AppColors.textSoftFor(brightness),
-      hoverColor: AppColors.textFor(brightness).withValues(alpha: 0.06),
-      focusColor: AppColors.textFor(brightness).withValues(alpha: 0.08),
-    );
-    return Container(
-      width: _desktopRailWidth,
-      decoration: BoxDecoration(
-        border: Border(left: BorderSide(color: outline)),
-      ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.block,
-          AppSpacing.compact,
-          AppSpacing.block,
-          AppSpacing.screenBottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildSessionConversationArea(
+      double approvalMaxHeight, double activityWidth,
+      {required bool zenMode}) {
+    return Expanded(
+      key: const ValueKey('session-conversation-area'),
+      child: LayoutBuilder(
+        builder: (context, constraints) => Column(
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                key: const Key('session-rail-collapse-button'),
-                tooltip: context.l10n.collapseSessionDetails,
-                style: iconButtonStyle,
-                onPressed: _toggleDesktopSessionRailCollapsed,
-                icon: const Icon(Icons.chevron_right_rounded),
+            ConstrainedBox(
+              constraints:
+                  BoxConstraints(maxHeight: constraints.maxHeight * .5),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Column(
+                  children: [
+                    if (!zenMode && !_creatingSession)
+                      SessionGoalCard(
+                        controller: _sessionActivity,
+                        maxWidth: activityWidth,
+                        showUnavailable: _session.agentId == 'codex',
+                        runGoalCommand:
+                            _canRunGoalCommand ? _runGoalCommand : null,
+                      ),
+                    if (!zenMode && !_creatingSession)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        child: Center(
+                          child: ConstrainedBox(
+                            constraints:
+                                BoxConstraints(maxWidth: activityWidth),
+                            child: ProjectRuntimeStatusStrip(
+                              key: const Key('session-project-runtime-status'),
+                              client: _client,
+                              projectId: _session.projectId,
+                              padding: const EdgeInsets.symmetric(vertical: 4),
+                              openProject: (id) => ProjectRuntimeScreen.open(
+                                  context, _client, id),
+                            ),
+                          ),
+                        ),
+                      ),
+                    _buildLiveTopBanners(),
+                  ],
+                ),
               ),
             ),
-            const SizedBox(height: AppSpacing.compact),
-            if (appSettingsController.settings.autoTaskAnalysisEnabled)
-              WorkspaceAgentPanel(
-                  client: _client,
-                  projectId: _session.projectId,
-                  sessionId: _session.id,
-                  revision: _session.updatedAt),
-            _buildDesktopRail(
-              approvalCardMaxHeight: approvalCardMaxHeight,
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) => Column(
+                  children: [
+                    Expanded(
+                        child:
+                            RepaintBoundary(child: _buildConversationPane())),
+                    if (_pendingApproval != null)
+                      _buildFittedComposerApprovalCard(
+                        approvalMaxHeight,
+                        constraints.maxHeight,
+                      )
+                    else if (!zenMode)
+                      _buildLiveExecutionStatus(
+                        maxWidth: activityWidth,
+                        availableHeight: constraints.maxHeight,
+                      ),
+                  ],
+                ),
+              ),
             ),
           ],
         ),
@@ -2754,66 +3864,371 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  List<Widget> _buildTopBanners({
-    required double approvalCardMaxHeight,
-    required bool showPendingApprovalInline,
-  }) {
-    final widgets = <Widget>[];
-    final domain = _domainController?.state;
-    final activeTurnId = domain?.session.activeTurnId;
-    final activeTurn =
-        domain?.turns.where((turn) => turn.id == activeTurnId).firstOrNull;
-    // The actionable approval card already explains why execution is paused.
-    if (activeTurn != null && _pendingApproval == null) {
-      widgets.add(SessionExecutionStatusCard(
-        key: ValueKey('execution-${activeTurn.id}'),
-        health: ExecutionHealth.forTurn(activeTurn),
-        onCheck: () async =>
-            await _domainController?.checkExecution(activeTurn.id) ?? false,
-        onStopAndContinue: () async {
-          final controller = _domainController;
-          if (controller == null || _cancellingReply) return;
-          final content = context.l10n.executionContinueMessage;
-          setState(() => _cancellingReply = true);
-          try {
-            await controller.stopAndContinue(activeTurn.id, content);
-          } finally {
-            if (mounted) setState(() => _cancellingReply = false);
-          }
-        },
-      ));
+  Widget _buildFittedComposerApprovalCard(double maxHeight, double available) {
+    const verticalChrome = AppSpacing.stack + 2 * AppSpacing.tileY + 2;
+    final availableInside = available - verticalChrome;
+    if (availableInside >= kMinInteractiveDimension) {
+      return _buildComposerApprovalCard(math.min(maxHeight, availableInside));
     }
-    if (_session.status == SessionStatus.failed) {
-      widgets.add(
-        _buildErrorBanner(
-          _resolveSessionErrorText(context.l10n),
-          dismissable: false,
-        ),
-      );
-    } else if (_shouldShowErrorBanner) {
-      widgets.add(_buildErrorBanner(_speechError!.trim()));
-    }
-    if (showPendingApprovalInline && _pendingApproval != null) {
-      widgets.add(_buildPendingApprovalCard(approvalCardMaxHeight));
-    }
-    return widgets;
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxHeight: available),
+      child: SingleChildScrollView(
+          primary: false, child: _buildComposerApprovalCard(maxHeight)),
+    );
   }
 
-  Widget _buildLiveTopBanners({required double approvalCardMaxHeight}) =>
-      ValueListenableBuilder<int>(
-        valueListenable: _conversationRevision,
-        builder: (context, _, child) => Column(
-          mainAxisSize: MainAxisSize.min,
-          children: _buildTopBanners(
-            approvalCardMaxHeight: approvalCardMaxHeight,
-            showPendingApprovalInline: false,
+  Widget _buildDesktopRailShell(
+    Brightness brightness, {
+    VoidCallback? dismiss,
+  }) {
+    return Container(
+      key: const Key('session-information-rail'),
+      width: _desktopRailWidth,
+      decoration: BoxDecoration(
+        color: AppColors.boardFor(brightness),
+        border: Border(
+          left: BorderSide(color: AppColors.outlineFor(brightness)),
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(left: 20, right: 6),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      agentText(context, '会话信息', 'Session information'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                  IconButton(
+                    key: const Key('session-rail-collapse-button'),
+                    tooltip: context.l10n.collapseSessionDetails,
+                    style: _headerIconButtonStyle(),
+                    onPressed: dismiss ?? _toggleDesktopSessionRailCollapsed,
+                    icon: const _SessionInformationIcon(close: true),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1),
+            Expanded(
+              child: dismiss == null
+                  ? _buildInformationPanel()
+                  : ValueListenableBuilder<int>(
+                      valueListenable: _informationRevision,
+                      builder: (_, __, ___) =>
+                          _buildInformationPanel(dismiss: dismiss),
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildInformationPanel({VoidCallback? dismiss}) {
+    final project = _client.peekProject(_session.projectId);
+    final legacy = _gitStatus;
+    final repositories = _information?.repositories ??
+        (_information == null && !_informationFailed && legacy != null
+            ? [
+                SessionRepository(
+                  name: project?.name ?? '.',
+                  path: '.',
+                  status: legacy,
+                ),
+              ]
+            : null);
+    return SessionInformationPanel(
+      latestTask: _creatingSession
+          ? null
+          : WorkspaceAgentPanel(
+              client: _client,
+              projectId: _session.projectId,
+              sessionId: _session.id,
+              revision: _session.updatedAt,
+              latestTaskOnly: true,
+            ),
+      files: _sessionMarkdownPaths,
+      pluginSections: _information?.overviewSections ?? const [],
+      repositories: repositories,
+      loading: _informationLoading,
+      failed: _informationFailed,
+      onRetry: _loadSessionInformation,
+      onOpenFile: (path) {
+        dismiss?.call();
+        unawaited(_openSessionDocument(path));
+      },
+      onSecondaryTapFile: _showSessionFileLinkMenu,
+      onOpenFiles: () {
+        dismiss?.call();
+        unawaited(_showSessionDocuments());
+      },
+      onOpenPluginFiles: (section) {
+        final title = omniPluginOverviewTitle(
+          context,
+          section.pluginId,
+          section.title,
+          section.defaultTitle,
+        );
+        dismiss?.call();
+        unawaited(_showSessionDocuments(files: section.files, title: title));
+      },
+    );
+  }
+
+  Future<void> _showDesktopInformation() async {
+    unawaited(_loadSessionInformation());
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) {
+        return Align(
+          alignment: Alignment.centerRight,
+          child: SizedBox(
+            height: double.infinity,
+            child: _buildDesktopRailShell(
+              Theme.of(dialogContext).brightness,
+              dismiss: () => Navigator.of(dialogContext).pop(),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showSessionInformation() async {
+    unawaited(_loadSessionInformation());
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => Scaffold(
+          appBar: AppBar(
+            title: Text(agentText(routeContext, '会话信息', 'Session information')),
+          ),
+          body: SafeArea(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _informationRevision,
+              builder: (_, __, ___) => _buildInformationPanel(
+                dismiss: () => Navigator.of(routeContext).pop(),
+              ),
+            ),
           ),
         ),
+      ),
+    );
+  }
+
+  Future<void> _showSessionDocuments(
+      {List<String>? files, String? title}) async {
+    final sessionId = _session.id;
+    final paths = files ?? _sessionChangedPaths;
+    final path = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => SimpleDialog(
+        title: Text(title ?? agentText(dialogContext, '会话文件', 'Session files')),
+        children: [
+          for (final path in paths)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              child: SessionDocumentLink(
+                path: path,
+                onTap: () => Navigator.of(dialogContext).pop(path),
+                onSecondaryTap: (position) =>
+                    _showSessionFileLinkMenu(path, position),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (mounted && sessionId == _session.id && path != null) {
+      await _openSessionDocument(path);
+    }
+  }
+
+  Future<void> _openSessionDocument(String path) async {
+    final projectId = _session.projectId;
+    final sessionId = _session.id;
+    var root = _client.peekProject(projectId)?.rootPath;
+    if (root == null) {
+      try {
+        root = (await _client.getProject(projectId)).rootPath;
+      } catch (_) {
+        // A relative path can still be resolved by the session's Bridge endpoint.
+      }
+    }
+    if (!mounted ||
+        sessionId != _session.id ||
+        projectId != _session.projectId) {
+      return;
+    }
+    await _showFilePreview(
+      _sessionFilePath(path, root),
+      followLink: false,
+      initialFragment: '',
+    );
+  }
+
+  Future<void> _forkOccupiedSession() async {
+    if (_forkingSession) return;
+    final source = _session.id;
+    setState(() => _forkingSession = true);
+    try {
+      if (_controller.text.isNotEmpty || _controller.attachments.isNotEmpty) {
+        await _saveComposerDraft(force: true);
+      }
+      if (!mounted || _session.id != source) return;
+      final session = await _client.forkCodexSession(source);
+      if (mounted && _session.id == source) _openRecentSession(session);
+    } catch (error) {
+      if (mounted && _session.id == source) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(context.l10n.sessionForkFailed('$error'))),
+        );
+      }
+    } finally {
+      if (mounted && _session.id == source) {
+        setState(() => _forkingSession = false);
+      }
+    }
+  }
+
+  DomainTurn? _activeTurnForExecutionStatus(DomainSessionState? domain) {
+    final activeTurnId = domain?.session.activeTurnId;
+    if (activeTurnId == null || _pendingApproval != null) return null;
+    final turn =
+        domain?.turns.where((turn) => turn.id == activeTurnId).firstOrNull;
+    if (turn == null ||
+        (turn.status != DomainTurnStatus.accepted &&
+            turn.status != DomainTurnStatus.running) ||
+        turn.execution?.phase == ExecutionPhase.awaitingApproval) {
+      return null;
+    }
+    final hasPendingQuestion = turn.segments.any(
+      (segment) => segment.activities.any(
+        (activity) =>
+            activity.kind == DomainActivityKind.question &&
+            activity.state == DomainEntityState.pending &&
+            activity.payload['answer_pending'] == null,
+      ),
+    );
+    return hasPendingQuestion ? null : turn;
+  }
+
+  Widget _buildLiveExecutionStatus({
+    required double maxWidth,
+    required double availableHeight,
+  }) =>
+      ValueListenableBuilder<int>(
+        valueListenable: _conversationRevision,
+        builder: (context, _, child) {
+          final controller = _domainController;
+          final domain = controller?.state;
+          final turn = _activeTurnForExecutionStatus(domain);
+          if (controller == null || turn == null)
+            return const SizedBox.shrink();
+          final health = ExecutionHealth.forTurn(turn);
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.block),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: maxWidth,
+                  maxHeight:
+                      math.max(0, availableHeight - kMinInteractiveDimension),
+                ),
+                child: SingleChildScrollView(
+                  primary: false,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SizedBox(
+                      width: 358,
+                      child: SessionExecutionStatusCard(
+                        key: ValueKey((controller, turn.id)),
+                        health: health,
+                        showOnDemand: _requestedExecutionDetails ==
+                            (
+                              turnId: turn.id,
+                              progressAt: health.lastProgressAt
+                            ),
+                        onDismiss: () {
+                          if (_requestedExecutionDetails != null) {
+                            setState(() => _requestedExecutionDetails = null);
+                          }
+                        },
+                        onCheck: () => controller.checkExecution(turn.id),
+                        onStopAndContinue: domain
+                                    ?.supportsDurableCancellation ==
+                                true
+                            ? null
+                            : () async {
+                                if (_cancellingReply) return;
+                                final content =
+                                    context.l10n.executionContinueMessage;
+                                setState(() => _cancellingReply = true);
+                                try {
+                                  await controller.stopAndContinue(
+                                      turn.id, content);
+                                } finally {
+                                  if (mounted) {
+                                    setState(() => _cancellingReply = false);
+                                  }
+                                }
+                              },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      );
+
+  Widget _buildLiveTopBanners() => ValueListenableBuilder<int>(
+        valueListenable: _conversationRevision,
+        builder: (context, _, child) {
+          if (_session.status == SessionStatus.failed &&
+              !_messages.any((message) => message.failedTurnId != null)) {
+            return _buildErrorBanner(
+              _resolveSessionErrorText(context.l10n),
+              dismissable: false,
+            );
+          }
+          return _shouldShowErrorBanner
+              ? _buildErrorBanner(_speechError!.trim())
+              : const SizedBox.shrink();
+        },
       );
 
   Widget _buildConversationPane() => ValueListenableBuilder<int>(
       valueListenable: _conversationRevision,
       builder: (context, _, child) {
+        if (_sessionCreationError case final error?) {
+          return Center(
+            child: Padding(
+              padding: AppSpacing.blockPadding,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(context.l10n.createSessionFailed(error),
+                      textAlign: TextAlign.center),
+                  TextButton(
+                    onPressed: () {
+                      if (_sessionCreationError != null) {
+                        unawaited(_createSessionAndHydrate());
+                      }
+                    },
+                    child: Text(context.l10n.retry),
+                  ),
+                ],
+              ),
+            ),
+          );
+        }
         final turns = _turns;
         _pruneViewportAnchorKeys(turns);
         return _SessionConversationPane(
@@ -2865,114 +4280,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildDesktopRail({
-    required double approvalCardMaxHeight,
-  }) {
-    final project = _client.peekProject(_session.projectId);
-    return _SessionDesktopRail(
-      session: _session,
-      project: project,
-      gitStatus: _gitStatus,
-      gitStatusLabel: _gitStatusLabel,
-      pendingApproval: null,
-      sessionIdCopied: _sessionIdCopied,
-      approvalCardMaxHeight: approvalCardMaxHeight,
-      statusLabel: _sessionStatusLabel(context.l10n),
-      statusSummary: _desktopStatusSummary(context.l10n),
-      statusColor: _sessionStatusColor(Theme.of(context).brightness),
-      providerSummaryLabel: _providerSummaryLabel(context.l10n),
-      reasoningLabel: _overrideReasoningEffort == null
-          ? context.l10n.reasoningEffortDefault
-          : _reasoningEffortLabel(_overrideReasoningEffort!),
-      updatedAtLabel: _formatSessionUpdatedAt(_session.updatedAt),
-      projectPathSummaryBuilder: _projectPathSummary,
-      agentLabel: _client.agentLabelFor(_session.agentId),
-      onCopySessionId: _copySessionId,
-      onEditProjectAiApprovalPrompt: () => showProjectAiApprovalPromptDialog(
-        context,
-        client: _client,
-        projectId: _session.projectId,
-      ),
-      approvalCardBuilder: (maxHeight) => _buildPendingApprovalCard(
-        maxHeight,
-        margin: EdgeInsets.zero,
-      ),
-    );
-  }
-
-  String _desktopStatusSummary(AppLocalizations l10n) {
-    if (_session.status == SessionStatus.failed) {
-      return _resolveSessionErrorText(l10n);
-    }
-    if (_pendingApproval != null ||
-        _session.status == SessionStatus.awaitingApproval) {
-      return l10n.waitingApprovalProcessing;
-    }
-    return switch (_session.status) {
-      SessionStatus.running => l10n.callModeWorking,
-      SessionStatus.waiting => 'Waiting for a reply from the bridge.',
-      SessionStatus.interrupted => 'The last turn was interrupted.',
-      SessionStatus.idle => 'Ready for the next message.',
-      SessionStatus.failed => _resolveSessionErrorText(l10n),
-      SessionStatus.awaitingApproval => l10n.waitingApprovalProcessing,
-    };
-  }
-
-  String _formatSessionUpdatedAt(DateTime value) {
-    final local = value.toLocal();
-    String pad(int number) => number.toString().padLeft(2, '0');
-    return '${local.year}-${pad(local.month)}-${pad(local.day)} '
-        '${pad(local.hour)}:${pad(local.minute)}';
-  }
-
-  String _sessionStatusLabel(AppLocalizations l10n) {
-    return switch (_session.status) {
-      SessionStatus.idle => l10n.sessionStatusIdle,
-      SessionStatus.running => l10n.sessionStatusRunning,
-      SessionStatus.awaitingApproval => l10n.sessionStatusAwaitingApproval,
-      SessionStatus.interrupted => l10n.sessionStatusInterrupted,
-      SessionStatus.waiting => l10n.sessionStatusWaiting,
-      SessionStatus.failed => l10n.sessionStatusFailed,
-    };
-  }
-
-  Color _sessionStatusColor(Brightness brightness) {
-    return switch (_session.status) {
-      SessionStatus.idle => AppColors.primaryFor(brightness),
-      SessionStatus.running => AppColors.primaryFor(brightness),
-      SessionStatus.awaitingApproval => AppColors.warningTextFor(brightness),
-      SessionStatus.interrupted => AppColors.warningTextFor(brightness),
-      SessionStatus.waiting => AppColors.mutedFor(brightness),
-      SessionStatus.failed => AppColors.errorTextFor(brightness),
-    };
-  }
-
-  String _providerSummaryLabel(AppLocalizations l10n) {
-    if (_overrideProviderId == null) {
-      return l10n.providerDefault;
-    }
-    if (isAutoProviderId(_overrideProviderId)) {
-      return l10n.providerAuto;
-    }
-    final providerName = _providers
-        .where((provider) => provider.id == _overrideProviderId)
-        .map((provider) => provider.name)
-        .firstOrNull;
-    return providerName ?? _overrideProviderId!;
-  }
-
-  String _projectPathSummary(String rootPath) {
-    final normalized = rootPath.trim();
-    if (normalized.isEmpty) {
-      return rootPath;
-    }
-    final segments = normalized.split(RegExp(r'[\\/]'));
-    if (segments.length <= 3) {
-      return normalized;
-    }
-    return '.../${segments.sublist(segments.length - 3).join('/')}';
-  }
-
   Widget _buildMessageComposer({
     required bool canCancelReply,
     required bool hasActiveTurn,
@@ -2984,7 +4291,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final theme = Theme.of(context);
     final brightness = theme.brightness;
     final deepSurface = AppColors.panelDeepFor(brightness);
-    final outline = AppColors.outlineFor(brightness);
     final outlineStrong = AppColors.outlineStrongFor(brightness);
     final bottomPadding =
         _isMobilePlatform ? AppSpacing.compact : AppSpacing.block;
@@ -2997,8 +4303,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         AppSpacing.block,
         bottomPadding,
       ),
-      decoration:
-          BoxDecoration(border: Border(top: BorderSide(color: outline))),
       child: Center(
         child: ConstrainedBox(
           constraints: BoxConstraints(
@@ -3046,6 +4350,110 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
+  Widget _buildTerminalComposerHeader() {
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final border = AppColors.warningBorderFor(brightness);
+    final accent = AppColors.warningTextFor(brightness);
+    final l10n = context.l10n;
+    final status = Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: border.withValues(alpha: 0.18),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+          ),
+          child: Icon(Icons.terminal_rounded, size: 18, color: accent),
+        ),
+        const SizedBox(width: AppSpacing.fieldGap),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.sessionTerminalBusy,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: accent,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.textStack),
+                Text(
+                  l10n.sessionTerminalBusyDetail,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.textSoftFor(brightness),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+    final fork = _domainController?.state?.supportsCodexFork == true
+        ? OutlinedButton.icon(
+            key: const Key('session-terminal-fork'),
+            onPressed: _forkingSession ? null : _forkOccupiedSession,
+            style: OutlinedButton.styleFrom(
+              foregroundColor: accent,
+              side: BorderSide(color: border),
+              minimumSize: const Size(0, 40),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.tileX),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
+              ),
+            ),
+            icon: _forkingSession
+                ? SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: accent,
+                    ),
+                  )
+                : const Icon(Icons.call_split_rounded, size: 16),
+            label: Text(l10n.sessionFork),
+          )
+        : null;
+
+    return Container(
+      key: const Key('session-terminal-composer-header'),
+      padding: AppSpacing.tilePadding,
+      decoration: BoxDecoration(
+        color: AppColors.warningSurfaceFor(brightness),
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(AppSpacing.radiusPanel - AppSpacing.hairline),
+        ),
+        border: Border(bottom: BorderSide(color: border)),
+      ),
+      child: fork == null
+          ? status
+          : LayoutBuilder(builder: (context, constraints) {
+              final largeText = MediaQuery.textScalerOf(context).scale(14) > 21;
+              if (constraints.maxWidth < 280 || largeText) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    status,
+                    const SizedBox(height: AppSpacing.micro),
+                    Align(
+                        alignment: AlignmentDirectional.centerEnd, child: fork),
+                  ],
+                );
+              }
+              return Row(children: [
+                Expanded(child: status),
+                const SizedBox(width: AppSpacing.stack),
+                fork,
+              ]);
+            }),
+    );
+  }
+
   Widget _buildIdleComposer({
     required bool isSessionBusy,
     required bool isWaitingForBridgeReply,
@@ -3073,17 +4481,27 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final holdToTalkDisabled =
         isSessionBusy || (_voiceInputStarting && !_voiceHoldActive);
     const collapsedComposerHeight = 48.0;
-    final hasSendableDraft =
-        _controller.text.trim().isNotEmpty || _pendingAttachments.isNotEmpty;
+    final hasSendableDraft = _controller.text.trim().isNotEmpty ||
+        _controller.attachments.isNotEmpty;
+    final domain = _domainController?.state;
+    final activeTurnId = domain?.session.activeTurnId;
+    final canAddToCurrentTurn = _client.sessionOutbox != null &&
+        domain?.supportsDurableSteering == true &&
+        domain?.agUiCursor != null &&
+        _pendingApproval == null &&
+        activeTurnId != null &&
+        domain!.turns.any((turn) =>
+            turn.id == activeTurnId && turn.status == DomainTurnStatus.running);
     final showVoiceButton = !hasSendableDraft || _composerDraftFromVoice;
-    final showExpandedComposer = !_voiceComposerMode &&
-        (isDesktopPlatform ||
-            _composerHasInteractiveFocus ||
-            hasSendableDraft ||
-            _pendingAttachments.isNotEmpty ||
-            _voiceInputStarting ||
-            _isListening ||
-            _voiceHoldActive);
+    final showExpandedComposer = _terminalBusy ||
+        (!_voiceComposerMode &&
+            (isDesktopPlatform ||
+                _composerHasInteractiveFocus ||
+                hasSendableDraft ||
+                _controller.attachments.isNotEmpty ||
+                _voiceInputStarting ||
+                _isListening ||
+                _voiceHoldActive));
     final holdStatusLabel = _voiceInputStarting && !_speechReady
         ? context.l10n.callModePreparingListening
         : _voiceHoldActive
@@ -3163,7 +4581,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       ),
     );
     final actionButtons = <Widget>[
-      if (hasActiveTurn) ...[
+      if (hasActiveTurn && !_terminalBusy) ...[
         FocusTraversalOrder(
           order: const NumericFocusOrder(1),
           child: _buildComposerActionIconButton(
@@ -3183,7 +4601,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               shape: const CircleBorder(),
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
-            icon: _cancellingReply
+            icon: _cancellingReply || _nativeStopPending
                 ? const SizedBox(
                     width: 16,
                     height: 16,
@@ -3216,8 +4634,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       ),
       if (showVoiceButton) ...[
         const SizedBox(width: AppSpacing.micro),
-        voiceButton,
+        if (!_callModeEnabled) voiceButton,
       ],
+      if (hasSendableDraft && canAddToCurrentTurn)
+        IconButton(
+          key: const ValueKey('session-steer-button'),
+          tooltip: context.l10n.sendToCurrentTurn,
+          style: MessageComposer.actionStyle(context),
+          icon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 20),
+          onPressed: isSessionBusy
+              ? null
+              : () => unawaited(_sendTextMessage(steerTurnId: activeTurnId)),
+        ),
       if (hasSendableDraft)
         Padding(
           padding: const EdgeInsetsDirectional.only(start: 2),
@@ -3227,7 +4655,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               focusNode: _sendButtonFocusNode,
               buttonKey: const Key('session-send-button'),
               tooltip: context.l10n.send,
-              onPressed: isSessionBusy ? null : _sendTextMessage,
+              onPressed:
+                  isSessionBusy || _creatingSession ? null : _sendTextMessage,
               style: MessageComposer.actionStyle(context, primary: true),
               icon: const Icon(
                 Icons.send_rounded,
@@ -3266,30 +4695,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         focusNode: _messageInputFocusNode,
         enabled: !isSessionBusy,
         expanded: showExpandedComposer,
+        header: _terminalBusy ? _buildTerminalComposerHeader() : null,
         keyboardType: _isMobilePlatform ? TextInputType.multiline : null,
         textInputAction: _isMobilePlatform ? TextInputAction.newline : null,
-        hintText: _isListening
-            ? context.l10n.voiceInputInProgress
-            : context.l10n.messageInputHint,
+        hintText: _terminalBusy
+            ? ''
+            : _isListening
+                ? context.l10n.voiceInputInProgress
+                : context.l10n.messageInputHint,
         surfaceColor: deepSurface,
-        borderColor: inputBorderColor,
+        borderColor: _terminalBusy
+            ? AppColors.warningBorderFor(brightness)
+            : inputBorderColor,
         settings: sessionSettingButtons,
         actions: actionButtons,
+        onPaste: _terminalBusy ? null : () => unawaited(_handlePasteShortcut()),
         inputWrapper: (input) => KeyedSubtree(
           key: _composerTextFieldKey,
-          child: CallbackShortcuts(
-            bindings: {
-              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
-                  () => unawaited(_handlePasteShortcut()),
-              const SingleActivator(LogicalKeyboardKey.keyV, meta: true): () =>
-                  unawaited(_handlePasteShortcut()),
-            },
-            child: Focus(onKeyEvent: _handleMessageInputKeyEvent, child: input),
-          ),
+          child: Focus(onKeyEvent: _handleMessageInputKeyEvent, child: input),
         ),
       ),
     );
-    final composerContent = _voiceComposerMode
+    final composerContent = _voiceComposerMode && !_terminalBusy
         ? _buildHoldToTalkControl(
             disabled: holdToTalkDisabled,
             deepSurface: deepSurface,
@@ -3301,20 +4728,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       key: const Key('session-message-composer'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (_pendingAttachments.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.compact),
-            child: _buildPendingAttachmentStrip(
-              deepSurface: deepSurface,
-              outlineStrong: outlineStrong,
-            ),
-          ),
+        if (_controller.attachments.isNotEmpty) _buildDraftAttachmentPreviews(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             if (showExpandedComposer)
               const SizedBox.shrink()
-            else
+            else if (!_callModeEnabled)
               voiceModeButton,
             SizedBox(width: showExpandedComposer ? 0 : AppSpacing.compact),
             Expanded(child: composerContent),
@@ -3405,6 +4825,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         onSectionChanged: (value) =>
             setState(() => _composerSettingsPanelSection = value),
         sections: [
+          section(
+              _ComposerSettingsPanelSection.agent,
+              agentText(context, 'Agent', 'Agent'),
+              'session-agent-settings-button'),
           if (_session.agentId == 'codex')
             section(_ComposerSettingsPanelSection.profile, 'Profile',
                 'session-profile-settings-button'),
@@ -3426,6 +4850,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _ComposerSettingsPanelSection section) {
     final l10n = context.l10n;
     final children = switch (section) {
+      _ComposerSettingsPanelSection.agent => <Widget>[
+          SessionAgentOptions(
+            key: const Key('session-agent-options'),
+            client: _client,
+            currentAgentId: _session.agentId,
+            onAgentSelected: _startSessionWithAgent,
+          ),
+        ],
       _ComposerSettingsPanelSection.profile => <Widget>[
           ..._profiles.map((profile) => _buildComposerOptionTile(
                 key: Key('session-profile-option-${profile.id}'),
@@ -3493,124 +4925,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         : _buildComposerOptionsPanel(children: children);
   }
 
-  Widget _buildPendingAttachmentStrip({
-    required Color deepSurface,
-    required Color outlineStrong,
-  }) {
-    final brightness = Theme.of(context).brightness;
-    return SizedBox(
-      height: 100,
-      child: ListView.separated(
-        key: const Key('session-pending-image-strip'),
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.only(top: 6, right: 6),
-        itemCount: _pendingAttachments.length,
-        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.compact),
-        itemBuilder: (context, index) {
-          final attachment = _pendingAttachments[index];
-          return Container(
-            key: ValueKey('session-pending-image-$index'),
-            width: 136,
-            decoration: BoxDecoration(
-              color: deepSurface,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
-              border: Border.all(color: outlineStrong),
-            ),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Positioned.fill(
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
-                    child: attachment.isImage
-                        ? Image.file(
-                            File(attachment.path),
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, __, ___) => Container(
-                              color: AppColors.panelFor(brightness),
-                              alignment: Alignment.center,
-                              child: Icon(
-                                Icons.broken_image_outlined,
-                                color: AppColors.mutedFor(brightness),
-                                size: 20,
-                              ),
-                            ),
-                          )
-                        : Container(
-                            color: AppColors.panelFor(brightness),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.compact,
-                              vertical: AppSpacing.compact,
-                            ),
-                            alignment: Alignment.center,
-                            child: Text(
-                              attachment.fileName,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .labelMedium
-                                  ?.copyWith(
-                                    color: AppColors.textFor(brightness),
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ),
-                  ),
-                ),
-                Positioned(
-                  top: -6,
-                  right: -6,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceFor(brightness).withValues(
-                        alpha: 0.92,
-                      ),
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: AppColors.outlineStrongFor(brightness),
-                      ),
-                    ),
-                    child: IconButton(
-                      key: ValueKey('session-remove-pending-image-$index'),
-                      tooltip: context.l10n.close,
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints.tightFor(
-                        width: 28,
-                        height: 28,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: () => _removePendingAttachmentAt(index),
-                      icon: Icon(
-                        Icons.close_rounded,
-                        size: 16,
-                        color: AppColors.textFor(brightness),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
   Future<void> _pickAttachments() async {
     setState(() {
       _speechError = null;
       _pickingAttachments = true;
     });
     try {
-      final pickedPaths = widget.pickImages != null
-          ? await widget.pickImages!()
-          : await _pickAttachmentsWithSelector();
-      if (!mounted || pickedPaths.isEmpty) {
+      final attachments = widget.pickImages != null
+          ? (await widget.pickImages!()).map(ComposerAttachment.local).toList()
+          : await pickComposerAttachments(context.l10n.files);
+      if (!mounted || attachments.isEmpty) {
         return;
       }
-      _addPendingAttachmentPaths(pickedPaths);
+      _addPendingAttachments(attachments);
     } catch (error) {
       if (!mounted) {
         return;
@@ -3627,32 +4954,166 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
   }
 
-  Future<List<String>> _pickAttachmentsWithSelector() async {
-    final files = await openFiles(
-      acceptedTypeGroups: [
-        XTypeGroup(
-          label: context.l10n.files,
+  void _addPendingAttachments(List<ComposerAttachment> attachments) {
+    if (_terminalBusy) return;
+    for (final attachment in attachments) {
+      _controller.addAttachment(attachment);
+    }
+  }
+
+  Widget _buildDraftAttachmentPreviews() {
+    final brightness = Theme.of(context).brightness;
+    final draftAttachments = _controller.attachments;
+    return SizedBox(
+      height: 100,
+      child: ListView.separated(
+        key: const ValueKey('session-pending-image-strip'),
+        padding: const EdgeInsets.only(bottom: AppSpacing.compact),
+        scrollDirection: Axis.horizontal,
+        itemCount: draftAttachments.length,
+        separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.compact),
+        itemBuilder: (context, index) {
+          final attachment = draftAttachments[index];
+          final local = attachment.local;
+          final image = local?.isImage == true
+              ? (local?.persistedBytes != null
+                  ? MemoryImage(local!.persistedBytes!)
+                  : kIsWeb
+                      ? NetworkImage(local!.path) as ImageProvider
+                      : FileImage(File(local!.path)))
+              : null;
+          final uploaded = attachment.uploaded;
+          final remoteImage = local == null && uploaded?.kind == 'image'
+              ? MessageImageReference.tryParse(uploaded!.url)
+              : null;
+          return Material(
+            key: ValueKey('session-pending-image-$index'),
+            color: AppColors.panelFor(brightness),
+            borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () => unawaited(_openDraftAttachment(attachment)),
+              child: SizedBox(
+                width: 136,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (image != null)
+                      Image(
+                        image: image,
+                        fit: BoxFit.cover,
+                        errorBuilder: (_, __, ___) => const Center(
+                            child: Icon(Icons.broken_image_outlined)),
+                      )
+                    else if (remoteImage != null)
+                      _buildUserImageCard(
+                        remoteImage,
+                        messageId: 'draft-${attachment.id}',
+                        imageReferences: [remoteImage],
+                        imageIndex: 0,
+                        textColor: AppColors.textFor(brightness),
+                        uploadClaim: attachment.uploadClaim,
+                      )
+                    else
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(10, 6, 10, 22),
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: Text(attachment.fileName,
+                              maxLines: 2, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    PositionedDirectional(
+                      start: 6,
+                      bottom: 6,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceFor(brightness),
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 5),
+                          child: Text(attachment.label),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _openDraftAttachment(DraftAttachment attachment) async {
+    final local = attachment.local;
+    if (local == null) {
+      if (attachment.uploaded case final uploaded?) {
+        await _openUploadedAttachment(uploaded, claim: attachment.uploadClaim);
+      }
+      return;
+    }
+    if (local.isImage) {
+      final bytes = await local.file.readAsBytes();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (_) => Dialog(
+          child: InteractiveViewer(child: Image.memory(bytes)),
+        ),
+      );
+    } else if (!kIsWeb) {
+      var path = local.path;
+      if (local.persistedBytes case final bytes?) {
+        final directory = await (await getTemporaryDirectory())
+            .createTemp('omni-draft-preview-');
+        final name = ComposerAttachment.fileNameForPath(local.fileName);
+        final file = File(
+            '${directory.path}/${name.isEmpty || name == '.' || name == '..' ? 'attachment' : name}');
+        await file.writeAsBytes(bytes, flush: true);
+        path = file.path;
+      }
+      await launchUrl(Uri.file(path), mode: LaunchMode.externalApplication);
+    } else {
+      await launchUrl(Uri.parse(local.path));
+    }
+  }
+
+  Future<void> _showDraftAttachmentMenu(
+      BuildContext anchor, DraftAttachment attachment) async {
+    final remove = await _showAttachmentReferenceMenu(anchor,
+        previewLabel: attachment.local?.isImage == true ||
+                attachment.uploaded?.kind == 'image'
+            ? context.l10n.previewImage
+            : attachment.fileName);
+    if (!mounted || _uploadingAttachments) return;
+    if (remove == true) {
+      _controller.removeAttachment(attachment);
+    } else if (remove == false) {
+      await _openDraftAttachment(attachment);
+    }
+  }
+
+  Future<bool?> _showAttachmentReferenceMenu(BuildContext anchor,
+      {String? previewLabel}) async {
+    final button = anchor.findRenderObject();
+    final overlay = Overlay.of(context).context.findRenderObject();
+    if (button is! RenderBox || overlay is! RenderBox) return null;
+    final topLeft = button.localToGlobal(Offset.zero, ancestor: overlay);
+    return showMenu<bool>(
+      context: context,
+      position: RelativeRect.fromSize(topLeft & button.size, overlay.size),
+      items: [
+        if (previewLabel != null)
+          PopupMenuItem(value: false, child: Text(previewLabel)),
+        PopupMenuItem(
+          value: true,
+          child: Text(context.l10n.sessionRemoveAttachment),
         ),
       ],
     );
-    return files.map((file) => file.path).whereType<String>().toList();
-  }
-
-  void _removePendingAttachmentAt(int index) {
-    setState(() {
-      _pendingAttachments.removeAt(index);
-    });
-  }
-
-  void _addPendingAttachmentPaths(List<String> paths) {
-    setState(() {
-      for (final path in paths) {
-        final attachment = _PendingAttachment.local(path);
-        if (!_pendingAttachments.any((item) => item.path == path)) {
-          _pendingAttachments.add(attachment);
-        }
-      }
-    });
   }
 
   void _toggleVoiceComposerMode() {
@@ -3825,100 +5286,75 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     );
   }
 
-  Widget _buildCallModeScaffold(BuildContext context) {
+  Widget _buildCallBar(double maxWidth) {
     final l10n = context.l10n;
-    final showVoiceInputStarting = _showVoiceInputStartingAsPrimary;
-    final failedError = _session.status == SessionStatus.failed
-        ? _resolveSessionErrorText(l10n)
-        : null;
-    final speechError = failedError ?? _speechError?.trim();
-    final liveTranscript = _recognizedSpeech.trim().isNotEmpty
-        ? _recognizedSpeech.trim()
-        : _controller.text.trim();
-    final spokenReplyPreview = _previewText(_callModeSpokenReplyText);
-    final spokenReplyText = _callModeSpokenReplyText?.trim();
-    final showingSpokenReplyMarkdown =
-        spokenReplyText != null && spokenReplyText.isNotEmpty;
-    final statusLine = _callModeStatusLine(l10n);
-    final realtimeHint = _callModeRealtimeHint(l10n);
-    final rawSubtitle = showVoiceInputStarting
-        ? l10n.callModePreparingListening
-        : showingSpokenReplyMarkdown
-            ? spokenReplyText
-            : liveTranscript.isNotEmpty
-                ? liveTranscript
-                : _session.status == SessionStatus.running
-                    ? l10n.callModeWorking
-                    : (spokenReplyPreview.isNotEmpty
-                        ? spokenReplyPreview
-                        : _callModeIdleSubtitle(l10n));
-    final subtitle = liveTranscript.isNotEmpty
-        ? _callModeRejectedTranscriptLabel(l10n, rawSubtitle)
-        : rawSubtitle;
-    return SessionCallModeView(
-      voiceChatTitle: l10n.voiceChatTitle,
-      statusText: statusLine,
-      bodyText: subtitle,
-      bodyTextMarkdown: showingSpokenReplyMarkdown,
-      bodyTextMuted: _recognizedSpeechPendingSpeakerVerification ||
-          _recognizedSpeechRejectedSpeaker ||
-          _recognizedSpeechRejectedWakeWord ||
-          _recognizedSpeechRejectedOther,
-      realtimeHintLabel: realtimeHint?.label,
-      realtimeHintDetail: realtimeHint?.detail,
-      bannerText:
-          speechError == null || speechError.isEmpty ? null : speechError,
-      statusIsError: (speechError != null && speechError.isNotEmpty) ||
-          _session.status == SessionStatus.failed,
-      subtitlesVisible: _callModeSubtitlesVisible,
-      subtitleToggleTooltip: _callModeSubtitlesVisible
-          ? l10n.hideCallModeSubtitles
-          : l10n.showCallModeSubtitles,
-      closeTooltip: l10n.close,
-      orbAnimation: _callModeOrbAnimation,
-      isStarting: showVoiceInputStarting,
-      isListening: _isListening,
-      isSpeaking: _isSpeaking || _callModeAwaitingPlaybackCompletion,
-      isBusy: _session.status == SessionStatus.running,
-      isLive: _isListening || _streamingAsrActive,
-      onBackPressed: () => unawaited(_disableCallMode()),
-      onSubtitleTogglePressed: _toggleCallModeSubtitles,
-      onPrimaryPressed: () {
-        if (_session.status == SessionStatus.running) {
-          unawaited(_cancelReply());
-          return;
-        }
-        final lastAssistantReply = _lastAssistantReplyText()?.trim();
-        if (_callModeAllowInterruptions &&
-            !_isSpeaking &&
-            !_callModeAwaitingPlaybackCompletion &&
-            lastAssistantReply != null &&
-            lastAssistantReply.isNotEmpty &&
-            lastAssistantReply != _callModeSpokenReplyText?.trim()) {
-          unawaited(
-            _speakMessageInternal(
-              lastAssistantReply,
-              resumeCallModeOnComplete: true,
-            ),
-          );
-          return;
-        }
-        unawaited(_toggleListening());
-      },
-      onClosePressed: () => unawaited(_disableCallMode()),
+    final transcript = _recognizedSpeech.trim();
+    final subtitle = transcript.isNotEmpty
+        ? _callModeRejectedTranscriptLabel(l10n, transcript)
+        : _callModeSpokenReplyText ?? '';
+    final direct = _directVoiceCall;
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxWidth),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.card),
+          child: direct != null && direct.active
+              ? ManagedConversationCallBar(
+                  call: direct,
+                  onEnd: () => unawaited(_endCallAndFocus()),
+                )
+              : SessionCallModeView(
+                  statusText: _callModeMuted
+                      ? l10n.callMuted
+                      : _callModeStatusLine(l10n),
+                  subtitle: subtitle,
+                  subtitleMuted: _recognizedSpeechPendingSpeakerVerification ||
+                      _recognizedSpeechRejectedSpeaker ||
+                      _recognizedSpeechRejectedOther,
+                  subtitlesVisible: _callModeSubtitlesVisible,
+                  muted: _callModeMuted,
+                  statusIsError: _speechError?.isNotEmpty == true,
+                  muteTooltip: _callModeMuted ? l10n.callUnmute : l10n.callMute,
+                  subtitleToggleTooltip: _callModeSubtitlesVisible
+                      ? l10n.hideCallModeSubtitles
+                      : l10n.showCallModeSubtitles,
+                  closeTooltip: l10n.stopCallMode,
+                  isStarting: _showVoiceInputStartingAsPrimary,
+                  onMutePressed: () => unawaited(_toggleCallMute()),
+                  onSubtitleTogglePressed: _toggleCallModeSubtitles,
+                  onClosePressed: () => unawaited(_endCallAndFocus()),
+                ),
+        ),
+      ),
     );
   }
 
-  String _previewText(String? value) {
-    final trimmed = (value ?? '').trim();
-    if (trimmed.isEmpty) {
-      return '';
+  Future<void> _endCallAndFocus() async {
+    await _disableCallMode();
+    if (mounted) _messageInputFocusNode.requestFocus();
+  }
+
+  Future<void> _toggleCallMute() async {
+    final mute = !_callModeMuted;
+    if (mute) _callInputGeneration++;
+    final call = _callGeneration;
+    setState(() => _callModeMuted = mute);
+    if (mute) {
+      if (_usesBridgeRealtimeSpeechForCallMode()) {
+        await _stopBridgeRealtimeAsr();
+      } else {
+        await _speechInputService.cancel();
+        if (mounted && _callGeneration == call && _callModeMuted) {
+          setState(() {
+            _voiceInputStarting = false;
+            _isListening = false;
+            _clearRecognizedSpeechState();
+          });
+        }
+      }
+      return;
     }
-    final normalized = trimmed.replaceAll(RegExp(r'\s+'), ' ');
-    if (normalized.length <= 120) {
-      return normalized;
-    }
-    return '${normalized.substring(0, 117)}...';
+    await _maybeResumeCallModeListening();
   }
 
   String _callModeStatusLine(AppLocalizations l10n) {
@@ -3932,7 +5368,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return _speechError!;
     }
     if (_showVoiceInputStartingAsPrimary) {
-      return l10n.callModePreparingListening;
+      return l10n.callModePreparingListeningLabel;
     }
     if (_session.status == SessionStatus.awaitingApproval) {
       return l10n.waitingApprovalProcessing;
@@ -3948,56 +5384,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return l10n.callModeSpeaking;
     }
     if (_isListening || _streamingAsrActive) {
-      return l10n.callModeListening;
+      return switch (_callModeSpeechHintState) {
+        _CallModeSpeechHintState.speaking => l10n.callModeSpeechDetectedLabel,
+        _CallModeSpeechHintState.waitingForPause =>
+          l10n.callModeWaitingForPauseLabel,
+        null => l10n.callModeListeningReadyLabel,
+      };
     }
     return l10n.startCallMode;
-  }
-
-  _CallModeRealtimeHint? _callModeRealtimeHint(AppLocalizations l10n) {
-    if (_speechError != null && _speechError!.trim().isNotEmpty) {
-      return null;
-    }
-    if (_showVoiceInputStartingAsPrimary) {
-      return _CallModeRealtimeHint(
-        label: l10n.callModePreparingListeningLabel,
-        detail: l10n.callModePreparingListeningDetail,
-      );
-    }
-    if (_session.status == SessionStatus.awaitingApproval ||
-        _session.status == SessionStatus.running ||
-        _session.status == SessionStatus.waiting ||
-        _callModeSubmittingVoiceUtterance ||
-        _callModeAwaitingPlaybackCompletion ||
-        _isSpeaking) {
-      return null;
-    }
-    if (!_callModeEnabled) {
-      return null;
-    }
-    final speechHintState = _callModeSpeechHintState;
-    if (speechHintState == _CallModeSpeechHintState.speaking) {
-      return _CallModeRealtimeHint(
-        label: l10n.callModeSpeechDetectedLabel,
-        detail: l10n.callModeSpeechDetectedDetail,
-      );
-    }
-    if (speechHintState == _CallModeSpeechHintState.waitingForPause) {
-      return _CallModeRealtimeHint(
-        label: l10n.callModeWaitingForPauseLabel,
-        detail: l10n.callModeWaitingForPauseDetail,
-      );
-    }
-    if (_isListening || _streamingAsrActive) {
-      return _CallModeRealtimeHint(
-        label: l10n.callModeListeningReadyLabel,
-        detail: l10n.callModeListeningReadyDetail,
-      );
-    }
-    return null;
-  }
-
-  String _callModeIdleSubtitle(AppLocalizations l10n) {
-    return l10n.callModeIdleSubtitle;
   }
 
   String _callModeRejectedTranscriptLabel(
@@ -4069,6 +5463,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   String _composerSettingsSummaryLabel() {
     final labels = <String>[
+      _client.agentLabelFor(_session.agentId),
       if (_session.agentId == 'codex')
         _session.profileName ?? _session.profileId ?? 'default',
     ];
@@ -4278,44 +5673,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     };
   }
 
-  Widget _buildCallModeActionButton({
-    required String? unavailableMessage,
-    required bool closeParentRoute,
-  }) {
-    final brightness = Theme.of(context).brightness;
-    final onPressed = _callModeEnabled
-        ? () {
-            if (closeParentRoute) {
-              _sessionHeaderMenuController.close();
-            }
-            unawaited(_disableCallMode());
-          }
-        : unavailableMessage == null
-            ? () {
-                if (closeParentRoute) {
-                  _sessionHeaderMenuController.close();
-                }
-                unawaited(_enableCallMode());
-              }
-            : null;
-
+  Widget _buildCallModeActionButton({required String? unavailableMessage}) {
     return _withUnavailableTooltip(
-      message: !_callModeEnabled ? unavailableMessage : null,
-      child: IconButton(
-        key: const Key('session-call-mode-button'),
-        tooltip: unavailableMessage == null
-            ? (_callModeEnabled
-                ? context.l10n.stopCallMode
-                : context.l10n.startCallMode)
+      message: unavailableMessage,
+      child: VoiceCallEntry(
+        buttonKey: const Key('session-call-mode-button'),
+        tooltip: context.l10n.startCallMode,
+        onPressed: unavailableMessage == null
+            ? () => unawaited(_enableCallMode())
             : null,
-        onPressed: onPressed,
-        style: _headerIconButtonStyle(
-          active: _callModeEnabled,
-          activeColor: AppColors.primaryFor(brightness),
-        ),
-        icon: Icon(
-          _callModeEnabled ? Icons.phone_in_talk_rounded : Icons.call_outlined,
-        ),
       ),
     );
   }
@@ -4479,6 +5845,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                       style: theme.textTheme.bodyMedium?.copyWith(height: 1.4),
                     ),
                   ],
+                  if (_approvalServerError case final reason?) ...[
+                    const SizedBox(height: AppSpacing.compact),
+                    Text(context.l10n.approvalSubmitFailed(reason),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: AppColors.errorTextFor(brightness),
+                        )),
+                  ],
                   if (isAwaitingResolution) ...[
                     const SizedBox(height: AppSpacing.compact),
                     Text(
@@ -4630,6 +6003,45 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         turnId == _activeTurnId &&
         turn.entries.lastOrNull?.toolMessages.isNotEmpty == true;
 
+    final controller = _domainController;
+    final domain = controller?.state;
+    final domainTurn = domain?.turns
+        .where((current) =>
+            (current.replyToMessageId ?? current.userMessage.id) == turnId)
+        .lastOrNull;
+    final activeTurn =
+        domainTurn?.id == domain?.session.activeTurnId ? domainTurn : null;
+    final stopError = activeTurn == null
+        ? null
+        : activeTurn.execution?.cancelError ?? _stopRequestError;
+    final stopPending = activeTurn?.execution?.cancelPending == true;
+    final questions = activeTurn?.segments
+        .expand((segment) => segment.activities)
+        .where((activity) =>
+            activity.kind == DomainActivityKind.question &&
+            activity.state == DomainEntityState.pending);
+    final answerPending = questions
+            ?.any((question) => question.payload['answer_pending'] != null) ==
+        true;
+    final answerError = questions
+        ?.map((question) => question.payload['submission_error'])
+        .whereType<String>()
+        .firstOrNull;
+    final replyRecordLabel = domainTurn?.outputIncomplete == true
+        ? context.l10n.sessionReplyRecordIncomplete
+        : domain?.hasDurableSessionEvents == true &&
+                domainTurn?.status == DomainTurnStatus.completed &&
+                domainTurn?.finalAssistantMessageId == null
+            ? context.l10n.sessionCompletedWithoutFinalReply
+            : null;
+    final showRecovery = controller != null &&
+        controller.showReplyRecovery &&
+        domain?.turns.any((current) =>
+                current.id == domain.session.activeTurnId &&
+                (current.replyToMessageId ?? current.userMessage.id) ==
+                    turnId) ==
+            true;
+
     return LayoutBuilder(
       builder: (context, constraints) {
         final messageBubbleMaxWidth = _messageBubbleMaxWidthFor(
@@ -4647,7 +6059,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                   maxWidth: messageBubbleMaxWidth,
                 ),
               for (var index = 0; index < turn.entries.length; index += 1) ...[
-                if (turn.entries[index].assistantMessage != null &&
+                if (turn.entries[index].failure case final failure?)
+                  _buildReplyFailure(failure)
+                else if (turn.entries[index].assistantMessage != null &&
                     !(hasLoadingToolEntry &&
                         turn.entries[index].assistantMessage!.content
                             .trim()
@@ -4678,12 +6092,136 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                     ),
                   ),
               ],
+              if (stopPending || stopError != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Container(
+                    key: const ValueKey('session-stop-result'),
+                    padding: AppSpacing.cardPadding,
+                    decoration: BoxDecoration(
+                      color: AppColors.errorBgFor(Theme.of(context).brightness),
+                      borderRadius:
+                          BorderRadius.circular(AppSpacing.radiusPanel),
+                    ),
+                    child: Text(stopPending
+                        ? context.l10n.sessionStopPending
+                        : '${context.l10n.sessionStopRejected}\n$stopError'),
+                  ),
+                ),
+              if (replyRecordLabel != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.compact),
+                    child: Text(replyRecordLabel,
+                        key: const ValueKey('session-reply-record-status'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ),
+                ),
+              if (answerPending || answerError != null)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: AppSpacing.cardPadding,
+                    child: Text(
+                      answerPending
+                          ? context.l10n.sessionAnswerPending
+                          : '${context.l10n.sessionAnswerRejected}\n$answerError',
+                      key: const ValueKey('session-answer-status'),
+                    ),
+                  ),
+                ),
+              if (showRecovery)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.card,
+                        vertical: AppSpacing.compact),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 390),
+                      child: ReplyRecoveryCard(
+                        nextAttempt: controller.nextRecoveryAt,
+                        onRetry: () => unawaited(controller.recover()),
+                      ),
+                    ),
+                  ),
+                ),
               _buildTurnDiffs(turn, maxWidth: messageBubbleMaxWidth),
             ],
           ),
         );
       },
     );
+  }
+
+  Widget _buildReplyFailure(ChatMessage failure) {
+    final failedTurnId = failure.failedTurnId!;
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final canRetry = !_knownRetriedTurnIds.contains(failedTurnId) &&
+        !_retryingReplyIds.contains(failedTurnId);
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Container(
+        key: ValueKey('session-reply-failure-$failedTurnId'),
+        padding: AppSpacing.cardPadding,
+        margin: const EdgeInsets.symmetric(horizontal: AppSpacing.card),
+        decoration: BoxDecoration(
+          color: AppColors.errorBgFor(brightness),
+          borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(context.l10n.sessionReplyFailed,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: AppColors.errorTextFor(brightness),
+                )),
+            if (failure.content.trim().isNotEmpty)
+              SelectableText(failure.content),
+            if (_retryReplyRequestErrors[failedTurnId] case final error?)
+              Text(error, style: theme.textTheme.bodySmall),
+            if (canRetry)
+              TextButton(
+                onPressed: _terminalBusy
+                    ? null
+                    : () => unawaited(_retryFailedReply(failedTurnId)),
+                child: Text(context.l10n.sessionRetryReply),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _retryFailedReply(String failedTurnId) async {
+    if (_terminalBusy) return;
+    if (!_retryingReplyIds.add(failedTurnId)) return;
+    setState(() => _retryReplyRequestErrors.remove(failedTurnId));
+    final targetSession = _session.id;
+    final commandId = _retryReplyCommandIds.putIfAbsent(
+        failedTurnId, () => const Uuid().v4());
+    try {
+      await _client
+          .retryDomainReply(targetSession, commandId, failedTurnId)
+          .timeout(const Duration(seconds: 35));
+      if (mounted && _session.id == targetSession) {
+        setState(() => _knownRetriedTurnIds.add(failedTurnId));
+      }
+    } catch (error) {
+      if (mounted && _session.id == targetSession) {
+        setState(
+            () => _retryReplyRequestErrors[failedTurnId] = error.toString());
+      }
+    } finally {
+      _retryingReplyIds.remove(failedTurnId);
+      if (mounted && _session.id == targetSession) {
+        setState(() {});
+        unawaited(_domainController?.recover());
+      }
+    }
   }
 
   Widget _buildHistoryLoader() {
@@ -4756,60 +6294,438 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required String turnId,
     required double maxWidth,
   }) {
+    if (_projectedOutboxIds.contains(message.id)) {
+      final item = _outboxMessage(message.id);
+      if (item != null) {
+        return _buildOutboxMessage(item, turnId: turnId, maxWidth: maxWidth);
+      }
+    }
     final localState = _localMessageStates[message.id];
+    final serverQueue =
+        _domainQueuedMessages[message.id] ?? localState?.serverQueue;
     final inputState = _domainInputStates[message.id];
     final canRetry = localState?.state == _LocalMessageState.failed ||
         inputState == DomainEntityState.failed;
-    final stateLabel = inputState == DomainEntityState.pending
-        ? context.l10n.draftQueued
-        : inputState == DomainEntityState.failed
-            ? context.l10n.draftFailed
-            : localState?.label(context);
+    final deliveryPending = localState?.state == _LocalMessageState.pending ||
+        localState?.state == _LocalMessageState.unconfirmed ||
+        (inputState == DomainEntityState.pending && serverQueue == null);
+    final supportsQueue = _domainController?.state?.queued != null;
+    final stateLabel = switch (inputState) {
+      DomainEntityState.pending => serverQueue == null &&
+              _domainController?.state?.supportsDurableSteering == true
+          ? context.l10n.steeringAwaitingConfirmation
+          : context.l10n.draftQueued,
+      DomainEntityState.failed => context.l10n.steeringNotAccepted,
+      _ when deliveryPending && supportsQueue => null,
+      _ => localState?.label(context),
+    };
     final canRestoreQueued = localState?.state == _LocalMessageState.queued;
     final canDismiss = canRetry || canRestoreQueued;
     final isQueued = !canRetry && _isQueuedInput(message.id);
     final brightness = Theme.of(context).brightness;
-    final bubbleTextColor = stateLabel == null
+    final delivered =
+        serverQueue != null || (stateLabel == null && !deliveryPending);
+    final bubbleTextColor = delivered
         ? AppColors.userMessageOnSurfaceFor(brightness)
         : AppColors.textFor(brightness);
-    final imageReferences = _imageReferencesFor(message);
-    return Align(
-      alignment: Alignment.centerRight,
-      child: _UserMessageBubble(
-        anchorKey: _messageAnchorKeyFor(turnId, message),
-        messageId: message.id,
-        maxWidth: maxWidth,
-        shrinkToContent: imageReferences.isNotEmpty,
-        stateLabel: stateLabel,
-        stateDescription: isQueued ? context.l10n.draftQueuedDescription : null,
-        isQueued: isQueued,
-        isFailed: canRetry,
-        onTapBubble: canRestoreQueued || canRetry
-            ? () => _retryLocalMessage(message.id)
-            : null,
-        onWithdraw:
-            canRestoreQueued ? () => _withdrawQueuedMessage(message.id) : null,
-        onEdit: canRestoreQueued ? () => _editQueuedMessage(message.id) : null,
-        onRetry: canRetry ? () => _retryLocalMessage(message.id) : null,
-        onDismiss: canDismiss ? () => _dismissUnsentMessage(message.id) : null,
-        body: _buildMarkdownMessageBody(
-          message.content,
-          textColor: bubbleTextColor,
-          maxWidth: maxWidth,
-          shrinkToContent: imageReferences.isNotEmpty,
-          imageReferences: imageReferences,
-          imageAlignment: Alignment.centerRight,
-          imageWrapAlignment: WrapAlignment.end,
-          imageCardBuilder: (reference, index) => _buildUserImageCard(
-            reference,
-            messageId: message.id,
-            imageReferences: imageReferences,
-            imageIndex: index,
+    final structured = _domainAttachmentMessages[message.id];
+    final imageReferences = structured == null
+        ? _imageReferencesFor(message)
+        : const <MessageImageReference>[];
+    final files = structured?.attachments ?? const <DomainAttachment>[];
+    final byId = {for (final file in files) file.attachmentId ?? file.id: file};
+    final bubble = UserMessageBubble(
+      anchorKey: _messageAnchorKeyFor(turnId, message),
+      messageId: message.id,
+      maxWidth: maxWidth,
+      shrinkToContent: structured != null || imageReferences.isNotEmpty,
+      bottomSpacing: structured == null ? null : AppSpacing.micro,
+      stateLabel: stateLabel,
+      deliveryPending: deliveryPending,
+      deliveredQueued: serverQueue != null,
+      stateDescription: serverQueue != null || canRestoreQueued
+          ? context.l10n.draftQueuedDescription
+          : null,
+      isQueued: isQueued,
+      isFailed: canRetry,
+      onTapBubble: canRestoreQueued || canRetry
+          ? () => _retryLocalMessage(message.id)
+          : null,
+      onWithdraw: serverQueue != null
+          ? (_withdrawingQueueIds.contains(serverQueue.queueId) ||
+                  _client.sessionOutbox
+                          ?.queueWithdrawal(_session.id, serverQueue.queueId) !=
+                      null
+              ? null
+              : () => unawaited(_withdrawServerQueueItem(serverQueue)))
+          : canRestoreQueued
+              ? () => _withdrawQueuedMessage(message.id)
+              : null,
+      onEdit: canRestoreQueued ? () => _editQueuedMessage(message.id) : null,
+      onRetry: canRetry && !_terminalBusy
+          ? () => _retryLocalMessage(message.id)
+          : null,
+      retryLabel: inputState == DomainEntityState.failed
+          ? context.l10n.steeringQueueInstead
+          : null,
+      onDismiss: canDismiss ? () => _dismissUnsentMessage(message.id) : null,
+      body: switch (structured?.parts) {
+        final parts? => Text.rich(TextSpan(
+            style: Theme.of(context)
+                .textTheme
+                .bodyMedium
+                ?.copyWith(color: bubbleTextColor),
+            children: [
+              for (final part in parts)
+                switch (part) {
+                  MessageTextPart(:final text) => TextSpan(text: text),
+                  MessageAttachmentPart(:final attachmentId) => switch (
+                        byId[attachmentId]) {
+                      final file? => WidgetSpan(
+                          alignment: PlaceholderAlignment.middle,
+                          child: _attachmentReference(
+                              file.label ?? file.fileName,
+                              isImage: file.kind == 'image' ||
+                                  file.contentType.startsWith('image/'),
+                              onOpen: () =>
+                                  unawaited(_openUploadedAttachment(file))),
+                        ),
+                      null => const TextSpan(),
+                    },
+                },
+            ],
+          )),
+        null => _buildMarkdownMessageBody(
+            message.content,
             textColor: bubbleTextColor,
+            shrinkToContent: imageReferences.isNotEmpty,
+            imageReferences: imageReferences,
+            imageAlignment: Alignment.centerRight,
+            imageWrapAlignment: WrapAlignment.end,
+            imageCardBuilder: (reference, index) => _buildUserImageCard(
+              reference,
+              messageId: message.id,
+              imageReferences: imageReferences,
+              imageIndex: index,
+              textColor: bubbleTextColor,
+            ),
           ),
+      },
+    );
+    if (structured == null) return bubble;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        bubble,
+        Padding(
+          padding: const EdgeInsets.only(bottom: AppSpacing.card),
+          child: Wrap(
+            alignment: WrapAlignment.end,
+            spacing: AppSpacing.compact,
+            runSpacing: AppSpacing.compact,
+            children: [
+              for (final file in files)
+                OutboxAttachmentPreview(
+                  key: ValueKey('sent-attachment-${message.id}-${file.id}'),
+                  label: file.label ?? file.fileName,
+                  fileName: file.fileName,
+                  sizeBytes: file.sizeBytes,
+                  uploading: false,
+                  readImage: file.kind == 'image' ||
+                          file.contentType.startsWith('image/')
+                      ? () => _readDeliveredImage(file)
+                      : null,
+                  openUploaded: () => unawaited(_openUploadedAttachment(file)),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOutboxMessage(
+    OutboxMessage message, {
+    required String turnId,
+    required double maxWidth,
+  }) {
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final outbox = _client.sessionOutbox!;
+    final pending =
+        message.phase != OutboxPhase.accepted || message.commandType == 'steer';
+    final admittedToQueue = !pending && message.commandType == 'enqueue';
+    final needsReconciliation =
+        message.phase == OutboxPhase.needsReconciliation;
+    final showStatus = needsReconciliation || message.isFailed;
+    final textColor = pending
+        ? AppColors.textFor(brightness)
+        : AppColors.userMessageOnSurfaceFor(brightness);
+    final byId = {for (final file in message.attachments) file.id: file};
+    final queueInstead = message.commandType == 'steer' &&
+        message.phase == OutboxPhase.rejected &&
+        message.attachments.every((file) => file.error == null);
+    final retryLabel =
+        queueInstead ? context.l10n.steeringQueueInstead : context.l10n.retry;
+    final retry = !_terminalBusy && message.isFailed && message.canDiscard
+        ? () => unawaited(_outboxAction(() => queueInstead
+            ? outbox.queueSteering(message.id)
+            : outbox.retry(message.id)))
+        : null;
+    final discard = message.isFailed && message.canDiscard
+        ? () => unawaited(_outboxAction(() => outbox.discard(message.id)))
+        : null;
+    final withdraw = message.canWithdraw
+        ? () => unawaited(_withdrawLocalOutboxMessage(message))
+        : null;
+
+    final bubble = UserMessageBubble(
+      messageId: message.id,
+      maxWidth: maxWidth,
+      shrinkToContent: true,
+      deliveryPending: pending,
+      deliveredQueued: admittedToQueue,
+      isQueued: admittedToQueue,
+      stateLabel: admittedToQueue
+          ? context.l10n.draftQueued
+          : message.phase == OutboxPhase.accepted &&
+                  message.commandType == 'steer'
+              ? context.l10n.steeringAwaitingConfirmation
+              : null,
+      bottomSpacing:
+          message.attachments.isEmpty && !showStatus ? null : AppSpacing.micro,
+      onRetry: retry,
+      retryLabel: retryLabel,
+      onDismiss: discard,
+      onWithdraw: withdraw,
+      body: Text.rich(
+        TextSpan(
+          style: theme.textTheme.bodyMedium?.copyWith(color: textColor),
+          children: [
+            for (final part in message.textParts)
+              switch (part) {
+                MessageTextPart(:final text) => TextSpan(text: text),
+                MessageAttachmentPart(:final attachmentId) => switch (
+                      byId[attachmentId]) {
+                    final file? => WidgetSpan(
+                        alignment: PlaceholderAlignment.middle,
+                        child: _outboxReference(message, file),
+                      ),
+                    null => const TextSpan(),
+                  },
+              },
+          ],
         ),
       ),
     );
+    return KeyedSubtree(
+      key: ValueKey('outbox-turn-$turnId'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          bubble,
+          if (message.attachments.isNotEmpty)
+            Padding(
+              padding: EdgeInsets.only(
+                  bottom: showStatus ? AppSpacing.micro : AppSpacing.card),
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: AppSpacing.compact,
+                runSpacing: AppSpacing.compact,
+                children: [
+                  for (final file in message.attachments)
+                    OutboxAttachmentPreview(
+                      key: ValueKey('outbox-attachment-${file.id}'),
+                      label: file.label,
+                      fileName: file.fileName,
+                      sizeBytes: file.uploaded?.sizeBytes,
+                      uploading: outbox.isUploading(message.id, file.id),
+                      error: file.error,
+                      readImage: file.isImage
+                          ? () => _readOutboxImage(message.id, file)
+                          : null,
+                      openUploaded: file.uploaded == null
+                          ? null
+                          : () => unawaited(
+                              _openOutboxAttachment(message.id, file)),
+                    ),
+                ],
+              ),
+            ),
+          if (showStatus)
+            Container(
+              key: ValueKey('user-message-status-${message.id}'),
+              constraints: BoxConstraints(maxWidth: maxWidth),
+              margin: const EdgeInsets.only(bottom: AppSpacing.card),
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppSpacing.compact),
+              decoration: BoxDecoration(
+                color: needsReconciliation
+                    ? AppColors.surfaceFor(brightness)
+                    : AppColors.errorBgFor(brightness),
+                borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
+              ),
+              child: Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: AppSpacing.micro,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                        vertical: AppSpacing.compact),
+                    child: Text(
+                      needsReconciliation
+                          ? context.l10n.sessionOutboxDeliveryUnconfirmed
+                          : switch (message.error) {
+                              final reason? => context.l10n.sendFailed(reason),
+                              null =>
+                                context.l10n.sessionOutboxAttachmentFailures(
+                                  message.attachments
+                                      .where((file) => file.error != null)
+                                      .length,
+                                ),
+                            },
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: needsReconciliation
+                            ? AppColors.textSoftFor(brightness)
+                            : AppColors.errorTextFor(brightness),
+                      ),
+                    ),
+                  ),
+                  if (retry != null)
+                    TextButton(onPressed: retry, child: Text(retryLabel)),
+                  if (discard != null)
+                    TextButton(
+                        onPressed: discard,
+                        child: Text(context.l10n.removeMessage)),
+                ],
+              ),
+            ),
+          if (withdraw != null)
+            TextButton.icon(
+              key: ValueKey('outbox-withdraw-${message.id}'),
+              onPressed: withdraw,
+              icon: const Icon(Icons.undo_rounded, size: 16),
+              label: Text(context.l10n.withdrawMessage),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _outboxReference(OutboxMessage message, OutboxAttachment file) {
+    final canOpen = file.uploaded != null || file.isImage;
+    return _attachmentReference(file.label,
+        isImage: file.isImage,
+        onOpen: canOpen
+            ? () => unawaited(_openOutboxAttachment(message.id, file))
+            : null,
+        onMenu: message.canEditAttachments
+            ? (anchor) =>
+                unawaited(_showOutboxAttachmentMenu(anchor, message.id, file))
+            : null);
+  }
+
+  Widget _attachmentReference(String label,
+      {required bool isImage,
+      VoidCallback? onOpen,
+      void Function(BuildContext)? onMenu}) {
+    return Builder(builder: (anchor) {
+      final menu = onMenu == null ? null : () => onMenu(anchor);
+      return InkWell(
+        onTap: onOpen,
+        onLongPress: menu,
+        onSecondaryTap: menu,
+        borderRadius: BorderRadius.circular(6),
+        child: AttachmentReferenceChip(label: label, isImage: isImage),
+      );
+    });
+  }
+
+  Future<Uint8List> _readOutboxImage(
+      String messageId, OutboxAttachment file) async {
+    try {
+      return await _client.sessionOutbox!.readAttachment(messageId, file.id);
+    } catch (_) {
+      final uploaded = file.uploaded;
+      if (uploaded == null) rethrow;
+      return (await _client.readUpload(uploaded.id, claim: file.uploadClaim))
+          .bytes;
+    }
+  }
+
+  Future<Uint8List> _readDeliveredImage(DomainAttachment file) async {
+    if (BridgeClient.isScopedUpload(file.id)) {
+      return (await _client.readUpload(file.id)).bytes;
+    }
+    final reference = MessageImageReference.tryParse(file.url);
+    final future = reference == null ? null : _readImageFile(reference);
+    if (future != null) return (await future).bytes;
+    return (await _client.readUpload(file.id)).bytes;
+  }
+
+  Future<void> _openUploadedAttachment(DomainAttachment file,
+      {String? claim}) async {
+    if (!BridgeClient.isScopedUpload(file.id)) {
+      _handleAssistantMarkdownLinkTap(file.url);
+      return;
+    }
+    final reference = MessageImageReference.tryParse('/uploads/${file.id}');
+    if (reference != null && !reference.isVideo) {
+      await _showImagePreview(reference, uploadClaim: claim);
+      return;
+    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => SessionAttachmentPreview(
+        fileName: file.fileName,
+        load: () => _client.readUpload(file.id, claim: claim),
+      ),
+    );
+  }
+
+  Future<void> _openOutboxAttachment(
+      String messageId, OutboxAttachment file) async {
+    if (file.uploaded case final uploaded?) {
+      await _openUploadedAttachment(uploaded, claim: file.uploadClaim);
+    } else if (file.isImage) {
+      await _outboxAction(() async {
+        final bytes = await _readOutboxImage(messageId, file);
+        if (!mounted) return;
+        await showDialog<void>(
+          context: context,
+          builder: (_) => Dialog(
+            child: InteractiveViewer(child: Image.memory(bytes)),
+          ),
+        );
+      });
+    }
+  }
+
+  Future<void> _showOutboxAttachmentMenu(
+      BuildContext anchor, String messageId, OutboxAttachment file) async {
+    final remove = await _showAttachmentReferenceMenu(anchor,
+        previewLabel: file.isImage
+            ? context.l10n.previewImage
+            : file.uploaded == null
+                ? null
+                : file.fileName);
+    if (!mounted) return;
+    if (remove == true) {
+      await _outboxAction(
+          () => _client.sessionOutbox!.removeAttachment(messageId, file.id));
+    } else if (remove == false) {
+      await _openOutboxAttachment(messageId, file);
+    }
+  }
+
+  Future<void> _outboxAction(Future<void> Function() action) async {
+    try {
+      await action();
+    } catch (error) {
+      if (mounted) {
+        setState(() => _speechError = context.l10n.sendFailed('$error'));
+      }
+    }
   }
 
   Widget _buildDiffEntry(_SessionDiffEntry diff, {required double maxWidth}) {
@@ -5069,144 +6985,55 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     bool compactTopSpacing = false,
     bool compactBottomSpacing = false,
   }) {
-    final displayContent = _displayContentForMessage(message);
     final isLoadingReply = message.content.trim().isEmpty &&
         _session.status == SessionStatus.running;
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final isSpeakingThisMessage =
-        _isSpeaking && _speakingMessageId == message.id;
-    final showCopyMarkdown = message.content.trim().isNotEmpty;
-    final isHovering = _hoveredAssistantMessageIds.contains(message.id);
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: KeyedSubtree(
-        key: _messageAnchorKeyFor(turnId, message),
-        child: MouseRegion(
-          onEnter: (_) => _setAssistantMessageHover(message.id, true),
-          onExit: (_) => _setAssistantMessageHover(message.id, false),
-          child: Container(
-            key: ValueKey('assistant-message-bubble-${message.id}'),
-            margin: EdgeInsets.only(
-              bottom: compactBottomSpacing ? 0 : AppSpacing.stack,
+    final brightness = Theme.of(context).brightness;
+    return AssistantMessageBubble(
+      anchorKey: _messageAnchorKeyFor(turnId, message),
+      messageId: message.id,
+      maxWidth: maxWidth,
+      compactTopSpacing: compactTopSpacing,
+      compactBottomSpacing: compactBottomSpacing,
+      markdown: message.content,
+      loading: isLoadingReply,
+      body: isLoadingReply
+          ? const SizedBox.shrink()
+          : _buildAssistantMessageBody(
+              message,
+              displayContent: _displayContentForMessage(message),
+              textColor: AppColors.textFor(brightness),
             ),
-            padding: EdgeInsets.fromLTRB(
-              AppSpacing.card,
-              compactTopSpacing ? AppSpacing.micro : AppSpacing.card,
-              AppSpacing.card,
-              compactBottomSpacing ? AppSpacing.micro : AppSpacing.card,
-            ),
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            decoration: BoxDecoration(
-              color: Colors.transparent,
-              borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
-            ),
-            child: Stack(
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(right: showCopyMarkdown ? 32 : 0),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (isLoadingReply)
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                            const SizedBox(width: AppSpacing.tileY),
-                            Text(
-                              context.l10n.working,
-                              style: TextStyle(
-                                height: 1.45,
-                                color: AppColors.mutedSoftFor(brightness),
-                              ),
-                            ),
-                          ],
-                        )
-                      else ...[
-                        _buildAssistantMessageBody(
-                          message,
-                          displayContent: displayContent,
-                          textColor: AppColors.textFor(brightness),
-                          maxWidth: maxWidth,
-                        ),
-                        if (isSpeakingThisMessage) ...[
-                          const SizedBox(height: AppSpacing.tileY),
-                          OutlinedButton(
-                            onPressed: _stopSpeaking,
-                            style: OutlinedButton.styleFrom(
-                              side: BorderSide(
-                                color: AppColors.outlineStrongFor(brightness),
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.tileX,
-                                vertical: AppSpacing.tileY,
-                              ),
-                            ),
-                            child: Text(context.l10n.stopPlayback),
-                          ),
-                        ],
-                      ],
-                    ],
+      footer: !isLoadingReply && _isSpeaking && _speakingMessageId == message.id
+          ? Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.tileY),
+              child: OutlinedButton(
+                onPressed: _stopSpeaking,
+                style: OutlinedButton.styleFrom(
+                  side:
+                      BorderSide(color: AppColors.outlineStrongFor(brightness)),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.tileX,
+                    vertical: AppSpacing.tileY,
                   ),
                 ),
-                if (showCopyMarkdown)
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: Visibility(
-                      visible: isHovering,
-                      child: IconButton(
-                        key: ValueKey(
-                          'assistant-message-copy-markdown-${message.id}',
-                        ),
-                        tooltip: context.l10n.copy,
-                        visualDensity: VisualDensity.compact,
-                        constraints: const BoxConstraints.tightFor(
-                          width: 32,
-                          height: 32,
-                        ),
-                        padding: EdgeInsets.zero,
-                        onPressed: () =>
-                            _copyAssistantMarkdown(message.content),
-                        icon: const Icon(Icons.content_copy_outlined, size: 16),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
+                child: Text(context.l10n.stopPlayback),
+              ),
+            )
+          : null,
     );
-  }
-
-  void _setAssistantMessageHover(String messageId, bool isHovering) {
-    if (_hoveredAssistantMessageIds.contains(messageId) == isHovering) return;
-    setState(() {
-      if (isHovering) {
-        _hoveredAssistantMessageIds.add(messageId);
-      } else {
-        _hoveredAssistantMessageIds.remove(messageId);
-      }
-    });
   }
 
   Widget _buildAssistantMessageBody(
     ChatMessage message, {
     required String displayContent,
     required Color textColor,
-    required double maxWidth,
   }) {
     final imageReferences = _imageReferencesFor(message);
     return _buildMarkdownMessageBody(
       displayContent,
       textColor: textColor,
-      maxWidth: maxWidth,
+      streaming: displayContent.contains(':codex-') &&
+          _isStreamingAssistantMessage(message.id),
       imageReferences: imageReferences,
       imageAlignment: Alignment.centerLeft,
       imageWrapAlignment: WrapAlignment.start,
@@ -5217,6 +7044,21 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         imageIndex: index,
       ),
     );
+  }
+
+  bool _isStreamingAssistantMessage(String id) {
+    final domain = _domainController?.state;
+    if (domain == null) {
+      return _session.status == SessionStatus.running &&
+          _streamingAssistantMessageIds.contains(id);
+    }
+    final turn = domain.turns.reversed
+        .where((turn) => turn.id == domain.session.activeTurnId)
+        .firstOrNull;
+    return turn?.segments.any((segment) =>
+            segment.message?.id == id &&
+            segment.message?.state == DomainEntityState.running) ??
+        false;
   }
 
   List<MessageImageReference> _imageReferencesFor(ChatMessage message) {
@@ -5239,134 +7081,247 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   Widget _buildMarkdownMessageBody(
     String content, {
     required Color textColor,
-    required double maxWidth,
     bool shrinkToContent = false,
+    bool streaming = false,
     required List<MessageImageReference> imageReferences,
     required Alignment imageAlignment,
     required WrapAlignment imageWrapAlignment,
     required Widget Function(MessageImageReference reference, int index)
         imageCardBuilder,
   }) {
-    Widget buildImageReferences() {
-      return Align(
-        alignment: imageAlignment,
-        child: Wrap(
-          spacing: AppSpacing.compact,
-          runSpacing: AppSpacing.compact,
-          alignment: imageWrapAlignment,
-          children: [
-            for (var index = 0; index < imageReferences.length; index += 1)
-              imageCardBuilder(imageReferences[index], index),
-          ],
-        ),
-      );
-    }
-
-    final markdown = MessageMarkdown(
-        data: content,
-        theme: Theme.of(context),
-        textColor: textColor,
-        onTapLink: _handleAssistantMarkdownLinkTap,
-        showImages: false);
-
-    if (shrinkToContent && imageReferences.isNotEmpty) {
-      return IntrinsicWidth(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            markdown,
-            const SizedBox(height: AppSpacing.compact),
-            buildImageReferences(),
-          ],
-        ),
-      );
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        markdown,
-        if (imageReferences.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.compact),
-          buildImageReferences(),
-        ],
+    return MessageBody(
+      data: content,
+      textColor: textColor,
+      onTapLink: _handleAssistantMarkdownLinkTap,
+      onSecondaryTapLink: _showMarkdownLinkMenu,
+      showInlineImages: false,
+      streaming: streaming,
+      imageAlignment: imageAlignment,
+      imageWrapAlignment: imageWrapAlignment,
+      shrinkToContent: shrinkToContent,
+      imageCards: [
+        for (final (index, reference) in imageReferences.indexed)
+          imageCardBuilder(reference, index),
       ],
     );
   }
 
-  Future<void> _copyAssistantMarkdown(String markdown) {
-    return Clipboard.setData(ClipboardData(text: markdown));
+  void _showMarkdownLinkMenu(String href, Offset position) {
+    if (CodexFileCitationSyntax.pathFromLink(href) case final path?) {
+      _showSessionFileLinkMenu(path, position, absoluteCitation: true);
+      return;
+    }
+    final uri = Uri.tryParse(href);
+    if (uri == null) return;
+    if (_markdownFilePath(href) case final path?) {
+      _showSessionFileLinkMenu(path, position, fragment: uri.fragment);
+      return;
+    }
+    final target =
+        !uri.hasScheme && uri.hasAuthority ? uri.replace(scheme: 'https') : uri;
+    if (!target.hasScheme || target.scheme == 'codex-file-citation') return;
+    unawaited(showLinkContextMenu(
+      context,
+      position,
+      address: target.toString(),
+      openWindow:
+          const {'http', 'https', 'mailto', 'tel'}.contains(target.scheme)
+              ? () async {
+                  final opened = await launchUrl(
+                    target,
+                    mode: LaunchMode.externalApplication,
+                    webOnlyWindowName: '_blank',
+                  );
+                  if (!opened) throw StateError('Could not open link');
+                }
+              : null,
+    ));
   }
 
-  void _handleAssistantMarkdownLinkTap(String? href, {File? sourceFile}) {
-    if (sourceFile != null && href != null) {
+  void _showSessionFileLinkMenu(
+    String path,
+    Offset position, {
+    String fragment = '',
+    bool absoluteCitation = false,
+  }) {
+    if (!mounted) return;
+    final access = _sessionFileAccess(path, absoluteCitation: absoluteCitation);
+    final paths = access.pathsFromProject(access.rootPath);
+    const timeout = Duration(seconds: 15);
+    Future<String?> loadProjectRoot() async {
+      try {
+        final project =
+            await access.client.getProject(access.projectId!).timeout(timeout);
+        return project.rootPath;
+      } catch (_) {
+        return null;
+      }
+    }
+
+    unawaited(showLinkContextMenu(
+      context,
+      position,
+      copyRelativePath: paths.relative != null
+          ? () => paths.relative
+          : access.rootPath == null
+              ? () async =>
+                  access.pathsFromProject(await loadProjectRoot()).relative
+              : null,
+      copyAbsolutePath: paths.absolute != null
+          ? () => paths.absolute
+          : () async {
+              final absolute =
+                  access.pathsFromProject(await loadProjectRoot()).absolute;
+              if (absolute != null) return absolute;
+              final info = await access.info().timeout(timeout);
+              final resolved = info['path'];
+              return resolved is String &&
+                      BridgeClient.isAbsoluteFilePath(resolved)
+                  ? resolved
+                  : null;
+            },
+      openWindow: supportsDesktopWindows
+          ? () {
+              final location =
+                  SessionPreviewDestination.forFile(access, fragment: fragment)
+                      .toUri();
+              return widget.openPreviewWindow?.call(location) ??
+                  openDesktopWindow(location: location);
+            }
+          : null,
+    ));
+  }
+
+  void _handleAssistantMarkdownLinkTap(String? href, {Uri? sourceDocument}) {
+    final citedPath = CodexFileCitationSyntax.pathFromLink(href);
+    if (citedPath != null) {
+      final image = MessageImageReference.tryParse(citedPath);
+      if (image != null) {
+        unawaited(_showImagePreview(image));
+      } else {
+        unawaited(
+          _showFilePreview(
+            citedPath,
+            followLink: sourceDocument != null,
+            initialFragment: '',
+            absoluteCitation: true,
+          ),
+        );
+      }
+      return;
+    }
+    if (sourceDocument != null && href != null) {
       final target = Uri.tryParse(href);
       if (target == null) return;
       // Resolve against the document, including nested directories and ../.
       // Conversation links without a source document still use the project root.
-      href = sourceFile.absolute.uri.resolveUri(target).toString();
+      href = sourceDocument.resolveUri(target).toString();
     }
     final linkUri = href == null ? null : Uri.tryParse(href);
-    if (linkUri?.scheme == 'file') {
-      // File previews open the document; query/fragment are not file names.
-      href = Uri(scheme: 'file', host: linkUri!.host, path: linkUri.path)
-          .toString();
-    }
-    final reference =
-        href == null ? null : MessageImageReference.tryParse(href);
+    final path = href == null ? null : _markdownFilePath(href);
+    final file = path == null
+        ? null
+        : _sessionFilePath(
+            path,
+            _client.peekProject(_session.projectId)?.rootPath,
+          );
+    final imageTarget = linkUri?.scheme == 'file' ? file : href;
+    final reference = imageTarget == null
+        ? null
+        : MessageImageReference.tryParse(imageTarget);
     if (reference != null) {
       unawaited(_showImagePreview(reference));
       return;
     }
 
-    final file = href == null ? null : _resolveMarkdownFile(href);
     if (file != null) {
-      unawaited(_showFilePreview(file));
+      unawaited(
+        _showFilePreview(
+          file,
+          followLink: sourceDocument != null,
+          initialFragment: linkUri?.fragment ?? '',
+        ),
+      );
       return;
     }
 
-    final uri = href == null ? null : Uri.tryParse(href);
-    if (uri == null) {
-      return;
-    }
-    unawaited(launchUrl(uri));
+    if (linkUri != null) unawaited(launchUrl(linkUri));
   }
 
-  File? _resolveMarkdownFile(String href) {
+  String? _markdownFilePath(String href) {
     final uri = Uri.tryParse(href);
-    if (uri == null || (uri.hasScheme && uri.scheme != 'file')) return null;
-    final decodedPath = uri.scheme == 'file'
-        ? Uri(scheme: 'file', host: uri.host, path: uri.path).toFilePath()
-        : Uri.decodeComponent(uri.path).trim();
-    if (decodedPath.isEmpty) return null;
-    final projectRoot = _client.peekProject(_session.projectId)?.rootPath;
-    final path = decodedPath.startsWith('/')
-        ? decodedPath
-        : projectRoot == null
-            ? null
-            : '$projectRoot/$decodedPath';
-    if (path == null) return null;
-    final file = File(path);
-    return file;
+    if (uri == null) return null;
+    try {
+      final String path;
+      if (uri.scheme == 'file') {
+        final host = uri.host == 'localhost' ? '' : uri.host;
+        path = Uri(scheme: 'file', host: host, path: uri.path).toFilePath(
+          windows:
+              host.isNotEmpty || RegExp(r'^/[A-Za-z]:/').hasMatch(uri.path),
+        );
+      } else if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(href)) {
+        path = '${href[0]}:${Uri.decodeComponent(uri.path)}';
+      } else if (!uri.hasScheme && !uri.hasAuthority) {
+        path = Uri.decodeComponent(uri.path).trim();
+      } else {
+        return null;
+      }
+      return path.isEmpty || path.contains('\u0000') ? null : path;
+    } on FormatException {
+      return null;
+    } on UnsupportedError {
+      return null;
+    }
   }
 
-  Future<void> _showFilePreview(File file) async {
+  String _sessionFilePath(String path, String? root) =>
+      root == null || root.isEmpty || BridgeClient.isAbsoluteFilePath(path)
+          ? path
+          : '${root.endsWith('/') ? root : '$root/'}$path';
+
+  SessionFileAccess _sessionFileAccess(String path,
+          {bool absoluteCitation = false}) =>
+      SessionFileAccess.fromPath(
+        path: path,
+        client: _client,
+        sessionId: _session.id,
+        projectId: _session.projectId,
+        rootPath: _client.peekProject(_session.projectId)?.rootPath,
+        absoluteCitation: absoluteCitation,
+      );
+
+  Future<void> _showFilePreview(
+    String path, {
+    required bool followLink,
+    required String initialFragment,
+    bool absoluteCitation = false,
+  }) async {
+    final access = _sessionFileAccess(path, absoluteCitation: absoluteCitation);
+    void openLink(String href) => _handleAssistantMarkdownLinkTap(
+          href,
+          sourceDocument: access.documentUri,
+        );
+    if (_filePreviewHost.currentState?.open(
+          access: access,
+          onOpenLink: openLink,
+          followLink: followLink,
+          initialFragment: initialFragment,
+        ) ==
+        true) {
+      return;
+    }
     await showDialog<void>(
       context: context,
       builder: (context) => SessionFilePreview(
-        access: SessionFileAccess(
-            file: file,
-            client: _client,
-            sessionId: _session.id,
-            rootPath: _client.peekProject(_session.projectId)?.rootPath),
-        onOpenLink: (href) =>
-            _handleAssistantMarkdownLinkTap(href, sourceFile: file),
-        sourceBuilder: (context, content) => SelectableText.rich(
-          MessageCodeSyntaxHighlighter(Theme.of(context)).format(content),
-          key: const ValueKey('markdown-file-preview-content'),
-        ),
+        access: access,
+        onOpenLink: openLink,
+        initialFragment: initialFragment,
       ),
     );
+    _restoreFilePreviewFocus();
+  }
+
+  void _restoreFilePreviewFocus() {
     if (mounted &&
         !_isMobilePlatform &&
         _pendingApproval == null &&
@@ -5397,9 +7352,6 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         darkAlpha: 0.18,
         lightAlpha: 0.12,
       ),
-      titleColor: AppColors.textFor(brightness),
-      subtitleColor: AppColors.mutedSoftFor(brightness),
-      actionColor: AppColors.signalFor(brightness),
     );
   }
 
@@ -5412,65 +7364,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required Color backgroundColor,
     required Color borderColor,
     required Color thumbnailBackgroundColor,
-    required Color titleColor,
-    required Color subtitleColor,
-    required Color actionColor,
+    String? uploadClaim,
   }) {
     final cacheKey = _imageFileCacheKey(messageId, reference);
 
-    Widget buildCard(Widget thumbnail) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          key: ValueKey('$keyPrefix-image-card-$cacheKey'),
-          onTap: () => unawaited(
-            _showImagePreview(
-              reference,
-              messageId: messageId,
-              initialIndex: imageIndex,
-              imageReferences: imageReferences,
-              cacheKey: cacheKey,
-            ),
-          ),
-          borderRadius: BorderRadius.circular(6),
-          child: Container(
-            width: 60,
-            height: 60,
-            padding: const EdgeInsets.all(2),
-            decoration: BoxDecoration(
-              color: backgroundColor,
-              borderRadius: BorderRadius.circular(6),
-              border: Border.all(color: borderColor),
-            ),
-            child: Container(
-              decoration: BoxDecoration(
-                color: thumbnailBackgroundColor,
-                borderRadius: BorderRadius.circular(4),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: thumbnail,
-            ),
-          ),
-        ),
-      );
-    }
-
-    return _MessageMediaThumbnail(
+    return MessageMediaCard(
       key: ValueKey('$keyPrefix-media-thumbnail-$cacheKey'),
-      reference: reference,
-      cacheKey: cacheKey,
-      readFile: _readImageFile,
-      loadingBuilder: () => buildCard(
-        const Center(
-          child: SizedBox(
-            width: 20,
-            height: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          ),
+      cardKey: ValueKey('$keyPrefix-image-card-$cacheKey'),
+      backgroundColor: backgroundColor,
+      borderColor: borderColor,
+      thumbnailBackgroundColor: thumbnailBackgroundColor,
+      load: () => _readImageFile(reference, uploadClaim: uploadClaim),
+      onOpen: (_) => unawaited(
+        _showImagePreview(
+          reference,
+          messageId: messageId,
+          initialIndex: imageIndex,
+          imageReferences: imageReferences,
+          cacheKey: cacheKey,
+          uploadClaim: uploadClaim,
         ),
       ),
-      cardBuilder: buildCard,
-      buildThumbnail: (reference, file, fileFuture) => _buildMediaThumbnail(
+      buildThumbnail: (file, fileFuture) => _buildMediaThumbnail(
         reference,
         file,
         cacheKey: cacheKey,
@@ -5485,6 +7400,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     required List<MessageImageReference> imageReferences,
     required int imageIndex,
     required Color textColor,
+    String? uploadClaim,
   }) {
     return _buildImageCard(
       reference,
@@ -5495,9 +7411,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       backgroundColor: textColor.withValues(alpha: 0.10),
       borderColor: textColor.withValues(alpha: 0.26),
       thumbnailBackgroundColor: textColor.withValues(alpha: 0.12),
-      titleColor: textColor,
-      subtitleColor: textColor.withValues(alpha: 0.86),
-      actionColor: textColor,
+      uploadClaim: uploadClaim,
     );
   }
 
@@ -5514,7 +7428,11 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     _videoFileFutures.removeWhere((key, _) => !activeKeys.contains(key));
   }
 
-  Future<BridgeFileResponse>? _readImageFile(MessageImageReference reference) {
+  Future<BridgeFileResponse>? _readImageFile(MessageImageReference reference,
+      {String? uploadClaim}) {
+    if (BridgeClient.scopedUploadId(reference.path) case final id?) {
+      return _client.readUpload(id, claim: uploadClaim);
+    }
     if (reference.isRemoteUrl || reference.isDataUri) {
       return null;
     }
@@ -5695,6 +7613,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     int initialIndex = 0,
     List<MessageImageReference>? imageReferences,
     String? cacheKey,
+    String? uploadClaim,
   }) async {
     if (!mounted) {
       return;
@@ -5729,7 +7648,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           final currentCacheKey = messageId == null
               ? cacheKey ?? currentReference.cardKey
               : _imageFileCacheKey(messageId, currentReference);
-          final bridgeFileFuture = _readImageFile(currentReference);
+          final bridgeFileFuture =
+              _readImageFile(currentReference, uploadClaim: uploadClaim);
 
           Widget? buildDataUriImage() {
             final bytes = currentReference.dataBytes;
@@ -6367,20 +8287,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   Future<void> _createSessionAndHydrate() async {
     final initializer = widget.sessionInitializer;
-    if (initializer == null) {
-      return;
+    if (initializer == null || !_creatingSession) return;
+    if (_sessionCreationError != null) {
+      setState(() => _sessionCreationError = null);
     }
 
     try {
-      final session = await initializer;
+      final session = await initializer();
       if (!mounted) {
-        return;
-      }
-      if (kIsWeb) {
-        Navigator.of(context).pushReplacementNamed(
-          AppRoutes.session(session.projectId, session.id),
-          arguments: session,
-        );
         return;
       }
       setState(() {
@@ -6389,18 +8303,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _reconcileSubmittedApprovalState();
         _creatingSession = false;
         _loadingMessages = true;
+        _returnFocusToComposerAfterReply = !_isMobilePlatform;
       });
+      _sessionActivity.bind(_client, session.id);
       _startDomainController();
+      _handleOutboxChanged();
       _subscribeToPiExtensionEvents();
+      unawaited(_loadAgentCommands());
       unawaited(_loadSessionDetail());
     } catch (error) {
       if (!mounted) {
         return;
       }
-      setState(() {
-        _creatingSession = false;
-        _speechError = context.l10n.createSessionFailed('$error');
-      });
+      setState(() => _sessionCreationError = error);
     }
   }
 
@@ -6727,6 +8642,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     _messages
       ..clear()
       ..addAll(_mergeMessages([...serverList, ...preservedLocalMessages]));
+    _reindexMessages();
     for (final messageId in resolvedTransientMessageIds) {
       _streamingAssistantMessageIds.remove(messageId);
       _transientLiveMessageTurnUserIds.remove(messageId);
@@ -6823,6 +8739,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     _messages
       ..clear()
       ..addAll(_mergeMessages([...currentMessages, message]));
+    _reindexMessages();
     _pruneVideoFileFutures();
     _cacheCurrentSessionMessages();
   }
@@ -7162,7 +9079,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               );
             }
           }
-          final index = _messages.indexWhere((item) => item.id == message.id);
+          final index = _messageIndex(message.id);
           if (index >= 0) {
             message = _preserveStreamingAssistantContent(
               existing: _messages[index],
@@ -7174,15 +9091,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             if (localIndex >= 0) {
               final localMessageId = _messages[localIndex].id;
               _localMessageStates.remove(localMessageId);
-              _messages[localIndex] = message;
+              _replaceMessageAt(localIndex, message);
             } else {
               final duplicateIndex = _matchingEquivalentLiveMessageIndex(
                 message,
               );
               if (duplicateIndex >= 0) {
-                _messages[duplicateIndex] = _preferredEquivalentLiveMessage(
-                  _messages[duplicateIndex],
-                  message,
+                _replaceMessageAt(
+                  duplicateIndex,
+                  _preferredEquivalentLiveMessage(
+                    _messages[duplicateIndex],
+                    message,
+                  ),
                 );
               } else {
                 _appendOrUpdateMessage(message);
@@ -7199,9 +9119,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
                 existing: _messages[duplicateIndex],
                 incoming: message,
               );
-              _messages[duplicateIndex] = _preferredEquivalentLiveMessage(
-                _messages[duplicateIndex],
-                message,
+              _replaceMessageAt(
+                duplicateIndex,
+                _preferredEquivalentLiveMessage(
+                  _messages[duplicateIndex],
+                  message,
+                ),
               );
             } else {
               _appendOrUpdateMessage(message);
@@ -7234,11 +9157,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _markTransientLiveMessage(messageId);
         setState(() {
           _streamingAssistantMessageIds.add(messageId);
-          final index = _messages.indexWhere((item) => item.id == messageId);
+          final index = _messageIndex(messageId);
           if (index >= 0) {
-            _messages[index] = _messages[index].copyWith(
-              content: content,
-            );
+            _replaceMessageAt(
+                index, _messages[index].copyWith(content: content));
           } else {
             _appendOrUpdateMessage(
               ChatMessage(
@@ -7265,13 +9187,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _markTransientLiveMessage(messageId);
         setState(() {
           _streamingAssistantMessageIds.add(messageId);
-          final index = _messages.indexWhere((item) => item.id == messageId);
+          final index = _messageIndex(messageId);
           if (index >= 0) {
             final nextContent = _mergeAssistantStreamContent(
               existing: _messages[index].content,
               incoming: delta,
             );
-            _messages[index] = _messages[index].copyWith(content: nextContent);
+            _replaceMessageAt(
+              index,
+              _messages[index].copyWith(content: nextContent),
+            );
           } else {
             _appendOrUpdateMessage(
               ChatMessage(
@@ -7348,7 +9273,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             ? payload['request'] as Map<String, dynamic>
             : payload;
         final request = PiExtensionUiRequest.fromJson(requestPayload);
-        if (_handledPiUiRequestIds.add(request.requestId)) {
+        if (!_settledOrSubmittedQuestions.contains(request.requestId) &&
+            _handledPiUiRequestIds.add(request.requestId)) {
           unawaited(_showPiExtensionUi(request));
         }
         break;
@@ -7370,21 +9296,26 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             .map((item) => AgentCommand.fromJson({...item, 'agent_id': 'pi'}))
             .where((item) => item.name.isNotEmpty)
             .toList(growable: false);
-        _mergePiExtensionCommands(pluginCommands);
+        _setPiExtensionCommands(pluginCommands);
         break;
     }
   }
 
   Future<void> _showPiExtensionUi(PiExtensionUiRequest request) async {
+    final sessionId = _session.id;
     Object? value;
     var cancelled = false;
     try {
-      final method = request.method
-          .replaceAllMapped(
-            RegExp(r'[A-Z]'),
-            (match) => '_${match.group(0)!.toLowerCase()}',
-          )
-          .toLowerCase();
+      final type = request.payload['type'];
+      final method =
+          type == 'codex_request_user_input' || type == 'agent_question'
+              ? 'question'
+              : request.method
+                  .replaceAllMapped(
+                    RegExp(r'[A-Z]'),
+                    (match) => '_${match.group(0)!.toLowerCase()}',
+                  )
+                  .toLowerCase();
       switch (method) {
         case 'notify':
         case 'notification':
@@ -7422,7 +9353,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           value = true;
           break;
         case 'get_editor_text':
-          value = _controller.text;
+          value = _controller.displayText;
           break;
         case 'get_theme':
           value = Theme.of(context).brightness.name;
@@ -7449,11 +9380,22 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           value = await _showPiTextInput(request);
           cancelled = value == null;
           break;
+        case 'question':
+          value = await _showPiUiDialog<Object?>(
+            request: request,
+            barrierDismissible: false,
+            builder: (_) => AgentQuestionDialog(payload: request.payload),
+          );
+          cancelled = value == null;
+          break;
         case 'mcp_elicitation':
           value = await _showPiUiDialog<Object?>(
             request: request,
             barrierDismissible: false,
-            builder: (_) => McpElicitationDialog(params: request.payload),
+            builder: (_) => McpElicitationDialog(
+              params: request.payload,
+              source: request.extensionId == 'acp' ? 'ACP' : 'MCP',
+            ),
           );
           cancelled = value == null;
           break;
@@ -7465,17 +9407,65 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           cancelled = true;
           break;
       }
-      if (!mounted || !_handledPiUiRequestIds.contains(request.requestId)) {
+      if (!mounted ||
+          _session.id != sessionId ||
+          !_handledPiUiRequestIds.contains(request.requestId)) {
         return;
       }
-      await _client.submitPiExtensionUiResponse(
-        _session.id,
-        request.requestId,
-        value: value,
-        cancelled: cancelled,
-      );
+      final domain = _domainController?.state;
+      final activeId = domain?.session.activeTurnId;
+      final cursor = domain?.agUiCursor;
+      final representedInTurn = domain?.turns.any((turn) =>
+              turn.id == activeId &&
+              turn.segments.any((segment) => segment.activities.any(
+                  (activity) =>
+                      activity.kind == DomainActivityKind.question &&
+                      activity.payload['request_id'] == request.requestId))) ==
+          true;
+      final codexQuestion = request.extensionId == 'codex-app-server' ||
+          request.extensionId == 'codex-mcp';
+      final questions = request.payload['questions'];
+      final hasSecret = questions is List &&
+          questions
+              .whereType<Map>()
+              .any((question) => question['isSecret'] == true);
+      if (domain?.supportsDurableAnswer == true &&
+          !hasSecret &&
+          request.payload['isBlocking'] != false &&
+          activeId != null &&
+          cursor != null &&
+          (representedInTurn || codexQuestion)) {
+        final key =
+            (activeId, request.requestId, jsonEncode([value, cancelled]));
+        final id = _answerCommandIds.putIfAbsent(key, const Uuid().v4);
+        final receipt = await _client
+            .submitDomainAnswer(
+              sessionId,
+              activeId,
+              request.requestId,
+              id,
+              AgUiCursor.parse(cursor).epoch,
+              value: value,
+              cancelled: cancelled,
+            )
+            .timeout(const Duration(seconds: 15));
+        if (mounted &&
+            _session.id == sessionId &&
+            (receipt['status'] == 'rejected' ||
+                receipt['status'] == 'expired')) {
+          _answerCommandIds.remove(key);
+          setState(() => _speechError = receipt['reason']?.toString() ??
+              context.l10n.sessionAnswerRejected);
+        }
+        unawaited(_domainController?.recover());
+      } else {
+        await _client.submitPiExtensionUiResponse(sessionId, request.requestId,
+            value: value, cancelled: cancelled);
+      }
     } catch (_) {
-      // The request may have timed out while the dialog was open.
+      if (mounted && _session.id == sessionId) {
+        unawaited(_domainController?.recover());
+      }
     } finally {
       _handledPiUiRequestIds.remove(request.requestId);
     }
@@ -7623,19 +9613,24 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         existing.id != incoming.id) {
       return incoming;
     }
-    if (incoming.content.isEmpty && existing.content.isNotEmpty) {
-      return incoming.copyWith(content: existing.content);
+    final content = incoming.content.isEmpty && existing.content.isNotEmpty
+        ? existing.content
+        : !incoming.content.startsWith(existing.content) &&
+                !existing.content.startsWith(incoming.content)
+            ? incoming.content
+            : _mergeAssistantStreamContent(
+                existing: existing.content,
+                incoming: incoming.content,
+              );
+    if (content == existing.content &&
+        incoming.sessionId == existing.sessionId &&
+        incoming.createdAt == existing.createdAt &&
+        incoming.replyToMessageId == existing.replyToMessageId &&
+        incoming.failedTurnId == existing.failedTurnId &&
+        mapEquals(incoming.activityPayload, existing.activityPayload)) {
+      return existing;
     }
-    if (!incoming.content.startsWith(existing.content) &&
-        !existing.content.startsWith(incoming.content)) {
-      return incoming;
-    }
-    return incoming.copyWith(
-      content: _mergeAssistantStreamContent(
-        existing: existing.content,
-        incoming: incoming.content,
-      ),
-    );
+    return incoming.copyWith(content: content);
   }
 
   String _mergeAssistantStreamContent({
@@ -7699,7 +9694,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   Future<void> _submitApproval(String choice) async {
     final approval = _pendingApproval;
     final sessionId = _session.id;
-    if (approval == null || _submittingApproval) {
+    if (approval == null ||
+        _submittingApproval ||
+        _isAwaitingSubmittedApprovalResolution) {
       return;
     }
 
@@ -7709,7 +9706,32 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     });
 
     try {
-      await _client.submitApproval(sessionId, approval.requestId, choice);
+      final domain = _domainController?.state;
+      final turnId = domain?.session.activeTurnId;
+      final cursor = domain?.agUiCursor;
+      if (domain?.supportsDurableApproval == true &&
+          turnId != null &&
+          cursor != null) {
+        final fallbackReason = context.l10n.waitingApprovalProcessing;
+        final key = (turnId, approval.requestId, choice);
+        final commandId = _approvalCommandIds.putIfAbsent(key, const Uuid().v4);
+        final result = await _client
+            .submitDomainApproval(
+              sessionId,
+              turnId,
+              approval.requestId,
+              commandId,
+              AgUiCursor.parse(cursor).epoch,
+              choice,
+            )
+            .timeout(const Duration(seconds: 15));
+        if (result['status'] == 'rejected' || result['status'] == 'expired') {
+          _approvalCommandIds.remove(key);
+          throw StateError(result['reason']?.toString() ?? fallbackReason);
+        }
+      } else {
+        await _client.submitApproval(sessionId, approval.requestId, choice);
+      }
       await notificationService.cancelApprovalRequestNotification(sessionId,
           requestId: approval.requestId);
       if (!mounted || _pendingApproval?.requestId != approval.requestId) {
@@ -7734,6 +9756,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         _submittedApprovalRequestId = null;
         _speechError = context.l10n.approvalSubmitFailed('$error');
       });
+      unawaited(_domainController?.recover());
     }
   }
 
@@ -7939,7 +9962,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       if (useSystemSpeech) {
         await _stopSystemListening();
       } else if (useBridgeStreaming) {
-        await _stopBridgeRealtimeAsr();
+        await _finishBridgeVoiceInput();
       } else {
         await _stopRecordingAndTranscribe();
       }
@@ -7953,6 +9976,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       {required bool insertFinalSystemTranscript}) async {
     final useSystemSpeech = _useSystemSpeech();
     final useBridgeStreaming = _usesBridgeRealtimeSpeechForCallMode();
+    final call = _callGeneration;
+    final input = _callInputGeneration;
+    final startedForCall = _callModeEnabled;
+    bool isCurrent() =>
+        mounted &&
+        (!startedForCall ||
+            (_callModeEnabled &&
+                !_callModeMuted &&
+                call == _callGeneration &&
+                input == _callInputGeneration));
     if (!_speechReady) {
       setState(() {
         _voiceInputStarting = true;
@@ -7969,12 +10002,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       }
     }
 
-    if (_isListening) {
+    if (!isCurrent() || _isListening) {
       return false;
     }
 
     if (useBridgeStreaming) {
-      await _startBridgeRealtimeAsr();
+      await _startBridgeRealtimeAsr(
+        insertFinalTranscript: insertFinalSystemTranscript,
+      );
       return _streamingAsrActive || _isListening;
     }
 
@@ -7989,7 +10024,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         await _speechInputService.startListening(
           localeId: _systemAsrLocaleId,
           onResult: (words, isFinal) {
-            if (!mounted) {
+            if (!isCurrent()) {
               return;
             }
             setState(() {
@@ -8011,7 +10046,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       } else {
         _recordingPath = await _audioRecordingService.start();
       }
-      if (!mounted) {
+      if (!isCurrent()) {
+        if (useSystemSpeech) await _speechInputService.cancel();
         return false;
       }
       setState(() {
@@ -8086,9 +10122,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (_useSystemSpeech()) {
       transcript = await _stopSystemListeningForTranscript();
     } else if (_usesBridgeRealtimeSpeechForCallMode()) {
-      await _stopBridgeRealtimeAsr();
-      transcript = _recognizedSpeech.trim();
-      _clearRecognizedSpeechState();
+      transcript = await _finishBridgeVoiceInput();
     } else {
       transcript = await _stopRecordingAndTranscribe(insertTranscript: false);
     }
@@ -8386,6 +10420,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     String? messageId,
     required bool resumeCallModeOnComplete,
   }) async {
+    final call = _callGeneration;
+    final spokenContent = resumeCallModeOnComplete && messageId != null
+        ? callSpokenReply(content, fallback: context.l10n.callDetailsInChat)
+        : CodexFileCitationSyntax.plainText(content);
     if (!_ttsReady) {
       setState(() {
         _setSpeechStatus(context.l10n.reinitializingTts);
@@ -8396,16 +10434,22 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       }
     }
 
+    if (!mounted ||
+        (resumeCallModeOnComplete &&
+            (!_callModeEnabled || call != _callGeneration))) {
+      return;
+    }
     setState(() {
       _speakingMessageId = messageId;
-      final trimmedContent = content.trim();
-      _callModeCurrentTtsText = trimmedContent;
-      _callModeRecentTtsText = trimmedContent;
+      final trimmedSpokenContent = spokenContent.trim();
+      _callModeCurrentTtsText = trimmedSpokenContent;
+      _callModeRecentTtsText = trimmedSpokenContent;
       _callModeRecentTtsExpiresAt = DateTime.now().add(
         _callModeTtsEchoGracePeriod,
       );
-      _callModeSpokenReplyText =
-          resumeCallModeOnComplete ? trimmedContent : _callModeSpokenReplyText;
+      _callModeSpokenReplyText = resumeCallModeOnComplete
+          ? trimmedSpokenContent
+          : _callModeSpokenReplyText;
       _callModeAwaitingPlaybackCompletion = resumeCallModeOnComplete;
       _clearTransientTtsStatus();
     });
@@ -8413,7 +10457,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       unawaited(_maybeResumeCallModeListening());
     }
     try {
-      await _ttsService.speak(content);
+      await _ttsService.speak(spokenContent);
     } catch (error) {
       if (!mounted) {
         return;
@@ -8435,7 +10479,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   bool _maybeAutoSpeakAssistantMessage(String messageId) {
     final shouldAutoSpeak =
         _callModeEnabled || appSettingsController.settings.autoSpeakReplies;
-    if (!shouldAutoSpeak || _isSpeaking) {
+    if (!shouldAutoSpeak ||
+        _isSpeaking ||
+        _callModeAwaitingPlaybackCompletion) {
       return false;
     }
     if (!_callModeEnabled && !_ttsReady) {
@@ -8451,10 +10497,32 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (content.isEmpty || _autoSpokenAssistantMessageIds.contains(messageId)) {
       return false;
     }
-    if (_session.status == SessionStatus.running) {
+    final resultsOnly =
+        _callModeEnabled && appSettingsController.settings.callModeResultsOnly;
+    if (resultsOnly && _domainController?.state != null) {
+      final state = _domainController!.state!;
+      final domainMessage = state.turns
+          .expand((turn) => turn.segments)
+          .map((segment) => segment.message)
+          .where((entry) => entry?.id == messageId)
+          .firstOrNull;
+      if (domainMessage != null &&
+          (domainMessage.purpose != DomainMessagePurpose.finalReply ||
+              domainMessage.state != DomainEntityState.completed)) {
+        return false;
+      }
+    }
+    if (_session.status == SessionStatus.running &&
+        (!_callModeEnabled || resultsOnly)) {
       return false;
     }
     _autoSpokenAssistantMessageIds.add(messageId);
+    if (_directVoiceCall case final direct? when direct.active) {
+      unawaited(direct.announce(
+        callSpokenReply(content, fallback: context.l10n.callDetailsInChat),
+      ));
+      return true;
+    }
     unawaited(
       _speakMessageInternal(
         content,
@@ -8555,7 +10623,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     _callModeCommandAcceptedSpeechCompleter = completer;
     try {
       await _speakMessageInternal(
-        context.l10n.callModeCommandAccepted,
+        appSettingsController.settings.callModeResultsOnly
+            ? context.l10n.callReceived
+            : context.l10n.callModeCommandAccepted,
         messageId: null,
         resumeCallModeOnComplete: false,
       );
@@ -8571,13 +10641,23 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   KeyEventResult _handleMessageInputKeyEvent(FocusNode _, KeyEvent event) {
+    if (_terminalBusy) return KeyEventResult.ignored;
     if (_isMobilePlatform) {
       return KeyEventResult.ignored;
     }
+    final commandSuggestions = _matchingCommandSuggestions;
     final isTabKey = event.logicalKey == LogicalKeyboardKey.tab;
     if (event is KeyDownEvent && isTabKey) {
       if (HardwareKeyboard.instance.isShiftPressed) {
         return KeyEventResult.ignored;
+      }
+      if (_commandQuery.startsWith(r'$') &&
+          _showCommandSuggestions &&
+          commandSuggestions.isNotEmpty) {
+        _applyCommandSuggestion(
+          commandSuggestions[_selectedCommandSuggestionIndex],
+        );
+        return KeyEventResult.handled;
       }
       final hasActiveTurn = _session.status == SessionStatus.running ||
           _session.status == SessionStatus.waiting ||
@@ -8588,10 +10668,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       nextComposerNode.requestFocus();
       return KeyEventResult.handled;
     }
-    final commandSuggestions = _matchingCommandSuggestions;
     final isArrowDown = event.logicalKey == LogicalKeyboardKey.arrowDown;
     final isArrowUp = event.logicalKey == LogicalKeyboardKey.arrowUp;
     final isEscape = event.logicalKey == LogicalKeyboardKey.escape;
+    if (event is KeyDownEvent &&
+        isEscape &&
+        _callModeEnabled &&
+        !_showCommandSuggestions &&
+        !_showFileSuggestions) {
+      unawaited(_endCallAndFocus());
+      return KeyEventResult.handled;
+    }
     if (event is KeyDownEvent &&
         (_showCommandSuggestions || _showFileSuggestions)) {
       if (isArrowDown) {
@@ -8633,11 +10720,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (event is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
-    if (_showCommandSuggestions && commandSuggestions.isNotEmpty) {
-      _applyCommandSuggestion(
-        commandSuggestions[_selectedCommandSuggestionIndex],
-      );
-      return KeyEventResult.handled;
+    if (_showCommandSuggestions) {
+      if (commandSuggestions.isNotEmpty) {
+        _applyCommandSuggestion(
+          commandSuggestions[_selectedCommandSuggestionIndex],
+        );
+        return KeyEventResult.handled;
+      }
+      if (_loadingAgentCommands || _commandQuery == r'$') {
+        return KeyEventResult.handled;
+      }
     }
     final fileSuggestions = _matchingFileCompletions;
     if (_showFileSuggestions && fileSuggestions.isNotEmpty) {
@@ -8660,145 +10752,35 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Future<void> _handlePasteShortcut() async {
-    final pastedPaths = widget.readClipboardAttachments != null
-        ? await widget.readClipboardAttachments!()
+    if (_terminalBusy) return;
+    final attachments = widget.readClipboardAttachments != null
+        ? (await widget.readClipboardAttachments!())
+            .map(ComposerAttachment.local)
+            .toList()
         : widget.readClipboardText == null
-            ? await _readClipboardAttachmentPaths()
-            : const <String>[];
-    if (!mounted) {
-      return;
-    }
-    if (pastedPaths.isNotEmpty) {
-      _addPendingAttachmentPaths(pastedPaths);
+            ? await readComposerClipboardAttachments()
+            : const <ComposerAttachment>[];
+    if (!mounted) return;
+    if (attachments.isNotEmpty) {
+      _addPendingAttachments(attachments);
       return;
     }
 
     final text = widget.readClipboardText != null
         ? await widget.readClipboardText!()
         : (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (!mounted) {
+    if (!mounted ||
+        _terminalBusy ||
+        !insertComposerClipboardText(
+            _controller, text?.replaceAll(RegExp(r'[\uE000-\uF8FF]'), ''))) {
       return;
     }
-    _insertPastedTextAtSelection(text);
-  }
-
-  void _insertPastedTextAtSelection(String? pastedText) {
-    if (pastedText == null || pastedText.isEmpty) {
-      return;
-    }
-    final value = _controller.value;
-    final text = value.text;
-    final selection = value.selection;
-    final start = selection.isValid
-        ? math.min(selection.baseOffset, selection.extentOffset)
-        : text.length;
-    final end = selection.isValid
-        ? math.max(selection.baseOffset, selection.extentOffset)
-        : text.length;
-    final replaceStart = math.max(0, math.min(start, text.length));
-    final replaceEnd = math.max(replaceStart, math.min(end, text.length));
-    final updatedText =
-        '${text.substring(0, replaceStart)}$pastedText${text.substring(replaceEnd)}';
-    final caretOffset = replaceStart + pastedText.length;
-    _controller.value = TextEditingValue(
-      text: updatedText,
-      selection: TextSelection.collapsed(offset: caretOffset),
-    );
     _composerDraftFromVoice = false;
     _markNextComposerChangeAsVoice = false;
   }
 
-  Future<List<String>> _readClipboardAttachmentPaths() async {
-    final clipboard = SystemClipboard.instance;
-    if (clipboard == null) {
-      return const <String>[];
-    }
-    final reader = await clipboard.read();
-    final paths = <String>[];
-
-    for (final item in reader.items) {
-      final fileUri = await item.readValue(Formats.fileUri);
-      if (fileUri != null && fileUri.isScheme('file')) {
-        paths.add(fileUri.toFilePath());
-        continue;
-      }
-
-      for (final candidate in _clipboardFileFormats) {
-        if (!item.canProvide(candidate.format)) {
-          continue;
-        }
-        final path = await _readClipboardFile(
-          item,
-          candidate.format,
-          extension: candidate.extension,
-          fallbackName: candidate.fallbackName,
-        );
-        if (path != null) {
-          paths.add(path);
-          break;
-        }
-      }
-    }
-
-    return paths;
-  }
-
-  Future<String?> _readClipboardFile(
-    ClipboardDataReader reader,
-    FileFormat format, {
-    required String extension,
-    required String fallbackName,
-  }) async {
-    final completer = Completer<String?>();
-    final progress = reader.getFile(
-      format,
-      (dataFile) async {
-        final suggestedName = await reader.getSuggestedName();
-        final fileName = _clipboardFileName(
-          dataFile.fileName ?? suggestedName,
-          fallbackName: fallbackName,
-          extension: extension,
-        );
-        final directory = await getTemporaryDirectory();
-        final file = File(
-          '${directory.path}/omni-code-paste-${DateTime.now().microsecondsSinceEpoch}-$fileName',
-        );
-        await file.writeAsBytes(await dataFile.readAll(), flush: true);
-        if (!completer.isCompleted) {
-          completer.complete(file.path);
-        }
-      },
-      onError: (error) {
-        if (!completer.isCompleted) {
-          completer.completeError(error);
-        }
-      },
-    );
-    if (progress == null && !completer.isCompleted) {
-      completer.complete(null);
-    }
-    if (!completer.isCompleted) {
-      return completer.future;
-    }
-    return completer.future;
-  }
-
-  String _clipboardFileName(
-    String? rawName, {
-    required String fallbackName,
-    required String extension,
-  }) {
-    final trimmed = rawName?.trim();
-    final baseName = trimmed == null || trimmed.isEmpty
-        ? fallbackName
-        : _PendingAttachment.fileNameForPath(trimmed);
-    if (baseName.toLowerCase().endsWith('.$extension')) {
-      return baseName;
-    }
-    return '$baseName.$extension';
-  }
-
-  Future<void> _sendTextMessage() async {
+  Future<void> _sendTextMessage({String? steerTurnId}) async {
+    if (_terminalBusy) return;
     if (_creatingSession) {
       setState(() {
         _speechError = context.l10n.sessionStillCreating;
@@ -8809,7 +10791,20 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return;
     }
 
-    final ({String content, List<DomainAttachment> attachments}) outgoing;
+    final domain = _domainController?.state;
+    if (_client.sessionOutbox != null &&
+        (domain == null ||
+            domain.hasDurableSessionEvents ||
+            _savedComposerDraft != null)) {
+      await _saveOutboxMessage(steerTurnId: steerTurnId);
+      return;
+    }
+
+    final ({
+      String content,
+      List<DomainAttachment> attachments,
+      List<MessageBodyPart>? bodyParts
+    }) outgoing;
     try {
       outgoing = await _buildOutgoingMessageContent();
     } catch (error) {
@@ -8838,6 +10833,142 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       outgoing.content,
       inputMode: inputMode,
       attachments: outgoing.attachments,
+      bodyParts: outgoing.bodyParts,
+    );
+  }
+
+  Future<void> _saveOutboxMessage({String? steerTurnId}) async {
+    if (_terminalBusy) return;
+    if (_savingOutboxMessage || _applyingComposerDraft != null) return;
+    final outbox = _client.sessionOutbox!;
+    final draftGeneration = _composerDraftGeneration;
+    await _composerDraftWrites;
+    if (!mounted ||
+        _terminalBusy ||
+        _savingOutboxMessage ||
+        _applyingComposerDraft != null ||
+        draftGeneration != _composerDraftGeneration) {
+      return;
+    }
+    final savedDraft = _savedComposerDraft;
+    final references = _controller.attachments;
+    final parts = _controller.bodyParts;
+    if (references.isEmpty && _controller.displayText.trim().isEmpty) {
+      setState(() => _speechError = context.l10n.messageInputRequired);
+      return;
+    }
+    final inputMode = _speechStatus == context.l10n.voiceTranscriptionComplete
+        ? 'voice'
+        : 'text';
+    final sessionId = _session.id;
+    final revision = _client.connectionRevision;
+    final logCursor = _domainController?.state?.agUiCursor;
+    final logEpoch = logCursor == null
+        ? savedDraft?.logEpoch ??
+            _outboxMessages.map((item) => item.logEpoch).nonNulls.lastOrNull
+        : AgUiCursor.parse(logCursor).epoch;
+    final draftText = _controller.text;
+    final active = _domainController?.connectionState !=
+            SessionConnectionState.connected ||
+        _domainController?.state?.session.activeTurnId != null ||
+        const {
+          SessionStatus.running,
+          SessionStatus.waiting,
+          SessionStatus.awaitingApproval
+        }.contains(_session.status) ||
+        _domainQueuedMessages.isNotEmpty ||
+        _hasPendingLocalMessage ||
+        _outboxMessages.isNotEmpty;
+    final providerId = _overrideProviderId;
+    final model = _overrideModel;
+    final reasoningEffort = _overrideReasoningEffort;
+    setState(() => _savingOutboxMessage = true);
+    try {
+      final prompt = await _messageSystemPrompt(inputMode, verifyAdb: false);
+      final blobs = <String, Uint8List>{};
+      for (final reference in references) {
+        if (reference.local case final local?) {
+          blobs[reference.id] = await local.file.readAsBytes();
+        }
+      }
+      if (revision != _client.connectionRevision) {
+        throw StateError('Bridge connection changed');
+      }
+      if (_terminalBusy) return;
+      final id = savedDraft?.id ?? const Uuid().v4();
+      await outbox.add(
+          OutboxMessage(
+            id: id,
+            commandId: id,
+            sessionId: sessionId,
+            createdAt: DateTime.now(),
+            commandType: steerTurnId != null
+                ? 'steer'
+                : active
+                    ? 'enqueue'
+                    : 'start',
+            logEpoch: logEpoch,
+            options: {
+              if (steerTurnId != null) 'turn_id': steerTurnId,
+              'input_mode': inputMode,
+              if (prompt != null) 'system_prompt': prompt,
+              if (providerId != null) 'provider_id': providerId,
+              if (model != null) 'model': model,
+              if (reasoningEffort != null)
+                'reasoning_effort': reasoningEffort.apiValue,
+            },
+            textParts: parts,
+            attachments: [
+              for (final reference in references)
+                _outboxAttachmentFor(reference),
+            ],
+          ),
+          blobs,
+          replacingDraftRevision: savedDraft?.revision);
+      if (!mounted || sessionId != _session.id) return;
+      setState(() {
+        _speechError = null;
+        if (_savedComposerDraft?.id == savedDraft?.id) {
+          _savedComposerDraft = null;
+          _savedComposerText = '';
+        }
+        if (_controller.text == draftText) {
+          _controller.clear();
+          _composerDraftFromVoice = false;
+          _markNextComposerChangeAsVoice = false;
+        }
+      });
+      _jumpToBottom();
+      _requestComposerFocusAfterFrame(consumeReturnRequest: false);
+    } catch (error) {
+      if (mounted && sessionId == _session.id) {
+        setState(() => _speechError = context.l10n.sendFailed('$error'));
+      }
+    } finally {
+      if (mounted) setState(() => _savingOutboxMessage = false);
+    }
+  }
+
+  OutboxAttachment _outboxAttachmentFor(DraftAttachment reference) {
+    final old = reference.uploaded;
+    return OutboxAttachment(
+      id: reference.id,
+      label: reference.label,
+      fileName: reference.fileName,
+      isImage: reference.isImage,
+      uploadClaim: reference.uploadClaim,
+      uploaded: old == null
+          ? null
+          : DomainAttachment(
+              id: old.id,
+              kind: old.kind,
+              fileName: old.fileName,
+              contentType: old.contentType,
+              sizeBytes: old.sizeBytes,
+              url: old.url,
+              attachmentId: reference.id,
+              label: reference.label,
+            ),
     );
   }
 
@@ -8858,6 +10989,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           input.content,
           inputMode: 'text',
           attachments: input.attachments,
+          bodyParts: input.bodyParts,
         );
       }
       return;
@@ -8870,6 +11002,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       return;
     }
     if (draft.state != _LocalMessageState.failed) return;
+    if (draft.requiresServerQueue) {
+      await _sendQueuedDraft(messageId);
+      return;
+    }
     if (_session.status == SessionStatus.running ||
         _session.status == SessionStatus.awaitingApproval ||
         _hasPendingLocalMessage) {
@@ -8886,6 +11022,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       inputMode: draft.inputMode,
       localMessageId: messageId,
       attachments: draft.attachments,
+      bodyParts: draft.bodyParts,
     );
   }
 
@@ -8893,40 +11030,54 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     String content, {
     required String inputMode,
     List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
   }) async {
+    if (_terminalBusy) return;
     final status = _session.status;
     final shouldQueue = status == SessionStatus.running ||
         status == SessionStatus.awaitingApproval ||
         _pendingApproval != null ||
-        _hasPendingLocalMessage;
+        _hasPendingLocalMessage ||
+        _domainQueuedMessages.isNotEmpty;
     if (shouldQueue) {
-      _queueLocalMessage(
+      final durable = _domainController?.state?.queued != null;
+      final messageId = _queueLocalMessage(
         content,
         inputMode: inputMode,
         attachments: attachments,
+        bodyParts: bodyParts,
+        requiresServerQueue: durable,
       );
-      unawaited(_dispatchQueuedLocalMessageIfPossible());
+      if (durable) {
+        await _sendQueuedDraft(messageId);
+      } else {
+        unawaited(_dispatchQueuedLocalMessageIfPossible());
+      }
       return;
     }
     await _submitLocalMessage(
       content,
       inputMode: inputMode,
       attachments: attachments,
+      bodyParts: bodyParts,
     );
   }
 
-  void _queueLocalMessage(
+  String _queueLocalMessage(
     String content, {
     required String inputMode,
     List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
+    bool requiresServerQueue = false,
   }) {
     final createdAt = DateTime.now();
-    final messageId = 'local-${createdAt.microsecondsSinceEpoch}';
+    final messageId = 'local-${const Uuid().v4()}';
     final localMessage = ChatMessage(
       id: messageId,
       sessionId: _session.id,
       role: MessageRole.user,
-      content: _contentWithDomainAttachments(content, attachments),
+      content: _contentWithDomainAttachments(content, attachments,
+          bodyParts: bodyParts),
       createdAt: createdAt,
     );
     setState(() {
@@ -8934,20 +11085,182 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _controller.clear();
       _composerDraftFromVoice = false;
       _markNextComposerChangeAsVoice = false;
-      _pendingAttachments.clear();
-      _retainedDraftAttachments.clear();
       _messages.add(localMessage);
+      _messageIndexById.putIfAbsent(
+        messageId,
+        () => _messages.length - 1,
+      );
+      _messageById[messageId] = localMessage;
       _localMessageStates[messageId] = _LocalMessageDraft(
-        state: _LocalMessageState.queued,
+        state: requiresServerQueue
+            ? _LocalMessageState.pending
+            : _LocalMessageState.queued,
+        requiresServerQueue: requiresServerQueue,
         inputMode: inputMode,
         createdAt: createdAt,
         clientMessageId: messageId,
         content: content,
         attachments: attachments,
+        bodyParts: bodyParts,
       );
     });
     _jumpToBottom();
     _requestComposerFocusAfterFrame(consumeReturnRequest: false);
+    return messageId;
+  }
+
+  Future<void> _sendQueuedDraft(String messageId) async {
+    if (_terminalBusy) return;
+    final draft = _localMessageStates[messageId];
+    if (draft == null) return;
+    final targetSession = _session.id;
+    setState(() {
+      _localMessageStates[messageId] =
+          draft.withState(_LocalMessageState.pending);
+    });
+    try {
+      final queued = await _reconcileQueueCommand(
+        messageId,
+        targetSession,
+        _client.enqueueDomainTurn(
+          targetSession,
+          commandId: messageId,
+          messageId: messageId,
+          content: draft.content,
+          bodyParts: draft.bodyParts,
+          inputMode: draft.inputMode,
+          attachments: draft.attachments,
+          systemPrompt: await _messageSystemPrompt(draft.inputMode),
+          providerId: _overrideProviderId,
+          reasoningEffort: _overrideReasoningEffort,
+          model: _overrideModel,
+        ),
+      );
+      if (!mounted || targetSession != _session.id) return;
+      setState(() {
+        final current = _localMessageStates[messageId];
+        if (current != null) {
+          _localMessageStates[messageId] = current
+              .withState(_LocalMessageState.serverQueued, serverQueue: queued);
+        }
+      });
+      unawaited(_domainController?.recover());
+    } catch (error) {
+      if (!mounted || targetSession != _session.id) return;
+      setState(() {
+        final current = _localMessageStates[messageId];
+        if (current != null) {
+          _localMessageStates[messageId] = current.withState(
+            error is SessionDeliveryUnconfirmed
+                ? _LocalMessageState.unconfirmed
+                : _LocalMessageState.failed,
+          );
+        }
+      });
+    }
+  }
+
+  Future<DomainQueuedTurn> _reconcileQueueCommand(String commandId,
+      String targetSession, Future<DomainQueuedTurn> request) async {
+    try {
+      return await request.timeout(const Duration(seconds: 35));
+    } catch (error) {
+      if (error is SessionCommandHttpException && !error.outcomeUnknown)
+        rethrow;
+      try {
+        final receipt = await _client
+            .getSessionCommandResult(targetSession, commandId)
+            .timeout(const Duration(seconds: 5));
+        if (receipt?['status'] == 'claimed') {
+          throw const SessionCommandHttpException(
+              409, 'The task was already taken from the queue');
+        }
+        final queued = receipt?['queued_turn'];
+        if (queued is Map<String, dynamic>) {
+          return DomainQueuedTurn.fromJson(queued);
+        }
+      } on SessionCommandHttpException catch (receiptError) {
+        if (receiptError.statusCode == 409) rethrow;
+      } catch (_) {
+        // Recovery still reads the authoritative queue when the connection returns.
+      }
+      throw SessionDeliveryUnconfirmed(error);
+    }
+  }
+
+  Future<void> _withdrawServerQueueItem(DomainQueuedTurn item) async {
+    if (!_withdrawingQueueIds.add(item.queueId)) return;
+    setState(() {});
+    final targetSession = _session.id;
+    final outbox = _client.sessionOutbox;
+    if (outbox != null) {
+      try {
+        final revision = _client.connectionRevision;
+        final cursor = _domainController?.state?.agUiCursor;
+        await _saveComposerDraft(force: true);
+        if (!mounted ||
+            _session.id != targetSession ||
+            revision != _client.connectionRevision) {
+          return;
+        }
+        await outbox.withdrawQueued(targetSession, item.queueId,
+            logEpoch: cursor == null ? null : AgUiCursor.parse(cursor).epoch);
+      } catch (error) {
+        if (mounted && _session.id == targetSession) {
+          setState(() => _speechError = context.l10n.sendFailed('$error'));
+        }
+      } finally {
+        _withdrawingQueueIds.remove(item.queueId);
+        if (mounted && _session.id == targetSession) setState(() {});
+      }
+      return;
+    }
+    final commandId = _withdrawalCommandIds.putIfAbsent(
+        item.queueId, () => const Uuid().v4());
+    try {
+      final withdrawn = await _reconcileQueueCommand(
+          commandId,
+          targetSession,
+          _client.withdrawDomainQueuedTurn(
+              targetSession, commandId, item.queueId));
+      if (!mounted || targetSession != _session.id) return;
+      setState(() {
+        _localMessageStates.remove(withdrawn.messageId);
+        _domainQueuedMessages.remove(withdrawn.messageId);
+        _messages.removeWhere((message) => message.id == withdrawn.messageId);
+        _reindexMessages();
+        _controller.appendMessage(
+            withdrawn.content, withdrawn.attachments, withdrawn.bodyParts);
+      });
+      _requestComposerFocusAfterFrame(consumeReturnRequest: false);
+    } catch (error) {
+      if (mounted && targetSession == _session.id) {
+        setState(() => _speechError = context.l10n.sendFailed('$error'));
+      }
+    } finally {
+      _withdrawingQueueIds.remove(item.queueId);
+      if (mounted && targetSession == _session.id) {
+        setState(() {});
+        unawaited(_domainController?.recover());
+      }
+    }
+  }
+
+  Future<void> _withdrawLocalOutboxMessage(OutboxMessage message) async {
+    final outbox = _client.sessionOutbox;
+    if (outbox == null) return;
+    await _outboxAction(() async {
+      final revision = _client.connectionRevision;
+      await _saveComposerDraft(force: true);
+      if (!mounted ||
+          _session.id != message.sessionId ||
+          revision != _client.connectionRevision) {
+        return;
+      }
+      if (!await outbox.withdrawLocal(message.id)) {
+        unawaited(_domainController?.recover());
+      }
+    });
   }
 
   Future<void> _dispatchQueuedLocalMessageIfPossible() async {
@@ -8989,12 +11302,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             _LocalMessageState.steering,
           ),
         );
+        final prompt = await _client.liveAdbPrompt(_session.id);
+        final parts = entry.value.bodyParts;
         final result = await _domainController!.steer(
           turnId,
-          entry.value.content,
+          [if (prompt != null) prompt, entry.value.content].join('\n\n'),
           commandId: entry.key,
           userMessageId: entry.key,
           attachments: entry.value.attachments,
+          bodyParts: parts == null || prompt == null
+              ? parts
+              : [MessageTextPart('$prompt\n\n'), ...parts],
         );
         if (!mounted) return;
         accepted = result == SessionSteeringResult.accepted;
@@ -9014,6 +11332,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           inputMode: entry.value.inputMode,
           localMessageId: entry.key,
           attachments: entry.value.attachments,
+          bodyParts: entry.value.bodyParts,
         );
       }
     } catch (error) {
@@ -9040,20 +11359,16 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (draft == null || draft.state != _LocalMessageState.queued) {
       return;
     }
-    final index = _messages.indexWhere((item) => item.id == messageId);
+    final index = _messageIndex(messageId);
     if (index < 0) {
       return;
     }
     setState(() {
       _messages.removeAt(index);
+      _reindexMessages();
       _localMessageStates.remove(messageId);
-      _controller.text = draft.content;
-      _retainedDraftAttachments
-        ..clear()
-        ..addAll(draft.attachments);
-      _controller.selection = TextSelection.collapsed(
-        offset: _controller.text.length,
-      );
+      _controller.appendMessage(
+          draft.content, draft.attachments, draft.bodyParts);
       _composerDraftFromVoice = draft.inputMode == 'voice';
       _markNextComposerChangeAsVoice = false;
       _speechError = null;
@@ -9062,20 +11377,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   void _withdrawQueuedMessage(String messageId) {
-    final index = _messages.indexWhere((item) => item.id == messageId);
-    if (index < 0) {
-      return;
-    }
-    setState(() {
-      final removedMessages = _messages.sublist(index).toList(growable: false);
-      _messages.removeRange(index, _messages.length);
-      for (final removedMessage in removedMessages) {
-        _localMessageStates.remove(removedMessage.id);
-      }
-      _speechError = null;
-    });
+    _editQueuedMessage(messageId);
     _jumpToBottom();
-    _requestComposerFocusAfterFrame(consumeReturnRequest: false);
   }
 
   void _dismissUnsentMessage(String messageId) {
@@ -9090,6 +11393,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     setState(() {
       if (failedInput) _dismissedFailedInputIds.add(messageId);
       _messages.removeWhere((message) => message.id == messageId);
+      _reindexMessages();
       _localMessageStates.remove(messageId);
       _speechError = null;
     });
@@ -9100,9 +11404,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   Future<bool> _submitLocalMessage(
     String content, {
     required String inputMode,
+    bool preserveComposer = false,
     String? localMessageId,
     List<DomainAttachment> attachments = const [],
+    List<MessageBodyPart>? bodyParts,
   }) async {
+    if (_terminalBusy) return false;
     final previousStatus = _session.status;
     final createdAt = localMessageId == null
         ? DateTime.now()
@@ -9113,22 +11420,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       id: messageId,
       sessionId: _session.id,
       role: MessageRole.user,
-      content: _contentWithDomainAttachments(content, attachments),
+      content: _contentWithDomainAttachments(content, attachments,
+          bodyParts: bodyParts),
       createdAt: createdAt,
     );
     setState(() {
       _speechError = null;
       if (localMessageId == null) {
-        _controller.clear();
-        _composerDraftFromVoice = false;
-        _markNextComposerChangeAsVoice = false;
-        _pendingAttachments.clear();
-        _retainedDraftAttachments.clear();
+        if (!preserveComposer) {
+          _controller.clear();
+          _composerDraftFromVoice = false;
+          _markNextComposerChangeAsVoice = false;
+        }
         _messages.add(localMessage);
+        _messageIndexById.putIfAbsent(
+          messageId,
+          () => _messages.length - 1,
+        );
+        _messageById[messageId] = localMessage;
       } else {
-        final index = _messages.indexWhere((item) => item.id == localMessageId);
+        final index = _messageIndex(localMessageId);
         if (index >= 0) {
-          _messages[index] = localMessage;
+          _replaceMessageAt(index, localMessage);
         }
       }
       _localMessageStates[messageId] = _LocalMessageDraft(
@@ -9138,6 +11451,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         clientMessageId: messageId,
         content: content,
         attachments: attachments,
+        bodyParts: bodyParts,
       );
       _session = _session.copyWith(
         status: SessionStatus.waiting,
@@ -9160,13 +11474,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       await domainController.send(
         content,
         inputMode: inputMode,
-        systemPrompt: _messageSystemPrompt(inputMode),
+        systemPrompt: await _messageSystemPrompt(inputMode),
         providerId: _overrideProviderId,
         reasoningEffort: _overrideReasoningEffort,
         model: _overrideModel,
         commandId: messageId,
         userMessageId: messageId,
         attachments: attachments,
+        bodyParts: bodyParts,
       );
       if (!mounted) {
         return false;
@@ -9179,11 +11494,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       }
       setState(() {
         final draft = _localMessageStates[messageId];
-        final localIndex = _messages.indexWhere(
-          (message) => message.id == messageId,
-        );
+        final localIndex = _messageIndex(messageId);
         if (localIndex >= 0) {
-          _messages[localIndex] = localMessage;
+          _replaceMessageAt(localIndex, localMessage);
         }
         if (draft != null) {
           _localMessageStates[messageId] = _LocalMessageDraft(
@@ -9193,6 +11506,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             clientMessageId: draft.clientMessageId,
             content: draft.content,
             attachments: draft.attachments,
+            bodyParts: draft.bodyParts,
           );
           _session = _session.copyWith(
             status: SessionStatus.running,
@@ -9218,6 +11532,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           _localMessageStates.remove(messageId);
           return;
         }
+        if (error is SessionDeliveryUnconfirmed) {
+          final pending = _localMessageStates[messageId];
+          if (pending != null) {
+            _localMessageStates[messageId] =
+                pending.withState(_LocalMessageState.unconfirmed);
+          }
+          return;
+        }
         _localMessageStates[messageId] = _LocalMessageDraft(
           state: _LocalMessageState.failed,
           inputMode: inputMode,
@@ -9225,6 +11547,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           clientMessageId: messageId,
           content: content,
           attachments: attachments,
+          bodyParts: bodyParts,
         );
         _speechError = context.l10n.sendFailed('$error');
         if (_session.status == SessionStatus.waiting &&
@@ -9235,6 +11558,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               DomainSessionStatus.awaitingApproval =>
                 SessionStatus.awaitingApproval,
               DomainSessionStatus.failed => SessionStatus.failed,
+              DomainSessionStatus.interrupted => SessionStatus.interrupted,
               DomainSessionStatus.idle => SessionStatus.idle,
               null => previousStatus == SessionStatus.waiting
                   ? SessionStatus.idle
@@ -9249,8 +11573,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
   }
 
-  String? _messageSystemPrompt(String inputMode) {
-    final prompts = <String>[];
+  Future<String?> _messageSystemPrompt(String inputMode,
+      {bool verifyAdb = true}) async {
+    final adbPrompt = verifyAdb
+        ? await _client.liveAdbPrompt(_session.id)
+        : _client.adbPrompt(_session.id);
+    final prompts = <String>[if (adbPrompt != null) adbPrompt];
     if (_session.briefReplyMode &&
         appSettingsController.settings.compressAssistantReplies) {
       final maxChars =
@@ -9270,51 +11598,61 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     return prompts.isEmpty ? null : prompts.join('\n\n');
   }
 
-  Future<({String content, List<DomainAttachment> attachments})>
-      _buildOutgoingMessageContent() async {
-    final trimmedText = _controller.text.trim();
-    final attachments = <DomainAttachment>[
-      ..._retainedDraftAttachments,
-      ...await _uploadDomainAttachments(),
-    ];
-    return (content: trimmedText, attachments: attachments);
-  }
-
-  Future<List<DomainAttachment>> _uploadDomainAttachments() async {
-    if (_pendingAttachments.isEmpty) {
-      return const [];
+  Future<
+      ({
+        String content,
+        List<DomainAttachment> attachments,
+        List<MessageBodyPart>? bodyParts
+      })> _buildOutgoingMessageContent() async {
+    final references = _controller.attachments;
+    final content = _controller.displayText.trim();
+    if (references.isEmpty) {
+      return (
+        content: content,
+        attachments: const <DomainAttachment>[],
+        bodyParts: null
+      );
     }
-    setState(() {
-      _uploadingAttachments = true;
-    });
+    final parts = _controller.bodyParts;
+    final draftValue = _controller.text;
+    setState(() => _uploadingAttachments = true);
     try {
-      final attachments = <DomainAttachment>[];
-      for (final attachment in _pendingAttachments) {
-        final uploaded = await _client.uploadFile(attachment.path);
-        final url = _attachmentMarkdownUrl(uploaded);
-        final fileName = uploaded.fileName.isNotEmpty
-            ? uploaded.fileName
-            : attachment.fileName;
-        final isImage =
-            attachment.isImage || uploaded.contentType.startsWith('image/');
-        attachments.add(
-          DomainAttachment(
-            id: uploaded.id,
-            kind: isImage ? 'image' : 'file',
-            fileName: fileName,
-            contentType: uploaded.contentType,
-            sizeBytes: uploaded.sizeBytes,
-            url: url,
-          ),
+      final attachments = await Future.wait(references.map((reference) async {
+        final previous = reference.uploaded;
+        if (previous != null) {
+          return DomainAttachment(
+            id: previous.id,
+            kind: previous.kind,
+            fileName: previous.fileName,
+            contentType: previous.contentType,
+            sizeBytes: previous.sizeBytes,
+            url: previous.url,
+            attachmentId: reference.id,
+            label: reference.label,
+          );
+        }
+        final local = reference.local!;
+        final uploaded = await local.upload(_client);
+        return reference.uploaded = DomainAttachment(
+          id: uploaded.id,
+          kind: local.isImage || uploaded.contentType.startsWith('image/')
+              ? 'image'
+              : 'file',
+          fileName:
+              uploaded.fileName.isEmpty ? local.fileName : uploaded.fileName,
+          contentType: uploaded.contentType,
+          sizeBytes: uploaded.sizeBytes,
+          url: _attachmentMarkdownUrl(uploaded),
+          attachmentId: reference.id,
+          label: reference.label,
         );
+      }));
+      if (mounted && _controller.text != draftValue) {
+        throw StateError('The draft changed during upload');
       }
-      return attachments;
+      return (content: content, attachments: attachments, bodyParts: parts);
     } finally {
-      if (mounted) {
-        setState(() {
-          _uploadingAttachments = false;
-        });
-      }
+      if (mounted) setState(() => _uploadingAttachments = false);
     }
   }
 
@@ -9330,10 +11668,28 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   String _contentWithDomainAttachments(
     String content,
-    List<DomainAttachment> attachments,
-  ) {
+    List<DomainAttachment> attachments, {
+    List<MessageBodyPart>? bodyParts,
+  }) {
+    if (bodyParts != null) {
+      final byId = {
+        for (final attachment in attachments)
+          attachment.attachmentId: attachment
+      };
+      content = bodyParts
+          .map((part) => switch (part) {
+                MessageTextPart(:final text) => text,
+                MessageAttachmentPart(:final attachmentId) => switch (
+                      byId[attachmentId]) {
+                    final attachment? =>
+                      '[\\[${attachment.label}\\]](${attachment.url})',
+                    null => '',
+                  },
+              })
+          .join();
+    }
     final markdown = attachments.map((attachment) {
-      final label = _PendingAttachment.escapeMarkdownLabel(
+      final label = ComposerAttachment.escapeMarkdownLabel(
         attachment.fileName.isEmpty ? 'attachment' : attachment.fileName,
       );
       return attachment.kind == 'image' ||
@@ -9347,6 +11703,12 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   String? _speechPlaybackSystemPrompt(String inputMode) {
+    if (_callModeEnabled) {
+      return 'A voice call is active. Start your final reply with one or two short, '
+          'natural sentences in the user’s language covering the outcome, plan, '
+          'or the question that blocks progress. Keep paths, file names, code and '
+          'command output in a separate paragraph for the written conversation.';
+    }
     if (!appSettingsController.settings.speechPlaybackPromptEnabled) {
       return null;
     }
@@ -9521,7 +11883,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   Future<void> _cancelReply() async {
-    if (_creatingSession || _cancellingReply) {
+    if (_creatingSession || _cancellingReply || _nativeStopPending) {
       return;
     }
     final pendingEntry = _localMessageStates.entries
@@ -9529,13 +11891,14 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         .cast<MapEntry<String, _LocalMessageDraft>?>()
         .firstWhere((_) => true, orElse: () => null);
     if (_session.status == SessionStatus.waiting && pendingEntry != null) {
-      final index = _messages.indexWhere((item) => item.id == pendingEntry.key);
+      final index = _messageIndex(pendingEntry.key);
       final pendingMessage = index >= 0 ? _messages[index] : null;
       setState(() {
         _cancellingPendingLocalMessageId = pendingEntry.key;
         _localMessageStates.remove(pendingEntry.key);
         if (index >= 0) {
           _messages.removeAt(index);
+          _reindexMessages();
         }
         _pendingApproval = null;
         _submittingApproval = false;
@@ -9554,6 +11917,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       });
       _syncSessionSummaryCache();
       _requestComposerFocusAfterFrame(consumeReturnRequest: false);
+      return;
+    }
+    final domain = _domainController?.state;
+    final turnId = domain?.session.activeTurnId;
+    final cursor = domain?.agUiCursor;
+    if (domain?.supportsDurableCancellation == true &&
+        turnId != null &&
+        cursor != null) {
+      await _requestDurableStop(turnId, AgUiCursor.parse(cursor).epoch);
       return;
     }
     setState(() {
@@ -9598,12 +11970,53 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     }
   }
 
+  Future<void> _requestDurableStop(String turnId, String epoch) async {
+    final sessionId = _session.id;
+    if (_stopCommandTurnId != turnId) {
+      _stopCommandTurnId = turnId;
+      _stopCommandId = null;
+    }
+    final commandId = _stopCommandId ??= const Uuid().v4();
+    setState(() {
+      _cancellingReply = true;
+      _stopRequestError = null;
+    });
+    try {
+      final receipt = await _client
+          .requestDomainCancel(sessionId, turnId, commandId, epoch)
+          .timeout(const Duration(seconds: 15));
+      if (!mounted || _session.id != sessionId) return;
+      if (receipt['status'] == 'rejected') {
+        setState(() {
+          _stopCommandId = null;
+          _stopRequestError =
+              receipt['reason'] as String? ?? context.l10n.sessionStopRejected;
+        });
+      }
+    } on SessionCommandHttpException catch (error) {
+      if (mounted && _session.id == sessionId && !error.outcomeUnknown) {
+        setState(() => _stopRequestError = error.message);
+      }
+    } catch (_) {
+      // Reconcile the original turn. A timeout does not prove that it stopped.
+    } finally {
+      if (mounted && _session.id == sessionId) {
+        setState(() => _cancellingReply = false);
+        unawaited(_domainController?.recover());
+      }
+    }
+  }
+
   Future<void> _enableCallMode() async {
     if (_callModeUnavailableMessage != null) {
       return;
     }
+    if (_callModeEnabled || _isListening || _voiceInputStarting) return;
+    _callGeneration++;
     setState(() {
+      _speechError = null;
       _callModeEnabled = true;
+      _callModeMuted = false;
       _voiceInputStarting = false;
       _callModeAwaitingPlaybackCompletion = false;
       _callModeSpokenReplyText = null;
@@ -9614,11 +12027,50 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _completeCallModeCommandAcceptedSpeech();
       _callModeSpeechHintState = null;
     });
-    await _maybeResumeCallModeListening();
+    if (!kIsWeb && appSettingsController.settings.realtimeVoice.enabled) {
+      final call = _directVoiceCall ??= ConversationVoiceCall(
+        client: _client,
+        onTranscript: (text) async {
+          final activeCall = _callGeneration;
+          final submitted = await _submitLocalMessage(
+            text,
+            inputMode: 'voice',
+            preserveComposer: true,
+          );
+          if (mounted &&
+              submitted &&
+              _callModeEnabled &&
+              activeCall == _callGeneration) {
+            await _directVoiceCall?.announce(context.l10n.callReceived);
+          }
+        },
+      )..addListener(_onDirectVoiceChanged);
+      await call.start(
+          localeId: Localizations.localeOf(context).toLanguageTag());
+    } else {
+      await _maybeResumeCallModeListening();
+    }
+  }
+
+  void _onDirectVoiceChanged() {
+    if (!mounted) return;
+    final direct = _directVoiceCall;
+    if (direct == null) return;
+    setState(() {
+      _callModeEnabled = direct.active;
+      if (direct.failed) _speechError = context.l10n.callConnectionFailed;
+    });
   }
 
   Future<void> _disableCallMode() async {
-    final shouldCancelListening = _isListening && _useSystemSpeech();
+    _callGeneration++;
+    final direct = _directVoiceCall;
+    if (direct?.active == true) {
+      await direct!.stop();
+      return;
+    }
+    final shouldCancelListening =
+        (_isListening || _voiceInputStarting) && _useSystemSpeech();
     final shouldCancelBridgeStreaming =
         _streamingAsrActive && _usesBridgeRealtimeSpeechForCallMode();
     final shouldCancelBridgeStarting =
@@ -9638,6 +12090,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       _callModeInterruptedCurrentReply = false;
       _callModeSpeechHintState = null;
     });
+    _completeCallModeCommandAcceptedSpeech();
+    unawaited(_stopSpeaking());
     if (shouldCancelBridgeStreaming || shouldCancelBridgeStarting) {
       await _stopBridgeRealtimeAsr();
     }
@@ -9663,6 +12117,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   Future<void> _maybeResumeCallModeListening() async {
     final listeningForInterruptions = _shouldListenForCallModeInterruptions;
     if (!_callModeEnabled ||
+        _callModeMuted ||
+        _directVoiceCall?.active == true ||
         _creatingSession ||
         !_appInForeground ||
         _session.status == SessionStatus.awaitingApproval ||
@@ -9706,9 +12162,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     String transcript, {
     required bool stopListeningFirst,
   }) async {
-    if (_systemTranscriptCompleting) {
+    if (_systemTranscriptCompleting || !_callModeEnabled || _callModeMuted)
       return;
-    }
+    final call = _callGeneration;
     _systemTranscriptCompleting = true;
     try {
       if (stopListeningFirst) {
@@ -9730,6 +12186,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           return;
         }
       }
+      if (!mounted ||
+          !_callModeEnabled ||
+          _callModeMuted ||
+          call != _callGeneration) return;
       final submitted = await _finalizeSystemTranscript(
         transcript,
         autoSend: true,
@@ -9800,6 +12260,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     return [
       settings.asrProvider.name,
       settings.ttsProvider.name,
+      settings.trimAsrSilence.toString(),
       speechPluginRegistry.selectedPluginIdForCapability(
             SpeechPluginCapability.realtimeAsr,
           ) ??
@@ -10040,9 +12501,18 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     if (!autoSend) {
       return true;
     }
+    final call = _callGeneration;
+    if (appSettingsController.settings.callModeResultsOnly) {
+      await _speakCallModeCommandAcceptedBeforeListening();
+      if (!mounted ||
+          !_callModeEnabled ||
+          _callModeMuted ||
+          call != _callGeneration) return false;
+    }
     final submitted = await _submitLocalMessage(
       trimmedTranscript,
       inputMode: 'voice',
+      preserveComposer: true,
     );
     if (submitted && _callModeEnabled && _callModeAllowInterruptions) {
       unawaited(_maybeResumeCallModeListening());
@@ -10050,7 +12520,8 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     return submitted;
   }
 
-  Future<void> _startBridgeRealtimeAsr() async {
+  Future<void> _startBridgeRealtimeAsr(
+      {bool insertFinalTranscript = true}) async {
     if (_streamingAsrActive) {
       return;
     }
@@ -10082,19 +12553,35 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     });
 
     final startedForCallMode = _callModeEnabled;
+    final trimSilence = appSettingsController.settings.trimAsrSilence;
+    var completedInput = '';
+    final call = _callGeneration;
+    final input = _callInputGeneration;
+    bool isCurrent() =>
+        mounted &&
+        (!startedForCallMode ||
+            (_callModeEnabled &&
+                !_callModeMuted &&
+                call == _callGeneration &&
+                input == _callInputGeneration));
     try {
       debugPrint('[call-mode] starting bridge realtime ASR');
       final audioStream =
           (await _audioRecordingService.startStream()).asBroadcastStream();
-      final localVadStart = _startLocalVadForCallMode(audioStream);
+      if (!isCurrent()) {
+        await _audioRecordingService.cancel();
+        return;
+      }
+      final localVadStart =
+          trimSilence ? null : _startLocalVadForCallMode(audioStream);
       await _bridgeRealtimeAsrService.start(
         audioStream: audioStream,
         config: _bridgeRealtimeAsrConfig(),
         onUtterance: (utterance) {
           debugPrint(
-            '[call-mode] bridge utterance final=${utterance.isFinal} text=${utterance.text}',
+            '[call-mode] bridge utterance final=${utterance.isFinal} ',
           );
-          if (!mounted) {
+          if (!isCurrent()) {
             return;
           }
           if (_callModeSubmittingVoiceUtterance &&
@@ -10121,8 +12608,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             _localVadFinalizingUtterance = false;
             debugPrint(
               '[call-mode] bridge final gate accepted=$accepted ttsEcho=$ttsEcho '
-              'speakerAccepted=${utterance.speakerAccepted} '
-              'raw=$rawTranscript text=$transcriptText',
+              'speakerAccepted=${utterance.speakerAccepted}',
             );
           }
           final canInterruptCurrentSpeech =
@@ -10142,12 +12628,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
             return;
           }
           setState(() {
-            _recognizedSpeech = transcriptText;
+            if (startedForCallMode || insertFinalTranscript) {
+              _recognizedSpeech = transcriptText;
+            } else {
+              _recognizedSpeech = '$completedInput $transcriptText'.trim();
+              if (utterance.isFinal) completedInput = _recognizedSpeech;
+            }
             _recognizedSpeechPendingSpeakerVerification = pendingVerification;
             _recognizedSpeechRejectedSpeaker = rejectedSpeaker;
             _recognizedSpeechRejectedWakeWord = false;
             _recognizedSpeechRejectedOther = rejectedOther;
-            if (!_callModeEnabled && utterance.isFinal) {
+            if (!_callModeEnabled &&
+                utterance.isFinal &&
+                insertFinalTranscript) {
               _insertVoiceTranscriptAtSelection(transcriptText);
             }
             if (utterance.isFinal) {
@@ -10157,7 +12650,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           if (utterance.isFinal && _callModeEnabled && accepted && !ttsEcho) {
             _setSpeechStatus(context.l10n.voiceTranscriptionComplete);
             debugPrint(
-              '[call-mode] bridge command accepted for agent submit text=$transcriptText',
+              '[call-mode] bridge command accepted for agent submit',
             );
             final shouldWaitForInterrupt = _callModeInterruptFuture != null;
             _callModeSubmittingVoiceUtterance = true;
@@ -10174,7 +12667,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           if (!mounted) {
             return;
           }
-          if (startedForCallMode && !_callModeEnabled) {
+          if (startedForCallMode && !isCurrent()) {
             return;
           }
           setState(() {
@@ -10191,13 +12684,17 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         },
         onSpeechStarted: () {
           debugPrint('[call-mode] bridge VAD speech_started');
+          if (trimSilence && startedForCallMode && isCurrent()) {
+            _handleCallModeSpeechActivity();
+            _callModeInterruptFuture = _handleCallModeSpeechStarted();
+          }
         },
       );
       await localVadStart;
       if (!mounted) {
         return;
       }
-      if (startedForCallMode && !_callModeEnabled) {
+      if (startedForCallMode && !isCurrent()) {
         await _stopBridgeRealtimeAsr();
         return;
       }
@@ -10217,7 +12714,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       if (!mounted) {
         return;
       }
-      if (startedForCallMode && !_callModeEnabled) {
+      if (startedForCallMode && !isCurrent()) {
         setState(() {
           _voiceInputStarting = false;
           _isListening = false;
@@ -10269,6 +12766,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   void _finishRealtimeUtteranceForLocalVad() {
     if (!_callModeEnabled ||
         !_streamingAsrActive ||
+        appSettingsController.settings.trimAsrSilence ||
         _localVadFinalizingUtterance) {
       return;
     }
@@ -10297,6 +12795,27 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       await _audioRecordingService.cancel();
     } catch (error) {
       debugPrint('[call-mode] failed to cancel audio recording: $error');
+    }
+  }
+
+  Future<String> _finishBridgeVoiceInput() async {
+    try {
+      if (appSettingsController.settings.trimAsrSilence) {
+        await _audioRecordingService.stop();
+        await _bridgeRealtimeAsrService
+            .finish()
+            .timeout(const Duration(seconds: 24));
+      }
+      return _recognizedSpeech.trim();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _speechError = context.l10n.voiceTranscriptionFailed('$error');
+        });
+      }
+      return _recognizedSpeech.trim();
+    } finally {
+      await _stopBridgeRealtimeAsr();
     }
   }
 
@@ -10329,9 +12848,13 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     String transcript, {
     bool waitForInterrupt = true,
   }) async {
+    final call = _callGeneration;
     _clearCallModeSpeechHint();
     final trimmedTranscript = transcript.trim();
-    if (!mounted) {
+    if (!mounted ||
+        !_callModeEnabled ||
+        _callModeMuted ||
+        call != _callGeneration) {
       return;
     }
     if (!_isMeaningfulVoiceTranscript(trimmedTranscript)) {
@@ -10394,14 +12917,19 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         }
       }
     }
+    if (!mounted ||
+        !_callModeEnabled ||
+        _callModeMuted ||
+        call != _callGeneration) return;
     var submitted = false;
     try {
       submitted = await _submitLocalMessage(
         trimmedTranscript,
         inputMode: 'voice',
+        preserveComposer: true,
       );
       debugPrint(
-        '[call-mode] bridge final submit completed submitted=$submitted text=$trimmedTranscript',
+        '[call-mode] bridge final submit completed submitted=$submitted',
       );
     } finally {
       if (mounted) {
@@ -10436,7 +12964,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   bool _isQueuedInput(String messageId) {
     final localState = _localMessageStates[messageId]?.state;
     final domainState = _domainInputStates[messageId];
+    if (_projectedOutboxIds.contains(messageId)) return true;
     return localState == _LocalMessageState.queued ||
+        localState == _LocalMessageState.serverQueued ||
         localState == _LocalMessageState.steering ||
         localState == _LocalMessageState.failed ||
         domainState == DomainEntityState.pending ||
@@ -10447,25 +12977,30 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     Iterable<ChatMessage> messages,
   ) {
     final turns = <_ConversationTurn>[];
+    final byUserId = <String, _ConversationTurn>{};
     _ConversationTurn? currentTurn;
     _ConversationTurn? activeReplyTurn;
     for (final message in messages) {
       if (message.role == MessageRole.user) {
         currentTurn = _ConversationTurn(id: message.id, userMessage: message);
         turns.add(currentTurn);
+        byUserId[message.id] = currentTurn;
         if (!_isQueuedInput(message.id)) {
           activeReplyTurn = currentTurn;
         }
         continue;
       }
 
-      currentTurn = activeReplyTurn ?? currentTurn;
+      currentTurn =
+          byUserId[message.replyToMessageId] ?? activeReplyTurn ?? currentTurn;
       if (currentTurn == null) {
         currentTurn = _ConversationTurn(id: 'orphan-${message.id}');
         turns.add(currentTurn);
       }
 
-      if (message.role == MessageRole.system) {
+      if (message.failedTurnId != null) {
+        currentTurn.entries.add(_TurnEntry.failed(message));
+      } else if (message.role == MessageRole.system) {
         currentTurn.addToolMessage(message);
       } else {
         currentTurn.addAssistantMessage(message);
@@ -10475,13 +13010,56 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   }
 
   int _conversationTurnsFingerprint() {
-    var fingerprint = Object.hashAll(_messages);
+    // ChatMessage has no value equality, and every projection rebuilds the
+    // list with fresh instances. Hashing identities therefore invalidated the
+    // turn cache on every streaming frame even when nothing visible changed.
+    var fingerprint = Object.hashAll(_messages.map(_messageFingerprint));
     for (final entry in _localMessageStates.entries) {
       if (_isQueuedInput(entry.key)) {
         fingerprint = Object.hash(fingerprint, entry.key);
       }
     }
     return fingerprint;
+  }
+
+  static int _messageFingerprint(ChatMessage message) {
+    return Object.hash(
+      message.id,
+      message.role.index,
+      message.content,
+      message.createdAt.microsecondsSinceEpoch,
+      message.replyToMessageId,
+      message.failedTurnId,
+      _stablePayloadFingerprint(message.activityPayload),
+    );
+  }
+
+  /// JSON-shaped values are decoded into fresh maps and lists on every frame,
+  /// so tool payloads need a structural fingerprint to keep `_turns` cached.
+  static int _stablePayloadFingerprint(Object? value) {
+    if (value == null) return 0;
+    if (value is List) {
+      var hash = 0x1f;
+      for (final item in value) {
+        hash = Object.hash(hash, _stablePayloadFingerprint(item));
+      }
+      return hash;
+    }
+    if (value is Map) {
+      final entries = value.entries.toList()
+        ..sort((left, right) =>
+            left.key.toString().compareTo(right.key.toString()));
+      var hash = 0x3d;
+      for (final entry in entries) {
+        hash = Object.hash(
+          hash,
+          entry.key.toString(),
+          _stablePayloadFingerprint(entry.value),
+        );
+      }
+      return hash;
+    }
+    return value.hashCode;
   }
 
   List<_ConversationTurn> get _turns {
@@ -11353,13 +13931,6 @@ enum _ImagePreviewBackdropMode { dark, light, checker }
 
 enum _CallModeSpeechHintState { speaking, waitingForPause }
 
-class _CallModeRealtimeHint {
-  const _CallModeRealtimeHint({required this.label, required this.detail});
-
-  final String label;
-  final String detail;
-}
-
 class _SessionMessagesSkeleton extends StatelessWidget {
   const _SessionMessagesSkeleton({
     super.key,
@@ -11775,80 +14346,6 @@ class _ListeningWaveBar extends StatelessWidget {
   }
 }
 
-class _MessageMediaThumbnail extends StatefulWidget {
-  const _MessageMediaThumbnail({
-    super.key,
-    required this.reference,
-    required this.cacheKey,
-    required this.readFile,
-    required this.loadingBuilder,
-    required this.cardBuilder,
-    required this.buildThumbnail,
-  });
-
-  final MessageImageReference reference;
-  final String cacheKey;
-  final Future<BridgeFileResponse>? Function(MessageImageReference reference)
-      readFile;
-  final Widget Function() loadingBuilder;
-  final Widget Function(Widget thumbnail) cardBuilder;
-  final Widget Function(
-    MessageImageReference reference,
-    BridgeFileResponse? file,
-    Future<BridgeFileResponse>? fileFuture,
-  ) buildThumbnail;
-
-  @override
-  State<_MessageMediaThumbnail> createState() => _MessageMediaThumbnailState();
-}
-
-class _MessageMediaThumbnailState extends State<_MessageMediaThumbnail> {
-  Future<BridgeFileResponse>? _fileFuture;
-
-  @override
-  void initState() {
-    super.initState();
-    _fileFuture = widget.readFile(widget.reference);
-  }
-
-  @override
-  void didUpdateWidget(covariant _MessageMediaThumbnail oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.reference.cardKey != widget.reference.cardKey) {
-      _fileFuture = widget.readFile(widget.reference);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final fileFuture = _fileFuture;
-    if (fileFuture == null) {
-      return widget.cardBuilder(
-        widget.buildThumbnail(widget.reference, null, null),
-      );
-    }
-
-    return FutureBuilder<BridgeFileResponse>(
-      future: fileFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
-          return widget.loadingBuilder();
-        }
-        if (snapshot.hasError || !snapshot.hasData) {
-          return const SizedBox.shrink();
-        }
-        return widget.cardBuilder(
-          widget.buildThumbnail(
-            widget.reference,
-            snapshot.data,
-            fileFuture,
-          ),
-        );
-      },
-    );
-  }
-}
-
 class _SessionConversationPane extends StatelessWidget {
   const _SessionConversationPane({
     required this.creatingSession,
@@ -11989,444 +14486,58 @@ class _SessionConversationFrame extends StatelessWidget {
   }
 }
 
-class _DesktopSessionRailCard extends StatelessWidget {
-  const _DesktopSessionRailCard({
-    this.title,
-    required this.child,
-  });
+class _SessionInformationIcon extends StatelessWidget {
+  const _SessionInformationIcon({this.close = false});
 
-  final String? title;
-  final Widget child;
+  final bool close;
 
   @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    return Container(
-      padding: const EdgeInsets.all(AppSpacing.tileX),
-      decoration: BoxDecoration(
-        color: AppColors.panelFor(brightness).withValues(
-          alpha: brightness == Brightness.dark ? 0.68 : 0.90,
+  Widget build(BuildContext context) => CustomPaint(
+        size: Size.square(close ? 17 : 20),
+        painter: _SessionInformationIconPainter(
+          IconTheme.of(context).color!,
+          close,
         ),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusTile),
-        border: Border.all(color: AppColors.outlineFor(brightness)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (title != null) ...[
-            Text(
-              title!,
-              style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    fontSize: 14,
-                  ),
-            ),
-            const SizedBox(height: AppSpacing.textStack + 2),
-          ],
-          DefaultTextStyle(
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: AppColors.mutedFor(brightness),
-                      height: 1.45,
-                    ) ??
-                const TextStyle(),
-            child: child,
-          ),
-        ],
-      ),
-    );
-  }
+      );
 }
 
-class _DesktopSessionRailInfoRow extends StatelessWidget {
-  const _DesktopSessionRailInfoRow({
-    required this.label,
-    required this.value,
-    this.footnote,
-    this.monospace = false,
-  });
+class _SessionInformationIconPainter extends CustomPainter {
+  const _SessionInformationIconPainter(this.color, this.close);
 
-  final String label;
-  final String value;
-  final String? footnote;
-  final bool monospace;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final valueStyle = (monospace
-            ? theme.textTheme.bodySmall?.copyWith(
-                fontFamily: 'monospace',
-              )
-            : theme.textTheme.bodySmall)
-        ?.copyWith(
-      color: AppColors.textFor(brightness),
-      height: 1.4,
-    );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: theme.textTheme.labelSmall?.copyWith(
-            color: AppColors.mutedSoftFor(brightness),
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(value, style: valueStyle),
-        if (footnote != null && footnote != value) ...[
-          const SizedBox(height: 2),
-          Text(
-            footnote!,
-            style: theme.textTheme.labelSmall?.copyWith(
-              color: AppColors.mutedFor(brightness),
-              fontFamily: monospace ? 'monospace' : null,
-              height: 1.35,
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-class _DesktopSessionRailChip extends StatelessWidget {
-  const _DesktopSessionRailChip({
-    required this.label,
-    required this.icon,
-  });
-
-  final String label;
-  final IconData icon;
-
-  @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.compact,
-        vertical: AppSpacing.textTight,
-      ),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceFor(brightness),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-        border: Border.all(color: AppColors.outlineFor(brightness)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            icon,
-            size: 14,
-            color: AppColors.mutedFor(brightness),
-          ),
-          const SizedBox(width: AppSpacing.micro),
-          Text(
-            label,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: AppColors.textFor(brightness),
-                  fontWeight: FontWeight.w600,
-                ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DesktopSessionRailBadge extends StatelessWidget {
-  const _DesktopSessionRailBadge({
-    required this.label,
-    required this.color,
-  });
-
-  final String label;
   final Color color;
+  final bool close;
 
   @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.compact,
-        vertical: AppSpacing.textTight,
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        const Rect.fromLTRB(3, 3, 21, 21),
+        const Radius.circular(2),
       ),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(AppSpacing.radiusPill),
-      ),
-      child: Text(
-        label,
-        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: color,
-              fontWeight: FontWeight.w800,
-            ),
-      ),
+      stroke,
     );
+    canvas.drawLine(const Offset(15, 3), const Offset(15, 21), stroke);
+    if (close) {
+      canvas.drawPath(
+        Path()
+          ..moveTo(8, 9)
+          ..lineTo(11, 12)
+          ..lineTo(8, 15),
+        stroke,
+      );
+    }
   }
-}
-
-class _SessionDesktopRail extends StatelessWidget {
-  const _SessionDesktopRail({
-    required this.session,
-    required this.project,
-    required this.gitStatus,
-    required this.gitStatusLabel,
-    required this.pendingApproval,
-    required this.sessionIdCopied,
-    required this.approvalCardMaxHeight,
-    required this.statusLabel,
-    required this.statusSummary,
-    required this.statusColor,
-    required this.providerSummaryLabel,
-    required this.reasoningLabel,
-    required this.updatedAtLabel,
-    required this.projectPathSummaryBuilder,
-    required this.agentLabel,
-    required this.onCopySessionId,
-    required this.onEditProjectAiApprovalPrompt,
-    required this.approvalCardBuilder,
-  });
-
-  final SessionSummary session;
-  final ProjectSummary? project;
-  final GitStatusDetail? gitStatus;
-  final String? gitStatusLabel;
-  final ApprovalRequest? pendingApproval;
-  final bool sessionIdCopied;
-  final double approvalCardMaxHeight;
-  final String statusLabel;
-  final String statusSummary;
-  final Color statusColor;
-  final String providerSummaryLabel;
-  final String reasoningLabel;
-  final String updatedAtLabel;
-  final String Function(String rootPath) projectPathSummaryBuilder;
-  final String agentLabel;
-  final VoidCallback onCopySessionId;
-  final VoidCallback onEditProjectAiApprovalPrompt;
-  final Widget Function(double maxHeight) approvalCardBuilder;
-
-  String _copyAgentIdLabel(BuildContext context) =>
-      context.l10n.copySessionId(agentLabel);
 
   @override
-  Widget build(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final l10n = context.l10n;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          l10n.desktopSessionOverview,
-          style: Theme.of(context).textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w800,
-              ),
-        ),
-        const SizedBox(height: AppSpacing.compact),
-        Text(
-          l10n.desktopSessionOverviewSubtitle,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: AppColors.mutedFor(brightness),
-                height: 1.45,
-              ),
-        ),
-        const SizedBox(height: AppSpacing.stack),
-        _DesktopSessionRailCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(
-                    child: Text(
-                      session.title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            height: 1.15,
-                          ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.compact),
-                  _DesktopSessionRailBadge(
-                    label: statusLabel,
-                    color: statusColor,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.compact),
-              _DesktopSessionRailInfoRow(
-                label: l10n.desktopSessionUpdated,
-                value: updatedAtLabel,
-              ),
-              const SizedBox(height: AppSpacing.compact),
-              _DesktopSessionRailInfoRow(
-                label: l10n.agentLabel,
-                value: agentLabel,
-              ),
-              const SizedBox(height: AppSpacing.compact),
-              _DesktopSessionRailInfoRow(
-                label: l10n.desktopSessionStatus,
-                value: statusSummary,
-              ),
-              const SizedBox(height: AppSpacing.stack),
-              Wrap(
-                spacing: AppSpacing.micro,
-                runSpacing: AppSpacing.micro,
-                children: [
-                  _DesktopSessionRailChip(
-                    label: providerSummaryLabel,
-                    icon: Icons.hub_outlined,
-                  ),
-                  _DesktopSessionRailChip(
-                    label: reasoningLabel,
-                    icon: Icons.psychology_alt_outlined,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.stack),
-              if ((session.runtimeSessionRef?.isNotEmpty ?? false))
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
-                    key: const Key('session-rail-copy-id-button'),
-                    onPressed: onCopySessionId,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.compact,
-                        vertical: AppSpacing.textTight,
-                      ),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    ),
-                    icon: Icon(
-                      sessionIdCopied
-                          ? Icons.check_rounded
-                          : Icons.content_copy_rounded,
-                      size: 16,
-                    ),
-                    label: Text(
-                      sessionIdCopied
-                          ? context.l10n.copied
-                          : _copyAgentIdLabel(context),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.compact),
-        _DesktopSessionRailCard(
-          title: context.l10n.projectContext,
-          child: project == null
-              ? Text(context.l10n.projectContextUnavailable)
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    _DesktopSessionRailInfoRow(
-                      label: context.l10n.project,
-                      value: project!.name,
-                    ),
-                    const SizedBox(height: AppSpacing.compact),
-                    _DesktopSessionRailInfoRow(
-                      label: context.l10n.path,
-                      value: projectPathSummaryBuilder(project!.rootPath),
-                      footnote: project!.rootPath,
-                      monospace: true,
-                    ),
-                    if (project!.gitBranch?.trim().isNotEmpty == true) ...[
-                      const SizedBox(height: AppSpacing.compact),
-                      _DesktopSessionRailInfoRow(
-                        label: context.l10n.branch,
-                        value: project!.gitBranch!,
-                        monospace: true,
-                      ),
-                    ],
-                    const SizedBox(height: AppSpacing.stack),
-                    TextButton(
-                      key: const Key(
-                        'session-project-ai-approval-prompt-entry',
-                      ),
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        alignment: Alignment.centerLeft,
-                      ),
-                      onPressed: onEditProjectAiApprovalPrompt,
-                      child: Row(
-                        children: [
-                          const Icon(Icons.rule_folder_outlined),
-                          const SizedBox(width: AppSpacing.compact),
-                          Expanded(
-                            child: Text(
-                              context.l10n.projectAiApprovalPrompt,
-                            ),
-                          ),
-                          const Icon(Icons.chevron_right_rounded),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-        ),
-        if (gitStatusLabel != null) ...[
-          const SizedBox(height: AppSpacing.compact),
-          _DesktopSessionRailCard(
-            title: context.l10n.gitSnapshot,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Wrap(
-                  spacing: AppSpacing.micro,
-                  runSpacing: AppSpacing.micro,
-                  children: [
-                    if (gitStatus?.ahead case final ahead? when ahead > 0)
-                      _DesktopSessionRailChip(
-                        label: l10n.gitAhead(ahead),
-                        icon: Icons.north_rounded,
-                      ),
-                    if (gitStatus?.behind case final behind? when behind > 0)
-                      _DesktopSessionRailChip(
-                        label: l10n.gitBehind(behind),
-                        icon: Icons.south_rounded,
-                      ),
-                    _DesktopSessionRailChip(
-                      label: (gitStatus?.changedCount ?? 0) > 0
-                          ? l10n.gitChangedCount(gitStatus!.changedCount!)
-                          : (gitStatus?.dirty ?? false)
-                              ? l10n.gitDirty
-                              : l10n.gitClean,
-                      icon: (gitStatus?.dirty ?? false)
-                          ? Icons.circle_rounded
-                          : Icons.check_circle_outline_rounded,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.stack),
-                _DesktopSessionRailInfoRow(
-                  label: context.l10n.summary,
-                  value: gitStatusLabel!,
-                ),
-              ],
-            ),
-          ),
-        ],
-        if (pendingApproval != null) ...[
-          const SizedBox(height: AppSpacing.compact),
-          Text(
-            'Needs attention',
-            style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w800,
-                ),
-          ),
-          const SizedBox(height: AppSpacing.compact),
-          approvalCardBuilder(approvalCardMaxHeight),
-        ],
-      ],
-    );
-  }
+  bool shouldRepaint(_SessionInformationIconPainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.close != close;
 }
 
 class _DiffViewer extends StatelessWidget {
@@ -12642,7 +14753,15 @@ extension on _DiffLineKind {
       };
 }
 
-enum _LocalMessageState { queued, steering, pending, submitted, failed }
+enum _LocalMessageState {
+  queued,
+  serverQueued,
+  steering,
+  pending,
+  unconfirmed,
+  submitted,
+  failed
+}
 
 class _LocalMessageDraft {
   const _LocalMessageDraft({
@@ -12652,6 +14771,9 @@ class _LocalMessageDraft {
     required this.clientMessageId,
     required this.content,
     required this.attachments,
+    this.bodyParts,
+    this.requiresServerQueue = false,
+    this.serverQueue,
   });
 
   final _LocalMessageState state;
@@ -12660,293 +14782,36 @@ class _LocalMessageDraft {
   final String clientMessageId;
   final String content;
   final List<DomainAttachment> attachments;
+  final List<MessageBodyPart>? bodyParts;
+  final bool requiresServerQueue;
+  final DomainQueuedTurn? serverQueue;
 
-  _LocalMessageDraft withState(_LocalMessageState value) => _LocalMessageDraft(
+  _LocalMessageDraft withState(_LocalMessageState value,
+          {DomainQueuedTurn? serverQueue}) =>
+      _LocalMessageDraft(
         state: value,
         inputMode: inputMode,
         createdAt: createdAt,
         clientMessageId: clientMessageId,
         content: content,
         attachments: attachments,
+        bodyParts: bodyParts,
+        requiresServerQueue: requiresServerQueue,
+        serverQueue: serverQueue ?? this.serverQueue,
       );
 
-  String label(BuildContext context) {
+  String? label(BuildContext context) {
     return switch (state) {
       _LocalMessageState.queued ||
+      _LocalMessageState.serverQueued ||
       _LocalMessageState.steering =>
         context.l10n.draftQueued,
-      _LocalMessageState.pending => context.l10n.draftPending,
-      _LocalMessageState.submitted => context.l10n.draftPending,
+      _LocalMessageState.pending ||
+      _LocalMessageState.unconfirmed =>
+        context.l10n.draftPending,
+      _LocalMessageState.submitted => null,
       _LocalMessageState.failed => context.l10n.draftFailed,
     };
-  }
-}
-
-class _UserMessageBubble extends StatelessWidget {
-  const _UserMessageBubble({
-    required this.anchorKey,
-    required this.messageId,
-    required this.maxWidth,
-    required this.body,
-    required this.shrinkToContent,
-    this.stateLabel,
-    this.stateDescription,
-    this.isQueued = false,
-    this.isFailed = false,
-    this.onTapBubble,
-    this.onWithdraw,
-    this.onEdit,
-    this.onRetry,
-    this.onDismiss,
-  });
-
-  final Key anchorKey;
-  final String messageId;
-  final double maxWidth;
-  final Widget body;
-  final bool shrinkToContent;
-  final String? stateLabel;
-  final String? stateDescription;
-  final bool isQueued;
-  final bool isFailed;
-  final VoidCallback? onTapBubble;
-  final VoidCallback? onWithdraw;
-  final VoidCallback? onEdit;
-  final VoidCallback? onRetry;
-  final VoidCallback? onDismiss;
-
-  bool get _showActions =>
-      onWithdraw != null ||
-      onEdit != null ||
-      onRetry != null ||
-      onDismiss != null;
-
-  Future<void> _showActionsSheet(BuildContext context) async {
-    final l10n = context.l10n;
-    final brightness = Theme.of(context).brightness;
-    await showModalBottomSheet<void>(
-      context: context,
-      builder: (context) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (onWithdraw != null)
-              ListTile(
-                leading: const Icon(Icons.undo_rounded),
-                title: Text(l10n.withdrawMessage),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onWithdraw?.call();
-                },
-              ),
-            if (onEdit != null)
-              ListTile(
-                leading: const Icon(Icons.edit_outlined),
-                title: Text(l10n.editMessage),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onEdit?.call();
-                },
-              ),
-            if (onRetry != null)
-              ListTile(
-                leading: Icon(
-                  Icons.refresh_rounded,
-                  color: AppColors.errorTextFor(brightness),
-                ),
-                title: Text(l10n.retry),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onRetry?.call();
-                },
-              ),
-            if (onDismiss != null)
-              ListTile(
-                leading: const Icon(Icons.close_rounded),
-                title: Text(l10n.removeMessage),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  onDismiss?.call();
-                },
-              ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final brightness = theme.brightness;
-    final hasState = stateLabel != null;
-    final statusColor = isFailed
-        ? AppColors.errorTextFor(brightness)
-        : isQueued
-            ? AppColors.warningTextFor(brightness)
-            : AppColors.mutedSoftFor(brightness);
-    return KeyedSubtree(
-      key: anchorKey,
-      child: MouseRegion(
-        key: ValueKey('user-message-hover-$messageId'),
-        child: GestureDetector(
-          onTap: onTapBubble,
-          onLongPress: _showActions ? () => _showActionsSheet(context) : null,
-          child: Container(
-            key: ValueKey('user-message-bubble-$messageId'),
-            // Preserve transcript spacing for messages already received.
-            margin: EdgeInsets.only(bottom: hasState ? AppSpacing.stack : 34),
-            padding: AppSpacing.cardPadding,
-            constraints: BoxConstraints(maxWidth: maxWidth),
-            decoration: BoxDecoration(
-              color: isFailed
-                  ? AppColors.errorBgFor(brightness)
-                  : hasState
-                      ? AppColors.tintSurfaceFor(
-                          brightness,
-                          AppColors.accentBlueFor(brightness),
-                          darkAlpha: 0.06,
-                          lightAlpha: 0.035,
-                        )
-                      : AppColors.userMessageSurfaceFor(brightness),
-              borderRadius: BorderRadius.circular(AppSpacing.radiusPanel),
-              border: hasState
-                  ? Border.all(
-                      color: isFailed
-                          ? AppColors.errorBorderFor(brightness)
-                          : AppColors.outlineFor(brightness),
-                    )
-                  : null,
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                body,
-                if (hasState) ...[
-                  const SizedBox(height: AppSpacing.compact),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: 34),
-                    child: Row(
-                      key: ValueKey('user-message-status-$messageId'),
-                      mainAxisSize:
-                          shrinkToContent ? MainAxisSize.min : MainAxisSize.max,
-                      children: [
-                        Flexible(
-                          fit: shrinkToContent ? FlexFit.loose : FlexFit.tight,
-                          child: Tooltip(
-                            message: stateDescription ?? stateLabel!,
-                            child: Semantics(
-                              liveRegion: true,
-                              label: stateDescription ?? stateLabel,
-                              excludeSemantics: true,
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Container(
-                                    key: ValueKey(
-                                      'user-message-status-dot-$messageId',
-                                    ),
-                                    width: 6,
-                                    height: 6,
-                                    decoration: BoxDecoration(
-                                      color: statusColor,
-                                      shape: BoxShape.circle,
-                                    ),
-                                  ),
-                                  const SizedBox(width: AppSpacing.compact),
-                                  Flexible(
-                                    child: Text(
-                                      stateLabel!,
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: statusColor,
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                        if (_showActions)
-                          const SizedBox(width: AppSpacing.compact),
-                        if (onWithdraw != null)
-                          KeyedSubtree(
-                            key: ValueKey(
-                              'user-message-withdraw-action-$messageId',
-                            ),
-                            child: _buildMessageActionButton(
-                              key: const Key('user-message-withdraw-action'),
-                              tooltip: context.l10n.withdrawMessage,
-                              icon: Icons.undo_rounded,
-                              color: AppColors.mutedSoftFor(brightness),
-                              onPressed: onWithdraw!,
-                            ),
-                          ),
-                        if (onEdit != null)
-                          _buildMessageActionButton(
-                            key: const Key('user-message-edit-action'),
-                            tooltip: context.l10n.editMessage,
-                            icon: Icons.edit_outlined,
-                            color: AppColors.mutedSoftFor(brightness),
-                            onPressed: onEdit!,
-                          ),
-                        if (onRetry != null)
-                          _buildMessageActionButton(
-                            key: const Key('user-message-retry-action'),
-                            tooltip: context.l10n.retry,
-                            icon: Icons.refresh_rounded,
-                            color: AppColors.errorTextFor(brightness),
-                            onPressed: onRetry!,
-                          ),
-                        if (onDismiss != null)
-                          _buildMessageActionButton(
-                            key: ValueKey(
-                              'user-message-dismiss-action-$messageId',
-                            ),
-                            tooltip: context.l10n.removeMessage,
-                            icon: Icons.close_rounded,
-                            color: AppColors.mutedSoftFor(brightness),
-                            onPressed: onDismiss!,
-                          ),
-                      ],
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildMessageActionButton({
-    required Key key,
-    required String tooltip,
-    required IconData icon,
-    required Color color,
-    required VoidCallback onPressed,
-  }) {
-    return IconButton(
-      key: key,
-      tooltip: tooltip,
-      visualDensity: VisualDensity.compact,
-      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
-      padding: EdgeInsets.zero,
-      style: IconButton.styleFrom(
-        backgroundColor: Colors.transparent,
-        foregroundColor: color,
-        side: BorderSide.none,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppSpacing.radiusControl),
-        ),
-      ),
-      onPressed: onPressed,
-      icon: Icon(icon, size: 16),
-    );
   }
 }
 
@@ -13006,7 +14871,9 @@ class _ConversationTurn {
 
   void addToolMessage(ChatMessage message) {
     final lastEntry = entries.lastOrNull;
-    if (lastEntry != null && lastEntry.assistantMessage == null) {
+    if (lastEntry != null &&
+        lastEntry.assistantMessage == null &&
+        lastEntry.failure == null) {
       lastEntry.toolMessages.add(message);
       return;
     }
@@ -13077,12 +14944,20 @@ List<_SessionDiffEntry> _splitSessionDiffByFile(_SessionDiffEntry diff) {
 }
 
 class _TurnEntry {
-  _TurnEntry.assistant(this.assistantMessage) : toolMessages = <ChatMessage>[];
+  _TurnEntry.assistant(this.assistantMessage)
+      : failure = null,
+        toolMessages = <ChatMessage>[];
 
   _TurnEntry.tools(ChatMessage message)
-      : assistantMessage = null,
+      : failure = null,
+        assistantMessage = null,
         toolMessages = <ChatMessage>[message];
 
+  _TurnEntry.failed(this.failure)
+      : assistantMessage = null,
+        toolMessages = [];
+
+  final ChatMessage? failure;
   final ChatMessage? assistantMessage;
   final List<ChatMessage> toolMessages;
 }
@@ -13337,116 +15212,6 @@ class _SessionVideoPreviewState extends State<_SessionVideoPreview> {
     );
   }
 }
-
-class _PendingAttachment {
-  const _PendingAttachment({
-    required this.path,
-    required this.fileName,
-    required this.isImage,
-  });
-
-  factory _PendingAttachment.local(String path) {
-    final fileName = fileNameForPath(path);
-    return _PendingAttachment(
-      path: path,
-      fileName: fileName,
-      isImage: _isImageFileName(fileName),
-    );
-  }
-
-  final String path;
-  final String fileName;
-  final bool isImage;
-
-  static String escapeMarkdownLabel(String label) {
-    return label.replaceAll('[', r'\[').replaceAll(']', r'\]');
-  }
-
-  static String fileNameForPath(String path) {
-    final normalized = path.replaceAll('\\', '/');
-    final slashIndex = normalized.lastIndexOf('/');
-    if (slashIndex < 0 || slashIndex == normalized.length - 1) {
-      return normalized;
-    }
-    return normalized.substring(slashIndex + 1);
-  }
-
-  static bool _isImageFileName(String fileName) {
-    final lower = fileName.toLowerCase();
-    return lower.endsWith('.png') ||
-        lower.endsWith('.jpg') ||
-        lower.endsWith('.jpeg') ||
-        lower.endsWith('.gif') ||
-        lower.endsWith('.webp') ||
-        lower.endsWith('.bmp') ||
-        lower.endsWith('.svg');
-  }
-}
-
-class _ClipboardFileFormatCandidate {
-  const _ClipboardFileFormatCandidate({
-    required this.format,
-    required this.extension,
-    required this.fallbackName,
-  });
-
-  final FileFormat format;
-  final String extension;
-  final String fallbackName;
-}
-
-const _clipboardFileFormats = <_ClipboardFileFormatCandidate>[
-  _ClipboardFileFormatCandidate(
-    format: Formats.png,
-    extension: 'png',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.jpeg,
-    extension: 'jpg',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.gif,
-    extension: 'gif',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.webp,
-    extension: 'webp',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.svg,
-    extension: 'svg',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.bmp,
-    extension: 'bmp',
-    fallbackName: 'pasted-image',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.pdf,
-    extension: 'pdf',
-    fallbackName: 'pasted-file',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.doc,
-    extension: 'doc',
-    fallbackName: 'pasted-file',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.docx,
-    extension: 'docx',
-    fallbackName: 'pasted-file',
-  ),
-  _ClipboardFileFormatCandidate(
-    format: Formats.zip,
-    extension: 'zip',
-    fallbackName: 'pasted-file',
-  ),
-];
 
 class _VideoThumbnail extends StatefulWidget {
   const _VideoThumbnail({

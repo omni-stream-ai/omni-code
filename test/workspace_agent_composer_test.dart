@@ -1,12 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:omni_code/src/bridge_client.dart';
+import 'package:omni_code/l10n/generated/app_localizations.dart';
+import 'package:omni_code/src/services/composer_attachments.dart';
 import 'package:omni_code/src/widgets/composer_settings_dropdown.dart';
+import 'package:omni_code/src/widgets/message_bubble.dart';
 import 'package:omni_code/src/widgets/workspace_agent_composer.dart';
 import 'package:omni_code/src/widgets/workspace_agent_panel.dart';
 
@@ -27,6 +33,388 @@ Map<String, dynamic> snapshot({List<dynamic> chat = const []}) => {
     };
 
 void main() {
+  testWidgets(
+      'assistant mode stays with its conversation and shows returned work',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final modes = <String, String>{};
+    final messages = <Map<String, dynamic>>[];
+    final tasks = <Map<String, dynamic>>[];
+    late final String origin;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      final id = request.headers['x-omni-code-conversation-id'];
+      switch (request.url.path) {
+        case '/settings':
+          return ok({'model_providers': []});
+        case '/workspace-agent/model':
+          return ok({'selection': null});
+        case '/workspace-agent/mode':
+          expect(request.method, 'PUT');
+          expect(id, origin);
+          modes[id!] = jsonDecode(request.body)['assistant_mode'] as String;
+          if (modes[id] == 'discuss') {
+            return http.Response('Mode was saved but the response was lost', 503);
+          }
+          return ok({'assistant_mode': modes[id]});
+        case '/workspace-agent/dispatch/settings':
+          return ok({'assistant_mode': modes[id] ?? 'discuss'});
+        case '/workspace-agent':
+          return ok({
+            ...snapshot(chat: id == origin ? messages : []),
+            'dispatch_tasks': tasks,
+          });
+        default:
+          return ok([]);
+      }
+    }));
+    origin = client.workspaceConversationId;
+    await tester.pumpWidget(MaterialApp(
+      home: WorkspaceAgentChat(client: client, fullPage: true),
+    ));
+    await tester.pumpAndSettle();
+    final mode = find.byKey(const Key('assistant-mode-button'));
+    String? currentMode() => tester
+        .widget<PopupMenuButton<WorkspaceAssistantMode>>(mode)
+        .initialValue
+        ?.value;
+    expect(currentMode(), 'discuss');
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    await tester
+        .tap(find.byKey(const Key('assistant-mode-option-auto_dispatch')));
+    await tester.pumpAndSettle();
+    expect(currentMode(), 'auto_dispatch');
+    client.startWorkspaceConversation();
+    await tester.pumpAndSettle();
+    expect(currentMode(), 'discuss');
+    client.openWorkspaceConversation(origin);
+    await tester.pumpAndSettle();
+    expect(currentMode(), 'auto_dispatch');
+
+    messages.addAll([
+      {
+        'id': 'user',
+        'role': 'user',
+        'content': 'Implement CSV export',
+        'dispatch_request_id': 'export',
+      },
+      {
+        'id': 'queued',
+        'role': 'assistant',
+        'content': 'Work queued.',
+        'dispatch_request_id': 'export',
+      },
+    ]);
+    tasks.add({
+      'id': 'task',
+      'request_id': 'export',
+      'title': 'Export to CSV',
+      'status': 'running',
+      'agent': 'pi',
+      'project_id': 'project',
+      'session_id': 'execution',
+    });
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('conversation-progress-export')),
+        findsOneWidget);
+    expect(find.text('Export to CSV'), findsOneWidget);
+    await tester.tap(mode);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('assistant-mode-option-discuss')));
+    await tester.pumpAndSettle();
+    expect(currentMode(), 'discuss');
+
+    tasks.single['status'] = 'awaiting_review';
+    messages.add({
+      'id': 'dispatch-return-export-result',
+      'role': 'assistant',
+      'content': 'CSV export is ready and verified.',
+      'dispatch_request_id': 'export',
+    });
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('CSV export is ready and verified.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    client.dispose();
+  });
+
+  testWidgets('pasted image can be sent alone and opened from the user bubble',
+      (tester) async {
+    final png = base64Decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJ'
+        'AAAADUlEQVQImWP4z8AAAAMBAQAY3Y2xAAAAAElFTkSuQmCC');
+    final directory = Directory.systemTemp.createTempSync('workspace-image-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final file = File('${directory.path}/screenshot.png')
+      ..writeAsBytesSync(png);
+    const uploadId = 'uploaded-screenshot.png';
+    final chat = <Map<String, dynamic>>[];
+    var uploads = 0;
+    var reads = 0;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      switch (request.url.path) {
+        case '/uploads':
+          uploads++;
+          return ok({
+            'id': uploadId,
+            'file_name': 'screenshot.png',
+            'content_type': 'image/png',
+            'url': '/uploads/$uploadId',
+          });
+        case '/uploads/$uploadId':
+          reads++;
+          return http.Response.bytes(png, 200,
+              headers: {'content-type': 'image/png'});
+      }
+      if (request.url.path.endsWith('/chat') && request.method == 'POST') {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        expect(body['message'], isEmpty);
+        final attachment = (body['attachments'] as List).single as Map;
+        expect(attachment['id'], uploadId);
+        expect(attachment['kind'], 'image');
+        chat.addAll([
+          {'id': 'user', 'role': 'user', 'attachments': body['attachments']},
+          {'id': 'reply', 'role': 'assistant', 'content': 'Image received.'},
+        ]);
+        return ok(chat);
+      }
+      return ok(snapshot(chat: chat));
+    }));
+    final draft = WorkspaceAgentComposerController(client);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: WorkspaceAgentComposer(
+                controller: draft,
+                onSend: () {},
+                readClipboardAttachments: () async => [
+                      ComposerAttachment.local(file.path),
+                    ]))));
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byKey(const Key('agent-chat-input')));
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(draft.paths, [file.path]);
+    expect(find.byKey(const Key('agent-chat-pending-image-strip')),
+        findsOneWidget);
+
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: WorkspaceAgentChat(
+                client: client, composerController: draft))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('agent-chat-send')));
+    for (var i = 0; i < 100 && reads == 0; i++) {
+      await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)));
+      await tester.pump();
+    }
+    await tester.pumpAndSettle();
+    expect(uploads, 1);
+    expect(reads, 1);
+    expect(draft.paths, isEmpty);
+    expect(find.byType(AssistantMessageBubble), findsOneWidget);
+    final thumbnail =
+        find.byKey(const ValueKey('user-image-card-user-$uploadId'));
+    expect(
+        find.ancestor(of: thumbnail, matching: find.byType(UserMessageBubble)),
+        findsOneWidget);
+    await tester.tap(thumbnail);
+    await tester.pumpAndSettle();
+    expect(find.byType(InteractiveViewer), findsOneWidget);
+    expect(reads, 1);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
+    client.dispose();
+  });
+
+  testWidgets('assistant clears the draft and shows the latest message on send',
+      (tester) async {
+    final sent = <String>[];
+    final history = List.generate(
+      64,
+      (index) => <String, dynamic>{
+        'id': 'history-$index',
+        'role': index.isEven ? 'assistant' : 'user',
+        'content':
+            List.filled(index % 5 + 1, 'History message $index').join('\n\n'),
+      },
+    );
+    late Completer<http.Response> reply;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      if (request.url.path.endsWith('/chat') && request.method == 'POST') {
+        sent.add(jsonDecode(request.body)['message'] as String);
+        return reply.future;
+      }
+      return ok(snapshot(chat: history));
+    }));
+    await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: WorkspaceAgentChat(client: client))));
+    await tester.pumpAndSettle();
+
+    final input = find.byKey(const Key('agent-chat-input'));
+    final focus = tester.widget<TextField>(input).focusNode!;
+    final send = find.byKey(const Key('agent-chat-send'));
+    final scroll = tester
+        .widget<ListView>(find.byKey(const Key('agent-chat-messages')))
+        .controller!;
+    await tester.showKeyboard(input);
+    final submit = <Future<void> Function()>[
+      () async {
+        final click = await tester.startGesture(tester.getCenter(send),
+            kind: PointerDeviceKind.mouse);
+        await tester.pump();
+        expect(focus.hasPrimaryFocus, isTrue);
+        await click.up();
+      },
+      () => tester.sendKeyEvent(LogicalKeyboardKey.enter),
+      () => tester.testTextInput.receiveAction(TextInputAction.send),
+    ];
+    for (final (index, sendMessage) in submit.indexed) {
+      reply = Completer<http.Response>();
+      final message = 'Message ${index + 1}';
+      tester.testTextInput.enterText(message);
+      await tester.pump();
+      scroll.jumpTo(0);
+      await tester.pump();
+      expect(scroll.position.extentAfter, greaterThan(800));
+      await sendMessage();
+      await tester.pump();
+      for (var frame = 0; frame < 5; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(sent, hasLength(index + 1));
+      expect(sent.last, message);
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.widget<TextField>(input).readOnly, isTrue);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      expect(scroll.position.extentAfter, lessThan(1));
+      expect(find.text(message).hitTestable(), findsOneWidget);
+
+      history.addAll([
+        {'id': 'user-$index', 'role': 'user', 'content': message},
+        {'id': 'reply-$index', 'role': 'assistant', 'content': 'Reply $index'},
+      ]);
+      reply.complete(ok(history));
+      await tester.pumpAndSettle();
+      expect(focus.hasPrimaryFocus, isTrue);
+      expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+      expect(scroll.position.extentAfter, lessThan(1));
+      expect(find.text('Reply $index').hitTestable(), findsOneWidget);
+    }
+    await tester.pumpWidget(const SizedBox());
+    client.dispose();
+  });
+
+  for (final inline in [false, true]) {
+    testWidgets(
+        'stop restores the draft and retires the request (inline: $inline)',
+        (tester) async {
+      final original = Completer<http.Response>();
+      final cancellation = Completer<http.Response>();
+      final sent = <String>[];
+      final cancelled = <String>[];
+      late final String clientConversationId;
+      final client = BridgeClient(httpClient: MockClient((request) async {
+        final path = request.url.path;
+        if (path.endsWith('/cancel')) {
+          expect(request.method, 'POST');
+          expect(request.url.pathSegments.first, 'workspace-agent');
+          expect(request.url.pathSegments[1], 'chat');
+          expect(request.headers['x-omni-code-conversation-id'],
+              clientConversationId);
+          cancelled.add(request.url.pathSegments[2]);
+          if (!inline && cancelled.length == 1) {
+            return http.Response('Temporary stop failure', 500);
+          }
+          return cancellation.future;
+        }
+        if (path.endsWith('/chat') && request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['message'], 'Check the export');
+          sent.add(body['request_id'] as String);
+          if (sent.length == 1) return original.future;
+          return ok([
+            {'id': 'user', 'role': 'user', 'content': 'Check the export'},
+            {'id': 'reply', 'role': 'assistant', 'content': 'Export checked.'},
+          ]);
+        }
+        return ok(snapshot());
+      }));
+      clientConversationId = client.workspaceConversationId;
+      final chat =
+          WorkspaceAgentChat(client: client, inline: inline, fullPage: !inline);
+      await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: inline
+              ? Scaffold(body: SingleChildScrollView(child: chat))
+              : chat));
+      await tester.pumpAndSettle();
+      final prefix = inline ? 'home-assistant' : 'agent-chat';
+      final input = find.byKey(Key('$prefix-input'));
+      final send = find.byKey(Key('$prefix-send'));
+      final stop = find.byKey(Key('$prefix-stop-reply'));
+      expect(stop, findsNothing);
+
+      await tester.enterText(input, 'Check the export');
+      await tester.pump();
+      await tester.tap(send);
+      await tester.pump();
+      expect(sent, hasLength(1));
+      expect(stop, findsOneWidget);
+      expect(send, findsNothing);
+      await tester.tap(stop);
+      await tester.pump();
+      expect(cancelled, [sent.single]);
+      if (!inline) {
+        expect(find.textContaining('Temporary stop failure'), findsOneWidget);
+        expect(tester.widget<TextField>(input).readOnly, isTrue);
+        expect(tester.widget<IconButton>(stop).onPressed, isNotNull);
+        await tester.tap(stop);
+        await tester.pump();
+        expect(cancelled, [sent.single, sent.single]);
+      }
+      expect(tester.widget<IconButton>(stop).onPressed, isNull);
+
+      if (inline) {
+        original.complete(ok({'cancelled': true}));
+      } else {
+        cancellation.complete(ok({'cancelled': true}));
+      }
+      await tester.pumpAndSettle();
+      final field = tester.widget<TextField>(input);
+      expect(field.readOnly, isFalse);
+      expect(field.focusNode!.hasPrimaryFocus, isTrue);
+      expect(field.controller!.text, 'Check the export');
+      expect(stop, findsNothing);
+      expect(find.text('Stopped this reply'), findsOneWidget);
+
+      await tester.tap(send);
+      await tester.pumpAndSettle();
+      expect(sent, hasLength(2));
+      expect(sent.last, isNot(sent.first));
+      if (inline) {
+        cancellation.complete(ok({'cancelled': true}));
+      } else {
+        original.complete(ok([
+          {'id': 'late', 'role': 'assistant', 'content': 'Late answer.'},
+        ]));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Export checked.'), findsOneWidget);
+      expect(find.text('Late answer.'), findsNothing);
+      expect(field.controller!.text, isEmpty);
+      await tester.pumpWidget(const SizedBox());
+      client.dispose();
+    });
+  }
+
   testWidgets(
       'model picker saves provider and model and restores them on reopen',
       (tester) async {
@@ -325,6 +713,7 @@ void main() {
           ..writeAsStringSync('Export is pending.');
     var uploads = 0;
     var attempts = 0;
+    final firstReply = Completer<http.Response>();
     final sent = <Map<String, dynamic>>[];
     final client = BridgeClient(httpClient: MockClient((r) async {
       if (r.url.path == '/settings') return ok({'model_providers': []});
@@ -345,7 +734,7 @@ void main() {
       if (r.url.path.endsWith('/chat') && r.method == 'POST') {
         sent.add(jsonDecode(r.body) as Map<String, dynamic>);
         attempts++;
-        if (attempts == 1) return http.Response('Temporary failure', 503);
+        if (attempts == 1) return firstReply.future;
         return ok([
           {
             'id': 'user',
@@ -380,14 +769,21 @@ void main() {
           () => Future<void>.delayed(const Duration(milliseconds: 10)));
       await tester.pump();
     }
-    await tester.pumpAndSettle();
     expect(attempts, 1);
-    expect(home.controller.paths, [file.path]);
+    expect(home.controller.paths, isEmpty);
+    expect(
+        find.byKey(const Key('agent-chat-pending-image-strip')), findsNothing);
     expect(sent.single['message'], '');
     expect((sent.single['attachments'] as List).single['id'],
         'uploaded-notes.txt');
+    // The pending reply animates continuously; finish the route transition
+    // before tapping a control at the far edge of the new page.
+    await tester.pump(const Duration(milliseconds: 400));
     await tester.tap(find.byKey(const Key('main-agent-conversation-back')));
     await tester.pumpAndSettle();
+    firstReply.complete(http.Response('Temporary failure', 503));
+    await tester.pumpAndSettle();
+    expect(home.controller.paths, [file.path]);
     await tester.tap(find.byKey(const Key('home-assistant-send')));
     for (var i = 0; i < 100 && attempts < 2; i++) {
       await tester.runAsync(
@@ -420,7 +816,7 @@ void main() {
                 onSend: () {},
                 pickAttachments: () async => ['/tmp/report.md']))));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Add attachment'));
+    await tester.tap(find.byTooltip('Upload file or image'));
     await tester.pumpAndSettle();
     expect(find.text('report.md'), findsOneWidget);
     await tester.tap(find.byTooltip('Remove attachment'));

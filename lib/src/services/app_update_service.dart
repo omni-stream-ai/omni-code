@@ -97,12 +97,7 @@ class AppUpdateService {
     String apkUrl, {
     void Function(AppUpdateDownloadProgress progress)? onProgress,
   }) async {
-    final uri = Uri.tryParse(apkUrl.trim());
-    if (uri == null || !uri.hasScheme || !uri.hasAuthority) {
-      throw AppUpdateException(currentL10n().apkUrlInvalid);
-    }
-    final request = http.Request('GET', uri);
-    final response = await _httpClient.send(request);
+    final response = await _requestApk(Uri.tryParse(apkUrl.trim()));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw AppUpdateException(
         currentL10n().apkDownloadHttpFailed(response.statusCode),
@@ -118,29 +113,72 @@ class AppUpdateService {
     final totalBytes = response.contentLength;
 
     try {
-      await for (final chunk in response.stream) {
-        receivedBytes += chunk.length;
-        sink.add(chunk);
-        onProgress?.call(
-          AppUpdateDownloadProgress(
-            receivedBytes: receivedBytes,
-            totalBytes: totalBytes,
-          ),
-        );
+      try {
+        await for (final chunk
+            in response.stream.timeout(const Duration(seconds: 30))) {
+          receivedBytes += chunk.length;
+          sink.add(chunk);
+          onProgress?.call(
+            AppUpdateDownloadProgress(
+              receivedBytes: receivedBytes,
+              totalBytes: totalBytes,
+            ),
+          );
+        }
+      } finally {
+        await sink.close();
       }
-    } finally {
-      await sink.close();
+      if (receivedBytes == 0 ||
+          (totalBytes != null && receivedBytes != totalBytes)) {
+        throw AppUpdateException(currentL10n().apkDownloadIncomplete);
+      }
+    } catch (_) {
+      try {
+        await file.delete();
+      } on FileSystemException {
+        // The temporary file may never have been created.
+      }
+      rethrow;
     }
 
     return file;
+  }
+
+  Future<http.StreamedResponse> _requestApk(Uri? uri) async {
+    for (var redirects = 0; redirects <= 5; redirects++) {
+      if (uri == null ||
+          uri.scheme != 'https' ||
+          uri.host.isEmpty ||
+          uri.userInfo.isNotEmpty) {
+        break;
+      }
+      final request = http.Request('GET', uri)..followRedirects = false;
+      final response =
+          await _httpClient.send(request).timeout(const Duration(seconds: 20));
+      final location = response.headers['location'];
+      if (location == null ||
+          !const {301, 302, 303, 307, 308}.contains(response.statusCode)) {
+        return response;
+      }
+      await response.stream.listen(null).cancel();
+      final redirect = Uri.tryParse(location);
+      uri = redirect == null ? null : uri.resolveUri(redirect);
+    }
+    throw AppUpdateException(currentL10n().apkUrlInvalid);
   }
 
   Future<void> installApk(File apkFile) async {
     try {
       await _channel.invokeMethod<void>('installApk', {'path': apkFile.path});
     } on PlatformException catch (error) {
+      final l10n = currentL10n();
       throw AppUpdateException(
-        error.message ?? currentL10n().cannotOpenInstaller,
+        switch (error.code) {
+          'INSTALL_PERMISSION_REQUIRED' => l10n.apkInstallPermissionRequired,
+          'INVALID_UPDATE_PACKAGE' => l10n.apkInvalidPackage,
+          _ => l10n.cannotOpenInstaller,
+        },
+        code: error.code,
       );
     }
   }
@@ -249,8 +287,9 @@ class AppUpdateService {
   static int _compareVersionNames(String left, String right) {
     final leftParts = _parseVersionNameParts(left);
     final rightParts = _parseVersionNameParts(right);
-    final length =
-        leftParts.length > rightParts.length ? leftParts.length : rightParts.length;
+    final length = leftParts.length > rightParts.length
+        ? leftParts.length
+        : rightParts.length;
 
     for (var index = 0; index < length; index++) {
       final leftPart = index < leftParts.length ? leftParts[index] : 0;
@@ -367,17 +406,15 @@ class AppUpdateInfo {
     final resolvedApkUrls = <String, String>{};
     for (final entry in apkUrls.entries) {
       final rawUri = Uri.parse(entry.value);
-      resolvedApkUrls[entry.key] =
-          rawUri.hasScheme && rawUri.hasAuthority
-              ? entry.value
-              : manifestUri.resolveUri(rawUri).toString();
+      resolvedApkUrls[entry.key] = rawUri.hasScheme && rawUri.hasAuthority
+          ? entry.value
+          : manifestUri.resolveUri(rawUri).toString();
     }
 
     final rawUri = Uri.parse(apkUrl);
-    final resolvedApkUrl =
-        rawUri.hasScheme && rawUri.hasAuthority
-            ? apkUrl
-            : manifestUri.resolveUri(rawUri).toString();
+    final resolvedApkUrl = rawUri.hasScheme && rawUri.hasAuthority
+        ? apkUrl
+        : manifestUri.resolveUri(rawUri).toString();
 
     if (resolvedApkUrls.isEmpty && resolvedApkUrl == apkUrl) {
       return this;
@@ -401,8 +438,7 @@ class AppUpdateInfo {
     final normalized = <String, String>{};
     for (final entry in raw.entries) {
       final key = entry.key is String ? (entry.key as String).trim() : '';
-      final value =
-          entry.value is String ? (entry.value as String).trim() : '';
+      final value = entry.value is String ? (entry.value as String).trim() : '';
       if (key.isEmpty || value.isEmpty) {
         continue;
       }
@@ -445,9 +481,9 @@ class AppUpdateInfo {
     return fallbackApkUrl.isNotEmpty
         ? fallbackApkUrl
         : (apkUrls['arm64-v8a'] ??
-              apkUrls['armeabi-v7a'] ??
-              apkUrls['x86_64'] ??
-              apkUrls.values.first);
+            apkUrls['armeabi-v7a'] ??
+            apkUrls['x86_64'] ??
+            apkUrls.values.first);
   }
 
   static int _parseVersionCode(Object? raw) {
@@ -483,9 +519,10 @@ class AppUpdateCheckResult {
 }
 
 class AppUpdateException implements Exception {
-  const AppUpdateException(this.message);
+  const AppUpdateException(this.message, {this.code});
 
   final String message;
+  final String? code;
 
   @override
   String toString() => message;

@@ -18,13 +18,15 @@ class SpeechInputService {
     void Function(String status)? onStatus,
     void Function(String error, bool permanent)? onError,
   }) {
-    return _speech.initialize(
-      debugLogging: true,
-      onStatus: onStatus,
-      onError: (SpeechRecognitionError error) {
-        onError?.call(error.errorMsg, error.permanent);
-      },
-    );
+    void handleError(SpeechRecognitionError error) {
+      onError?.call(error.errorMsg, error.permanent);
+    }
+
+    // speech_to_text shares a recognizer, and initialize is a no-op after the
+    // first call. Hand event delivery to the screen taking ownership now.
+    _speech.statusListener = onStatus;
+    _speech.errorListener = handleError;
+    return _speech.initialize(onStatus: onStatus, onError: handleError);
   }
 
   Future<void> startListening({

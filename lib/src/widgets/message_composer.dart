@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 
 /// The text input and toolbar shared by session and workspace conversations.
 /// Callers own drafts, attachments, commands, and sending; wrappers can attach
-/// shortcut handling and suggestion overlays without duplicating the editor.
+/// sending shortcuts and suggestion overlays.
 class MessageComposer extends StatelessWidget {
   const MessageComposer({
     super.key,
@@ -13,9 +14,12 @@ class MessageComposer extends StatelessWidget {
     required this.hintText,
     required this.actions,
     this.settings = const [],
+    this.header,
     this.inputKey,
     this.focusNode,
     this.enabled = true,
+    this.readOnly = false,
+    this.autofocus = false,
     this.expanded = true,
     this.prominent = false,
     this.maxLines = 4,
@@ -23,24 +27,63 @@ class MessageComposer extends StatelessWidget {
     this.keyboardType,
     this.textInputAction,
     this.onSubmitted,
+    this.onPaste,
     this.inputWrapper,
     this.surfaceColor,
     this.borderColor,
+    this.toolbarBackgroundColor,
   });
 
   final TextEditingController controller;
   final String hintText;
   final List<Widget> actions, settings;
+  final Widget? header;
   final Key? inputKey;
   final FocusNode? focusNode;
-  final bool enabled, expanded, prominent;
+  final bool enabled, readOnly, autofocus, expanded, prominent;
   final int maxLines;
   final int? maxLength;
   final TextInputType? keyboardType;
   final TextInputAction? textInputAction;
   final ValueChanged<String>? onSubmitted;
+  final VoidCallback? onPaste;
   final Widget Function(Widget input)? inputWrapper;
   final Color? surfaceColor, borderColor;
+  final Color? toolbarBackgroundColor;
+
+  static const _newlineShortcuts = [
+    SingleActivator(LogicalKeyboardKey.enter, shift: true),
+    SingleActivator(LogicalKeyboardKey.numpadEnter, shift: true),
+  ];
+
+  KeyEventResult _handleNewline(FocusNode _, KeyEvent event) {
+    if (!enabled ||
+        readOnly ||
+        !expanded ||
+        maxLines < 2 ||
+        !_newlineShortcuts.any(
+            (shortcut) => shortcut.accepts(event, HardwareKeyboard.instance))) {
+      return KeyEventResult.ignored;
+    }
+    final value = controller.value;
+    final editorContext = FocusManager.instance.primaryFocus?.context;
+    if (!value.composing.isCollapsed || editorContext == null) {
+      return KeyEventResult.ignored;
+    }
+    final range = value.selection.isValid
+        ? value.selection
+        : TextRange.collapsed(value.text.length);
+    Actions.maybeInvoke(
+      editorContext,
+      ReplaceTextIntent(
+        value.copyWith(selection: TextSelection.collapsed(offset: range.end)),
+        '\n',
+        range,
+        SelectionChangedCause.keyboard,
+      ),
+    );
+    return KeyEventResult.handled;
+  }
 
   static ButtonStyle actionStyle(BuildContext context, {bool primary = false}) {
     final brightness = Theme.of(context).brightness;
@@ -70,6 +113,8 @@ class MessageComposer extends StatelessWidget {
       controller: controller,
       focusNode: focusNode,
       enabled: enabled,
+      readOnly: readOnly,
+      autofocus: autofocus,
       maxLines: expanded ? maxLines : 1,
       minLines: prominent && expanded && maxLines > 1 ? 2 : 1,
       style: prominent
@@ -109,10 +154,77 @@ class MessageComposer extends StatelessWidget {
         disabledBorder: InputBorder.none,
       ),
     );
-    final input = inputWrapper?.call(field) ?? field;
+    final multilineEditor = Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      includeSemantics: false,
+      onKeyEvent: _handleNewline,
+      child: field,
+    );
+    final editor = inputWrapper?.call(multilineEditor) ?? multilineEditor;
+    final paste = onPaste;
+    final input = paste == null
+        ? editor
+        : CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyV, control: true):
+                  paste,
+              const SingleActivator(LogicalKeyboardKey.keyV, meta: true): paste,
+            },
+            child: editor,
+          );
     final actionRow = Row(mainAxisSize: MainAxisSize.min, children: actions);
+    final body = Padding(
+      padding: EdgeInsetsDirectional.fromSTEB(0, 0,
+          prominent ? 8 : AppSpacing.micro, prominent ? 8 : AppSpacing.micro),
+      child: expanded
+          ? Column(mainAxisSize: MainAxisSize.min, children: [
+              input,
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(
+                    AppSpacing.compact, AppSpacing.micro, 0, 0),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: toolbarBackgroundColor ??
+                        (prominent
+                            ? Colors.transparent
+                            : AppColors.panelFor(brightness).withValues(
+                                alpha:
+                                    brightness == Brightness.dark ? .18 : .3)),
+                    borderRadius:
+                        BorderRadius.circular(AppSpacing.radiusControl),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsetsDirectional.fromSTEB(
+                        AppSpacing.compact,
+                        AppSpacing.micro,
+                        AppSpacing.micro,
+                        AppSpacing.micro),
+                    child: FocusTraversalGroup(
+                      policy: OrderedTraversalPolicy(),
+                      child: SizedBox(
+                          height: 36,
+                          child: Row(children: [
+                            Expanded(
+                                child: Row(children: [
+                              for (final setting in settings)
+                                Flexible(child: setting),
+                            ])),
+                            actionRow,
+                          ])),
+                    ),
+                  ),
+                ),
+              ),
+            ])
+          : Row(children: [
+              Expanded(child: input),
+              FocusTraversalGroup(
+                  policy: OrderedTraversalPolicy(), child: actionRow),
+            ]),
+    );
     return SizedBox(
-      height: expanded ? null : 48,
+      height: expanded || header != null ? null : 48,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
         curve: Curves.easeOut,
@@ -132,57 +244,13 @@ class MessageComposer extends StatelessWidget {
                 ]
               : null,
         ),
-        child: Padding(
-          padding: EdgeInsetsDirectional.fromSTEB(
-              0,
-              0,
-              prominent ? 8 : AppSpacing.micro,
-              prominent ? 8 : AppSpacing.micro),
-          child: expanded
-              ? Column(mainAxisSize: MainAxisSize.min, children: [
-                  input,
-                  Padding(
-                    padding: const EdgeInsetsDirectional.fromSTEB(
-                        AppSpacing.compact, AppSpacing.micro, 0, 0),
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: prominent
-                            ? Colors.transparent
-                            : AppColors.panelFor(brightness).withValues(
-                                alpha:
-                                    brightness == Brightness.dark ? .18 : .3),
-                        borderRadius:
-                            BorderRadius.circular(AppSpacing.radiusControl),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                            AppSpacing.compact,
-                            AppSpacing.micro,
-                            AppSpacing.micro,
-                            AppSpacing.micro),
-                        child: FocusTraversalGroup(
-                          policy: OrderedTraversalPolicy(),
-                          child: SizedBox(
-                              height: 36,
-                              child: Row(children: [
-                                Expanded(
-                                    child: Row(children: [
-                                  for (final setting in settings)
-                                    Flexible(child: setting),
-                                ])),
-                                actionRow,
-                              ])),
-                        ),
-                      ),
-                    ),
-                  ),
-                ])
-              : Row(children: [
-                  Expanded(child: input),
-                  FocusTraversalGroup(
-                      policy: OrderedTraversalPolicy(), child: actionRow),
-                ]),
-        ),
+        child: header == null
+            ? body
+            : Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [header!, body],
+              ),
       ),
     );
   }

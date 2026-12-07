@@ -7,4 +7,4 @@ abstract class AppSettingsStore {
   Future<void> write(String value);
 }
 
-AppSettingsStore createAppSettingsStore() => createPlatformAppSettingsStore();
+AppSettingsStore createAppSettingsStore({String name = 'omni-code-settings'}) => createPlatformAppSettingsStore(name);

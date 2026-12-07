@@ -51,24 +51,31 @@ class RecentSessionShortcuts extends StatelessWidget {
   final ValueChanged<SessionSummary> onOpenSession;
   final Widget child;
 
-  void _move({required bool previous}) {
-    final target = adjacentRecentSession(
-      visibleRecentSessions(recentSessions,
-          activeProjectId: activeProjectId,
-          currentProjectOnly:
-              appSettingsController.settings.recentSessionsCurrentProjectOnly),
-      activeSessionId: activeSessionId,
-      previous: previous,
-    );
-    if (target != null) onOpenSession(target);
-  }
-
   @override
-  Widget build(BuildContext context) => DesktopRouteShortcuts(
-        actions: {
-          DesktopShortcutAction.previousSession: () => _move(previous: true),
-          DesktopShortcutAction.nextSession: () => _move(previous: false),
-        },
+  Widget build(BuildContext context) => ListenableBuilder(
+        listenable: appSettingsController,
         child: child,
+        builder: (context, child) {
+          final visible = visibleRecentSessions(
+            recentSessions,
+            activeProjectId: activeProjectId,
+            currentProjectOnly:
+                appSettingsController.settings.recentSessionsCurrentProjectOnly,
+          );
+          final previous = adjacentRecentSession(visible,
+              activeSessionId: activeSessionId, previous: true);
+          final next = adjacentRecentSession(visible,
+              activeSessionId: activeSessionId, previous: false);
+          return DesktopRouteShortcuts(
+            actions: {
+              if (previous != null)
+                DesktopShortcutAction.previousSession: () =>
+                    onOpenSession(previous),
+              if (next != null)
+                DesktopShortcutAction.nextSession: () => onOpenSession(next),
+            },
+            child: child!,
+          );
+        },
       );
 }

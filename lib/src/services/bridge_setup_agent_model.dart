@@ -113,6 +113,7 @@ class HttpBridgeSetupAgentModel implements BridgeSetupAgentModel {
       ApiFormat.openaiCompatible => '/chat/completions',
       ApiFormat.anthropicMessages => '/messages',
       ApiFormat.codex => '/responses',
+      ApiFormat.acp => throw const BridgeAgentModelException(),
     };
     final request = http.Request(
         'POST', Uri.parse(base.endsWith(suffix) ? base : '$base$suffix'))

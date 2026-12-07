@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:omni_code/src/services/local_desktop_access.dart';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,7 @@ void main() {
   tearDown(() async => fixture.root.delete(recursive: true));
 
   test(
-      'downloads, verifies, installs, enables startup and authorizes only this client',
+      'downloads, verifies, installs and connects without requesting a device grant',
       () async {
     final stages = <LocalBridgeSetupStage>[];
     final result = await fixture.service().installAndStart(
@@ -23,13 +24,11 @@ void main() {
         onProgress: (progress) => stages.add(progress.stage));
 
     expect(result.url, 'http://127.0.0.1:8787');
-    expect(result.token, 'local-token');
+    expect(result.token, localDesktopMarker);
     expect(fixture.downloads, 1);
     expect(await fixture.binary.readAsString(), fixture.binaryContents);
-    expect(fixture.approvals, [
-      ['client-auth', 'approve', '--request-id', 'desktop-request']
-    ]);
-    expect(fixture.requestedClientId, 'desktop-client');
+    expect(fixture.approvals, isEmpty);
+    expect(fixture.requestedClientId, isNull);
     final unit = await File(
             '${fixture.home}/.config/systemd/user/omni-code-desktop-bridge.service')
         .readAsString();
@@ -48,27 +47,36 @@ void main() {
         0);
   });
 
-  test('retry reuses installed binary and an approved request', () async {
+  test('retry reuses installed binary without requesting device approval', () async {
     final service = fixture.service();
     await service.installAndStart(
         clientId: 'desktop-client', onProgress: (_) {});
     await service.installAndStart(
         clientId: 'desktop-client', onProgress: (_) {});
     expect(fixture.downloads, 1);
-    expect(fixture.approvals, hasLength(1));
+    expect(fixture.approvals, isEmpty);
   });
 
-  test('Agent can authorize a separately repaired healthy local Bridge',
+  test('missing OS credential never falls back to a pairing request', () async {
+    await fixture.seedBinary();
+    fixture.ready = true;
+    await File('${fixture.home}/.omni-code/desktop-access-8787.key').delete();
+    await expectLater(fixture.service().connectToRunningBridge(clientId: 'desktop-client'),
+        throwsA(isA<LocalBridgeSetupException>()));
+    expect(fixture.requestedClientId, isNull);
+    expect(fixture.approvals, isEmpty);
+  });
+
+  test('Agent can connect to a separately repaired healthy local Bridge',
       () async {
     await fixture.seedBinary();
     fixture.ready = true;
     final result = await fixture
         .service()
         .connectToRunningBridge(clientId: 'desktop-client');
-    expect(result.token, 'local-token');
+    expect(result.token, localDesktopMarker);
     expect(fixture.downloads, 0);
-    expect(fixture.approvals.single,
-        ['client-auth', 'approve', '--request-id', 'desktop-request']);
+    expect(fixture.approvals, isEmpty);
     expect(fixture.commands.any((command) => command.startsWith('systemctl')),
         isFalse);
   });
@@ -82,7 +90,7 @@ void main() {
     final result = await fixture
         .service()
         .installAndStart(clientId: 'desktop-client', onProgress: (_) {});
-    expect(result.token, 'local-token');
+    expect(result.token, localDesktopMarker);
     expect(fixture.downloads, 0);
     expect(await fixture.binary.exists(), isFalse);
     final unit = await File(
@@ -118,7 +126,7 @@ void main() {
     fixture.badChecksum = false;
     final result = await service.installAndStart(
         clientId: 'desktop-client', onProgress: (_) {});
-    expect(result.token, 'local-token');
+    expect(result.token, localDesktopMarker);
   });
 
   test(
@@ -152,18 +160,18 @@ void main() {
     final result = await fixture
         .service()
         .installAndStart(clientId: 'desktop-client', onProgress: (_) {});
-    expect(result.token, 'local-token');
+    expect(result.token, localDesktopMarker);
     expect(fixture.downloads, 1);
   });
 
   test('skips an old stable release and installs a compatible prerelease',
       () async {
     fixture.stableVersion = '0.7.1';
-    fixture.listedVersions = ['0.7.1', '0.8.0-beta.3'];
+    fixture.listedVersions = ['0.7.1', '0.8.0-beta.4'];
     await fixture
         .service()
         .installAndStart(clientId: 'desktop-client', onProgress: (_) {});
-    expect(fixture.downloadedVersions, ['0.8.0-beta.3']);
+    expect(fixture.downloadedVersions, ['0.8.0-beta.4']);
   });
 
   test('old or invalid releases are rejected before any download or execution',
@@ -174,7 +182,7 @@ void main() {
         fixture
             .service()
             .installAndStart(clientId: 'desktop-client', onProgress: (_) {}),
-        throwsA(_failure(LocalBridgeSetupFailure.incompatibleVersion)));
+        throwsA(_failure(LocalBridgeSetupFailure.noCompatibleRelease)));
     expect(fixture.downloads, 0);
     expect(await fixture.binary.exists(), isFalse);
     expect(fixture.approvals, isEmpty);
@@ -188,7 +196,7 @@ void main() {
         fixture
             .service()
             .installAndStart(clientId: 'desktop-client', onProgress: (_) {}),
-        throwsA(_failure(LocalBridgeSetupFailure.incompatibleVersion)));
+        throwsA(_failure(LocalBridgeSetupFailure.versionTooOld)));
     expect(await fixture.binary.readAsString(), fixture.binaryContents);
     expect(fixture.downloads, 0);
     expect(fixture.commands.any((command) => command.contains('systemctl')),
@@ -203,7 +211,7 @@ void main() {
         fixture
             .service()
             .installAndStart(clientId: 'desktop-client', onProgress: (_) {}),
-        throwsA(_failure(LocalBridgeSetupFailure.incompatibleVersion)));
+        throwsA(_failure(LocalBridgeSetupFailure.workspaceAgentUnavailable)));
     expect(fixture.workspaceClientId, 'desktop-client');
   });
 
@@ -215,7 +223,7 @@ void main() {
         fixture
             .service()
             .installAndStart(clientId: 'desktop-client', onProgress: (_) {}),
-        throwsA(_failure(LocalBridgeSetupFailure.incompatibleVersion)));
+        throwsA(_failure(LocalBridgeSetupFailure.versionCheckFailed)));
     expect(fixture.commands.any((command) => command.contains('systemctl')),
         isFalse);
     expect(fixture.approvals, isEmpty);
@@ -365,6 +373,9 @@ class _SetupFixture {
       'omni-code-bridge-linux-x64'
     ]);
     if (result.exitCode != 0) throw StateError('Could not create test archive');
+    final key = File('${root.path}/home/.omni-code/desktop-access-8787.key');
+    await key.parent.create(recursive: true);
+    await key.writeAsString('local-v1.${'a' * 43}');
     return _SetupFixture(
         root, '${root.path}/home', await archive.readAsBytes());
   }
@@ -429,7 +440,7 @@ class _SetupFixture {
     }
     if (request.url.path == '/workspace-agent') {
       workspaceClientId = request.headers['X-Omni-Code-Client-Id'];
-      expect(request.headers['Authorization'], 'Bearer local-token');
+      expect(request.headers['Authorization'], 'Bearer local-v1.${'a' * 43}');
       return http.Response(
           jsonEncode({'data': <String, dynamic>{}}), workspaceStatus);
     }

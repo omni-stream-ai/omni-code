@@ -61,6 +61,12 @@ Widget _settings(BridgeClient client, {String language = 'en'}) => MaterialApp(
 
 Future<void> _openPrompt(WidgetTester tester) async {
   final entry = find.byKey(const Key('task-analysis-prompt-settings'));
+  if (entry.evaluate().isEmpty) {
+    final tools = find.byKey(const Key('settings-category-tools'));
+    await tester.ensureVisible(tools);
+    await tester.tap(tools);
+    await tester.pumpAndSettle();
+  }
   await tester.ensureVisible(entry);
   await tester.tap(entry);
   await tester.pumpAndSettle();

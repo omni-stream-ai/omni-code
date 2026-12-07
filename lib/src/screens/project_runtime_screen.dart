@@ -1,12 +1,17 @@
+import '../widgets/app_page_header.dart';
+import '../widgets/workspace_page_navigation.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../acceptance_models.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
 import '../project_runtime_models.dart';
+import '../responsive/app_responsive_layout.dart';
+import '../theme/app_spacing.dart';
 import '../widgets/app_card.dart';
+import '../widgets/project_runtime_agent_dialog.dart';
+import '../widgets/project_runtime_status_strip.dart';
 import '../widgets/project_runtime_target_dialog.dart';
 import 'acceptance_environment_screen.dart';
 import 'acceptance_screen.dart';
@@ -17,6 +22,16 @@ class ProjectRuntimeScreen extends StatefulWidget {
   final BridgeClient client;
   final String projectId;
 
+  static Future<void> open(
+    BuildContext context,
+    BridgeClient client,
+    String projectId,
+  ) =>
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) =>
+            ProjectRuntimeScreen(client: client, projectId: projectId),
+      ));
+
   @override
   State<ProjectRuntimeScreen> createState() => _ProjectRuntimeScreenState();
 }
@@ -25,10 +40,8 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
     with WidgetsBindingObserver {
   ProjectRuntimeOverview? overview;
   Object? error;
-  Object? configurationError;
-  ({int total, int ready, String reasoning})? configurationResult;
   bool configuring = false;
-  bool refreshing = false, appActive = true;
+  bool refreshing = false, reloadPending = false, appActive = true;
   final busy = <String>{};
   Timer? timer;
 
@@ -56,7 +69,10 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
   }
 
   Future<void> load() async {
-    if (refreshing) return;
+    if (refreshing) {
+      reloadPending = true;
+      return;
+    }
     refreshing = true;
     try {
       final value = await widget.client.getProjectRuntime(widget.projectId);
@@ -70,10 +86,15 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
       if (mounted) setState(() => error = e);
     } finally {
       refreshing = false;
+      if (mounted && reloadPending) {
+        reloadPending = false;
+        unawaited(load());
+      }
     }
   }
 
   Future<void> act(String directory, Future<void> Function() action) async {
+    if (busy.contains(directory)) return;
     setState(() {
       busy.add(directory);
       error = null;
@@ -114,10 +135,6 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                 : overview?.names[directory] ?? directory,
             renameOnly: renameOnly));
     if (mounted && saved == true) {
-      setState(() {
-        configurationResult = null;
-        configurationError = null;
-      });
       await load();
     }
   }
@@ -141,10 +158,6 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
               ],
             ));
     if (confirmed == true && mounted) {
-      setState(() {
-        configurationResult = null;
-        configurationError = null;
-      });
       await act(
           directory,
           () => widget.client
@@ -152,55 +165,21 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
     }
   }
 
-  Future<void> autoConfigure() async {
-    if (configuring || busy.isNotEmpty) return;
-    setState(() {
-      configuring = true;
-      configurationError = null;
-      configurationResult = null;
-    });
+  Future<void> openAgent({required bool autoIdentify}) async {
+    final current = overview;
+    if (current == null || configuring || busy.isNotEmpty) return;
+    setState(() => configuring = true);
     try {
-      final settings = await widget.client
-          .getAcceptanceEnvironment(widget.projectId, generalPurpose: true);
-      if (!mounted) return;
-      final detection = await widget.client.detectAcceptanceBuild(
-          widget.projectId,
-          agent: true,
-          generalPurpose: true,
-          allTargets: true,
-          current:
-              settings.config.build ?? const AcceptanceBuildConfiguration(),
-          currentTargets: settings.config.buildTargets);
-      if (!mounted) return;
-      if (detection.targets.isEmpty) {
-        throw Exception(detection.reasoning.isEmpty
-            ? context.l10n.projectRuntimeEmpty
-            : detection.reasoning);
-      }
-      await widget.client.saveAcceptanceEnvironment(
-          widget.projectId,
-          AcceptanceEnvironmentConfig(
-              mode: settings.config.mode,
-              dockerfile: settings.config.dockerfile,
-              image: settings.config.image,
-              build: detection.targets.first.configuration,
-              buildTargets: detection.targets,
-              buildReasoning: detection.reasoning),
-          generalPurpose: true);
-      if (!mounted) return;
-      setState(() => configurationResult = (
-            total: detection.targets.length,
-            reasoning: detection.reasoning,
-            ready: detection.targets
-                .where((target) =>
-                    (target.configuration.values['start_command'] ?? '')
-                        .trim()
-                        .isNotEmpty)
-                .length
-          ));
-      await load();
-    } catch (e) {
-      if (mounted) setState(() => configurationError = e);
+      final saved = await showDialog<bool>(
+        context: context,
+        builder: (_) => ProjectRuntimeAgentDialog(
+          client: widget.client,
+          projectId: widget.projectId,
+          targets: current.targets,
+          autoIdentify: autoIdentify,
+        ),
+      );
+      if (mounted && saved == true) await load();
     } finally {
       if (mounted) setState(() => configuring = false);
     }
@@ -239,20 +218,10 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                 AcceptanceDetailScreen(run: run, client: widget.client)));
       });
 
-  String phaseLabel(ProjectRuntime? runtime) {
-    final l = context.l10n;
-    return switch (runtime?.phase) {
-      'starting' => l.projectRuntimeStarting,
-      'running' => l.projectRuntimeRunning,
-      'stopping' => l.projectRuntimeStopping,
-      'failed' => l.projectRuntimeFailed,
-      'unknown' => l.projectRuntimeUnknown,
-      _ => l.projectRuntimeStopped,
-    };
-  }
-
   Widget targetCard(String directory) {
     final l = context.l10n;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final target = overview!.targets
         .where((target) => target.directory == directory)
         .firstOrNull;
@@ -269,6 +238,8 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
     return Padding(
         padding: const EdgeInsets.only(bottom: 16),
         child: AppCard(
+          flat: true,
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.stack),
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Row(children: [
@@ -278,13 +249,26 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                   child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                    Text(name, style: Theme.of(context).textTheme.titleMedium),
+                    Text(name, style: theme.textTheme.titleMedium),
                     if (name != directory)
                       Text(directory,
                           style: Theme.of(context).textTheme.bodySmall),
                   ])),
-              Text(phaseLabel(runtime),
-                  key: ValueKey('runtime-phase-$directory')),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: active
+                      ? scheme.secondaryContainer
+                      : scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(projectRuntimePhaseLabel(l, runtime?.phase),
+                      key: ValueKey('runtime-phase-$directory'),
+                      style: theme.textTheme.labelMedium),
+                ),
+              ),
               PopupMenuButton<String>(
                 key: ValueKey('runtime-target-menu-$directory'),
                 tooltip: l.projectRuntimeTargetActions,
@@ -318,31 +302,6 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                 ],
               ),
             ]),
-            const SizedBox(height: 12),
-            DropdownButtonFormField<String>(
-              key: ValueKey('runtime-location-$directory-$location'),
-              initialValue: location,
-              isExpanded: true,
-              decoration: InputDecoration(
-                  labelText: l.projectRuntimeLocation,
-                  border: const OutlineInputBorder()),
-              items: [
-                DropdownMenuItem(
-                    value: 'host', child: Text(l.projectRuntimeHost)),
-                DropdownMenuItem(
-                    value: 'docker', child: Text(l.projectRuntimeDocker)),
-              ],
-              onChanged: updating || configuring || target == null
-                  ? null
-                  : (value) {
-                      if (value != null) {
-                        unawaited(act(
-                            directory,
-                            () => widget.client.saveProjectRuntimeLocation(
-                                widget.projectId, directory, value)));
-                      }
-                    },
-            ),
             if (active) ...[
               const SizedBox(height: 8),
               Text(l.projectRuntimeCurrentLocation(runtime!.location == 'host'
@@ -360,11 +319,22 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                     style: Theme.of(context).textTheme.bodySmall),
               ],
             ] else
-              SelectableText(active
-                  ? runtime!.command
-                  : target?.configuration.values['start_command'] ??
-                      runtime?.command ??
-                      ''),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: SelectableText(
+                    active
+                        ? runtime!.command
+                        : target!.configuration.values['start_command']!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(fontFamily: 'monospace'),
+                  ),
+                ),
+              ),
             if (occupied) ...[
               const SizedBox(height: 8),
               Text(l.projectRuntimeOccupied(runtime!.leaseSessionId!)),
@@ -382,45 +352,81 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
                   style: TextStyle(color: Theme.of(context).colorScheme.error)),
             ],
             const SizedBox(height: 12),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              FilledButton.icon(
-                  key: ValueKey('runtime-start-$directory'),
-                  onPressed: updating ||
-                          configuring ||
-                          active ||
-                          target == null ||
-                          missingCommand
-                      ? null
-                      : () => act(
-                          directory,
-                          () => widget.client.startProjectRuntime(
-                              widget.projectId, directory)),
-                  icon: const Icon(Icons.play_arrow),
-                  label: Text(l.projectRuntimeStart)),
-              OutlinedButton.icon(
-                  key: ValueKey('runtime-stop-$directory'),
-                  onPressed: updating || !active || occupied
-                      ? null
-                      : () => act(
-                          directory,
-                          () => widget.client
-                              .stopProjectRuntime(widget.projectId, directory)),
-                  icon: const Icon(Icons.stop),
-                  label: Text(l.projectRuntimeStop)),
-              if (runtime != null)
-                TextButton.icon(
-                    onPressed: updating ? null : () => showLogs(directory),
-                    icon: const Icon(Icons.article_outlined),
-                    label: Text(l.projectRuntimeLogs)),
-              if (runtime?.acceptanceRunId != null && active)
-                TextButton.icon(
-                    onPressed: updating
-                        ? null
-                        : () =>
-                            openDesktop(directory, runtime!.acceptanceRunId!),
-                    icon: const Icon(Icons.desktop_windows_outlined),
-                    label: Text(l.projectRuntimeDesktop)),
-            ]),
+            Wrap(
+                spacing: 12,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  SizedBox(
+                    width: 280,
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('runtime-location-$directory-$location'),
+                      initialValue: location,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                          labelText: l.projectRuntimeLocation,
+                          border: const OutlineInputBorder()),
+                      items: [
+                        DropdownMenuItem(
+                            value: 'host', child: Text(l.projectRuntimeHost)),
+                        DropdownMenuItem(
+                            value: 'docker',
+                            child: Text(l.projectRuntimeDocker)),
+                      ],
+                      onChanged: updating || configuring || target == null
+                          ? null
+                          : (value) {
+                              if (value != null) {
+                                unawaited(act(
+                                    directory,
+                                    () => widget.client
+                                        .saveProjectRuntimeLocation(
+                                            widget.projectId,
+                                            directory,
+                                            value)));
+                              }
+                            },
+                    ),
+                  ),
+                  FilledButton.icon(
+                      key: ValueKey('runtime-start-$directory'),
+                      onPressed: updating ||
+                              configuring ||
+                              active ||
+                              target == null ||
+                              missingCommand
+                          ? null
+                          : () => act(
+                              directory,
+                              () => widget.client.startProjectRuntime(
+                                  widget.projectId, directory)),
+                      icon: const Icon(Icons.play_arrow),
+                      label: Text(l.projectRuntimeStart)),
+                  if (active)
+                    OutlinedButton.icon(
+                        key: ValueKey('runtime-stop-$directory'),
+                        onPressed: updating || !active || occupied
+                            ? null
+                            : () => act(
+                                directory,
+                                () => widget.client.stopProjectRuntime(
+                                    widget.projectId, directory)),
+                        icon: const Icon(Icons.stop),
+                        label: Text(l.projectRuntimeStop)),
+                  if (runtime != null)
+                    TextButton.icon(
+                        onPressed: updating ? null : () => showLogs(directory),
+                        icon: const Icon(Icons.article_outlined),
+                        label: Text(l.projectRuntimeLogs)),
+                  if (runtime?.acceptanceRunId != null && active)
+                    TextButton.icon(
+                        onPressed: updating
+                            ? null
+                            : () => openDesktop(
+                                directory, runtime!.acceptanceRunId!),
+                        icon: const Icon(Icons.desktop_windows_outlined),
+                        label: Text(l.projectRuntimeDesktop)),
+                ]),
             if (updating) ...[
               const SizedBox(height: 8),
               const LinearProgressIndicator()
@@ -429,77 +435,114 @@ class _ProjectRuntimeScreenState extends State<ProjectRuntimeScreen>
         ));
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget configurationHeader() {
     final l = context.l10n;
+    final theme = Theme.of(context);
+    final targets = overview?.targets;
+    final ready = targets
+        ?.where((target) => (target.configuration.values['start_command'] ?? '')
+            .trim()
+            .isNotEmpty)
+        .length;
+    final canAsk = targets != null && !configuring && busy.isEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (targets != null) ...[
+          Text(l.projectRuntimeCommandSummary(ready!, targets.length),
+              style: theme.textTheme.titleMedium),
+          const SizedBox(height: 12),
+        ],
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          FilledButton.tonalIcon(
+            key: const Key('runtime-auto-configure'),
+            onPressed: canAsk ? () => openAgent(autoIdentify: true) : null,
+            icon: const Icon(Icons.auto_awesome_outlined),
+            label: Text(l.projectRuntimeAgentDetect),
+          ),
+          OutlinedButton.icon(
+            key: const Key('runtime-discuss-commands'),
+            onPressed: canAsk ? () => openAgent(autoIdentify: false) : null,
+            icon: const Icon(Icons.chat_bubble_outline_rounded),
+            label: Text(l.projectRuntimeAgentDiscuss),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        Wrap(spacing: 8, children: [
+          TextButton.icon(
+            key: const Key('runtime-add-target'),
+            onPressed: configuring ? null : () => editTarget(),
+            icon: const Icon(Icons.add),
+            label: Text(l.projectRuntimeAddTarget),
+          ),
+          TextButton.icon(
+            key: const Key('runtime-configure'),
+            onPressed: configuring ? null : configure,
+            icon: const Icon(Icons.settings_outlined),
+            label: Text(l.projectRuntimeConfigure),
+          ),
+        ]),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => WorkspacePageNavigation(
+      client: widget.client,
+      projectId: widget.projectId,
+      child: _buildContent(context));
+
+  Widget _buildContent(BuildContext context) {
+    final l = context.l10n;
+    final inset =
+        AppResponsiveLayout.isDesktopWidth(MediaQuery.sizeOf(context).width)
+            ? AppSpacing.workspaceToolbarInset
+            : 20.0;
     final directories = {
       ...?overview?.targets.map((target) => target.directory),
       ...?overview?.runtimes.map((runtime) => runtime.directory)
     };
     return Scaffold(
-      appBar: AppBar(title: Text(l.projectRuntimeTitle), actions: [
-        IconButton(
-            onPressed: load,
-            icon: const Icon(Icons.refresh),
-            tooltip: l.acceptanceRefreshStatus),
-      ]),
-      body: Align(
-          alignment: Alignment.topCenter,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 900),
-            child: ListView(padding: const EdgeInsets.all(16), children: [
-              Text(l.projectRuntimeHint),
-              const SizedBox(height: 12),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                OutlinedButton.icon(
-                    key: const Key('runtime-add-target'),
-                    onPressed: configuring ? null : () => editTarget(),
-                    icon: const Icon(Icons.add),
-                    label: Text(l.projectRuntimeAddTarget)),
-                FilledButton.icon(
-                    key: const Key('runtime-auto-configure'),
-                    onPressed:
-                        configuring || busy.isNotEmpty ? null : autoConfigure,
-                    icon: const Icon(Icons.auto_awesome_outlined),
-                    label: Text(l.projectRuntimeAutoConfigure)),
-                OutlinedButton.icon(
-                    key: const Key('runtime-configure'),
-                    onPressed: configuring ? null : configure,
-                    icon: const Icon(Icons.settings_outlined),
-                    label: Text(l.projectRuntimeConfigure)),
-              ]),
-              if (configuring) ...[
-                const SizedBox(height: 12),
-                const LinearProgressIndicator(),
-                const SizedBox(height: 8),
-                Text(l.projectRuntimeAutoConfiguring),
-              ],
-              if (configurationResult != null) ...[
-                const SizedBox(height: 12),
-                Text(l.projectRuntimeAutoConfigured(
-                    configurationResult!.total, configurationResult!.ready)),
-                if (configurationResult!.ready < configurationResult!.total &&
-                    configurationResult!.reasoning.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(configurationResult!.reasoning,
-                      style: Theme.of(context).textTheme.bodySmall),
-                ],
-              ],
-              const SizedBox(height: 16),
-              for (final failure in [configurationError, error])
-                if (failure != null)
-                  Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: SelectableText(failure.toString(),
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error))),
-              if (overview == null && error == null)
-                const Center(child: CircularProgressIndicator()),
-              if (overview != null && directories.isEmpty)
-                Text(l.projectRuntimeEmpty),
-              for (final directory in directories) targetCard(directory),
-            ]),
-          )),
+      appBar: appPageHeader(context,
+          title: Text(l.projectRuntimeTitle),
+          showDrawer: true,
+          desktopContentWidth: AppSpacing.workspaceContentMaxWidth,
+          actions: [
+            IconButton(
+                onPressed: load,
+                icon: const Icon(Icons.refresh),
+                tooltip: l.acceptanceRefreshStatus),
+          ]),
+      body: Padding(
+        padding: EdgeInsets.symmetric(horizontal: inset),
+        child: Align(
+            alignment: Alignment.topCenter,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                  maxWidth: AppSpacing.workspaceContentMaxWidth),
+              child: ListView(
+                  padding: const EdgeInsets.symmetric(vertical: 20),
+                  children: [
+                    configurationHeader(),
+                    const SizedBox(height: 20),
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: SelectableText('$error',
+                            style: TextStyle(
+                                color: Theme.of(context).colorScheme.error)),
+                      ),
+                    if (overview == null && error == null)
+                      const Center(child: CircularProgressIndicator()),
+                    if (overview != null && directories.isEmpty)
+                      Text(l.projectRuntimeEmpty),
+                    for (final directory in directories) ...[
+                      const Divider(height: 1),
+                      targetCard(directory),
+                    ],
+                  ]),
+            )),
+      ),
     );
   }
 }

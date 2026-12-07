@@ -24,7 +24,9 @@ class WorkspaceDispatchPanel extends StatefulWidget {
       this.recentTaskLimit,
       this.dense = false,
       this.showSessionsOnly = false,
-      this.onConversationOpened,
+      this.onOpenLatestConversation,
+      this.refreshRevision,
+      this.standalone = false,
       this.showReturnedAnswers = false});
   final BridgeClient client;
   final String? projectId;
@@ -36,12 +38,14 @@ class WorkspaceDispatchPanel extends StatefulWidget {
   final String? requestId;
   final Future<void> Function()? onRefresh;
   final bool showReturnedAnswers;
+  final bool standalone;
 
   /// Always-visible execution tasks inside the main conversation.
   final int? recentTaskLimit;
   final bool dense;
   final bool showSessionsOnly;
-  final VoidCallback? onConversationOpened;
+  final ValueChanged<String>? onOpenLatestConversation;
+  final Object? refreshRevision;
   @override
   State<WorkspaceDispatchPanel> createState() => _WorkspaceDispatchPanelState();
 }
@@ -49,6 +53,8 @@ class WorkspaceDispatchPanel extends StatefulWidget {
 class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
   List<Map<String, dynamic>> _tasks = [];
   List<Map<String, dynamic>> _answers = [];
+  Map<String, dynamic>? _latestConversation;
+  SessionSummary? _latestExecution;
   bool _returnPending = false;
   bool _returnGenerating = false;
   final Set<String> _expandedReplies = {};
@@ -60,6 +66,8 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
   bool _expanded = false;
   bool _detailsExpanded = false;
   Object? _error;
+  bool _hasSnapshot = false;
+  bool get _showLatestConversation => widget.onOpenLatestConversation != null;
 
   @override
   void initState() {
@@ -81,11 +89,14 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
     setState(() {
       _tasks = [];
       _answers = [];
+      _latestConversation = null;
+      _latestExecution = null;
       _returnPending = false;
       _returnGenerating = false;
       _expandedReplies.clear();
       _pending.clear();
       _error = null;
+      _hasSnapshot = false;
     });
     unawaited(_load());
   }
@@ -100,9 +111,22 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
       _connectionRevision = widget.client.connectionRevision;
     }
     if (oldWidget.projectId != widget.projectId ||
-        oldWidget.client != widget.client) {
+        oldWidget.client != widget.client ||
+        (oldWidget.onOpenLatestConversation == null) !=
+            (widget.onOpenLatestConversation == null)) {
       _reset();
+    } else if (oldWidget.refreshRevision != widget.refreshRevision) {
+      unawaited(_load(refreshSessions: true));
     }
+  }
+
+  int _compareTaskCreation(Map<String, dynamic> a, Map<String, dynamic> b) {
+    DateTime? created(Map<String, dynamic> task) => DateTime.tryParse(
+        task['created_at'] as String? ?? task['updated_at'] as String? ?? '');
+    final left = created(a);
+    final right = created(b);
+    if (left == null) return right == null ? 0 : 1;
+    return right == null ? -1 : right.compareTo(left);
   }
 
   @override
@@ -114,6 +138,7 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
 
   void _readSnapshot(Map<String, dynamic> data) {
     setState(() {
+      _hasSnapshot = true;
       _tasks = (data['dispatch_tasks'] as List? ?? [])
           .cast<Map<String, dynamic>>()
           .where((task) =>
@@ -124,17 +149,7 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
           .toList();
       _tasks.sort((a, b) {
         if (widget.recentTaskLimit != null) {
-          DateTime? created(Map<String, dynamic> task) =>
-              DateTime.tryParse(task['created_at'] as String? ??
-                  task['updated_at'] as String? ??
-                  '');
-          final left = created(a);
-          final right = created(b);
-          return left == null
-              ? (right == null ? 0 : 1)
-              : right == null
-                  ? -1
-                  : right.compareTo(left);
+          return _compareTaskCreation(a, b);
         }
         int priority(Map<String, dynamic> task) => switch (task['status']) {
               'running' || 'awaiting_approval' => 0,
@@ -179,31 +194,78 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
     });
   }
 
-  Future<void> _load() async {
+  bool _isCurrentRead(int generation, int readVersion) =>
+      mounted && generation == _generation && readVersion == _readVersion;
+
+  Future<void> _loadLatestConversation(int generation, int readVersion,
+      {required bool refreshSessions}) async {
+    final client = widget.client;
+    final history =
+        await client.workspaceAgentRequest(action: '/conversations');
+    if (!_isCurrentRead(generation, readVersion)) return;
+    final conversation =
+        (history as List).cast<Map<String, dynamic>>().firstOrNull;
+    final id = conversation?['id'] as String?;
+    setState(() {
+      if (_latestConversation?['id'] != id) _latestExecution = null;
+      _latestConversation = conversation;
+    });
+    if (id == null) return;
+
+    final data = await client.workspaceAgentRequest() as Map<String, dynamic>;
+    if (!_isCurrentRead(generation, readVersion)) return;
+    final tasks = (data['dispatch_tasks'] as List? ?? [])
+        .cast<Map<String, dynamic>>()
+        .where((task) =>
+            task['conversation_id'] == id &&
+            (task['session_id'] as String? ?? '').isNotEmpty)
+        .toList()
+        .reversed
+        .toList()
+      ..sort(_compareTaskCreation);
+    SessionSummary? execution;
+    if (tasks.isNotEmpty) {
+      // The dispatcher allocates IDs before creating sessions.
+      final available =
+          await client.listSessions(forceRefresh: refreshSessions);
+      if (!_isCurrentRead(generation, readVersion)) return;
+      final sessions = {for (final session in available) session.id: session};
+      execution = tasks
+          .map((task) => sessions[task['session_id']])
+          .nonNulls
+          .firstOrNull;
+    }
+    setState(() => _latestExecution = execution);
+  }
+
+  Future<void> _load({bool refreshSessions = false}) async {
     if (widget.snapshot case final data?) {
       _readSnapshot(data);
       return;
     }
     final generation = _generation;
     final readVersion = ++_readVersion;
+    _timer?.cancel();
     try {
-      final data =
-          await widget.client.workspaceAgentRequest(projectId: widget.projectId)
-              as Map<String, dynamic>;
-      if (!mounted ||
-          generation != _generation ||
-          readVersion != _readVersion) {
+      if (_showLatestConversation) {
+        await _loadLatestConversation(generation, readVersion,
+            refreshSessions: refreshSessions);
         return;
       }
+      final data = await widget.client.workspaceAgentRequest(
+        action: widget.standalone ? '/dispatch' : '',
+        projectId: widget.projectId,
+      ) as Map<String, dynamic>;
+      if (!_isCurrentRead(generation, readVersion)) return;
       _readSnapshot(data);
     } catch (error) {
-      if (mounted && generation == _generation && readVersion == _readVersion) {
+      if (_isCurrentRead(generation, readVersion)) {
         setState(() => _error = error);
       }
     } finally {
-      if (mounted && generation == _generation && readVersion == _readVersion) {
-        _timer?.cancel();
-        _timer = Timer(const Duration(seconds: 2), _load);
+      if (_isCurrentRead(generation, readVersion)) {
+        _timer =
+            Timer(Duration(seconds: _showLatestConversation ? 15 : 2), _load);
       }
     }
   }
@@ -237,15 +299,15 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
     }
   }
 
-  Future<void> _open(Map<String, dynamic> task) async {
+  Future<void> _open(Map<String, dynamic> task) =>
+      _openSession(task['project_id'] as String, task['session_id'] as String);
+
+  Future<void> _openSession(String projectId, String id) async {
     final generation = _generation;
     try {
-      final detail =
-          await widget.client.getSession(task['session_id'] as String);
+      final detail = await widget.client.getSession(id);
       if (!mounted || generation != _generation) return;
-      await Navigator.of(context).pushNamed(
-          AppRoutes.session(
-              task['project_id'] as String, task['session_id'] as String),
+      await Navigator.of(context).pushNamed(AppRoutes.session(projectId, id),
           arguments: detail.session);
     } catch (error) {
       if (mounted && generation == _generation) {
@@ -266,17 +328,6 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
         'blocked' => _text(context, '待解决', 'Blocked'),
         _ => status,
       };
-
-  String _progressLabel() {
-    final finished = _tasks.every((task) =>
-        ['awaiting_review', 'completed', 'cancelled'].contains(task['status']));
-    if (finished) return _text(context, '查看处理过程', 'View work details');
-    final attention = _tasks.any((task) =>
-        ['blocked', 'paused', 'awaiting_approval'].contains(task['status']));
-    return attention
-        ? _text(context, '有任务需要处理', 'Needs attention')
-        : _text(context, '正在处理', 'Working');
-  }
 
   Widget _notice(String text, {bool warning = false}) {
     final theme = Theme.of(context);
@@ -300,6 +351,82 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
         ]));
   }
 
+  Widget _conversationLink({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    final muted = AppColors.mutedSoftFor(theme.brightness);
+    return InkWell(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+            child: Row(children: [
+              Icon(icon, size: 19, color: muted),
+              const SizedBox(width: 12),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Text(title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 4),
+                    Text(subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style:
+                            theme.textTheme.labelSmall?.copyWith(color: muted)),
+                  ])),
+              const SizedBox(width: 8),
+              Icon(Icons.arrow_outward_rounded, size: 16, color: muted),
+            ])));
+  }
+
+  Widget _buildSessionLink(String id, String projectId, String title,
+      String agent, VoidCallback onTap,
+      {String? label}) {
+    final project = widget.projects.where((p) => p.id == projectId).firstOrNull;
+    return ValueListenableBuilder<int>(
+        valueListenable: widget.client.sessionCacheRevision,
+        builder: (context, _, child) => _conversationLink(
+            key: ValueKey(('assistant-linked-session', id)),
+            icon: Icons.chat_bubble_outline_rounded,
+            title: widget.client.peekSessionById(id)?.title ?? title,
+            subtitle: [
+              if (label != null) label,
+              if (project != null) project.name,
+              widget.client.agentLabelFor(agent),
+            ].join(' · '),
+            onTap: onTap));
+  }
+
+  Widget _buildLatestConversation() {
+    final conversation = _latestConversation;
+    if (conversation == null) return const SizedBox.shrink();
+    final id = conversation['id'] as String;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SizedBox(height: 8),
+      _conversationLink(
+          key: ValueKey(('latest-assistant-conversation', id)),
+          icon: Icons.history_rounded,
+          title: conversation['title'] as String,
+          subtitle: _text(context, '最近的助手会话', 'Latest assistant conversation'),
+          onTap: () => widget.onOpenLatestConversation?.call(id)),
+      if (_latestExecution case final session?)
+        _buildSessionLink(session.id, session.projectId, session.title,
+            session.agentId, () => _openSession(session.projectId, session.id),
+            label: _text(context, '最近的执行会话', 'Latest execution session')),
+    ]);
+  }
+
   Widget _buildLinkedSessions(int limit) {
     final theme = Theme.of(context);
     final muted = AppColors.mutedSoftFor(theme.brightness);
@@ -315,46 +442,12 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
     Widget entry(Map<String, dynamic> task) {
       final id = task['session_id'] as String;
       final session = widget.client.peekSessionById(id);
-      final project = widget.projects
-          .where((project) => project.id == task['project_id'])
-          .firstOrNull;
-      return InkWell(
-          key: ValueKey(('assistant-linked-session', id)),
-          onTap: () => _open(task),
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-              child: Row(children: [
-                Icon(Icons.chat_bubble_outline_rounded, size: 19, color: muted),
-                const SizedBox(width: 12),
-                Expanded(
-                    child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                      Text(
-                          session?.title ??
-                              task['title'] as String? ??
-                              _text(context, '会话', 'Conversation'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(fontWeight: FontWeight.w600)),
-                      const SizedBox(height: 4),
-                      Text(
-                          [
-                            if (project != null) project.name,
-                            widget.client.agentLabelFor(session?.agentId ??
-                                task['agent'] as String? ??
-                                'pi'),
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelSmall
-                              ?.copyWith(color: muted)),
-                    ])),
-                const SizedBox(width: 8),
-                Icon(Icons.arrow_outward_rounded, size: 16, color: muted),
-              ])));
+      return _buildSessionLink(
+          id,
+          task['project_id'] as String,
+          session?.title ?? _text(context, '会话', 'Conversation'),
+          session?.agentId ?? task['agent'] as String? ?? 'pi',
+          () => _open(task));
     }
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -515,7 +608,6 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
                   if (action == 'main-conversation') {
                     widget.client.openWorkspaceConversation(
                         task['conversation_id'] as String);
-                    widget.onConversationOpened?.call();
                   } else if (action == 'open') {
                     _open(task);
                   } else {
@@ -630,8 +722,20 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
 
   @override
   Widget build(BuildContext context) {
+    if (_showLatestConversation) return _buildLatestConversation();
     if (widget.showSessionsOnly) {
       return _buildLinkedSessions(widget.recentTaskLimit ?? _tasks.length);
+    }
+    if (widget.standalone && _tasks.isEmpty) {
+      if (_error != null) {
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(_text(context, '暂时无法读取调度任务。', 'Could not load scheduled tasks.')),
+          TextButton(onPressed: _load, child: Text(_text(context, '重试', 'Retry'))),
+        ]);
+      }
+      return _hasSnapshot
+          ? Text(_text(context, '当前没有已安排的任务。', 'No tasks have been scheduled.'))
+          : const Center(child: CircularProgressIndicator());
     }
     if (_tasks.isEmpty &&
         (!widget.showReturnedAnswers || _answers.isEmpty) &&
@@ -649,10 +753,11 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
     final line = AppColors.outlineFor(brightness).withValues(alpha: .6);
     final shape = RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16), side: BorderSide(color: line));
-    final showDetails = !widget.compact || _detailsExpanded;
+    final inlineCards = widget.requestId != null;
+    final showDetails = inlineCards || !widget.compact || _detailsExpanded;
     final visible = !showDetails
         ? const <Map<String, dynamic>>[]
-        : _expanded
+        : widget.standalone || inlineCards || _expanded
             ? _tasks
             : _tasks.take(4);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -721,7 +826,7 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
             _text(context, '主任务答复暂未生成，正在重试…',
                 'The main task is retrying its reply…'),
             warning: true),
-      if (_tasks.isNotEmpty)
+      if (_tasks.isNotEmpty && !inlineCards && !widget.standalone)
         Semantics(
             button: widget.compact,
             expanded: widget.compact ? _detailsExpanded : null,
@@ -740,9 +845,7 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
                       const SizedBox(width: 8),
                       Expanded(
                           child: Text(
-                              widget.requestId == null
-                                  ? _text(context, '已安排的任务', 'Scheduled tasks')
-                                  : _progressLabel(),
+                              _text(context, '已安排的任务', 'Scheduled tasks'),
                               style: theme.textTheme.labelLarge
                                   ?.copyWith(color: muted))),
                       Text('${_tasks.length}',
@@ -871,7 +974,7 @@ class _WorkspaceDispatchPanelState extends State<WorkspaceDispatchPanel> {
                                   Text(_text(context, '取消任务', 'Cancel task'))),
                       ]),
                     ]))),
-      if (showDetails && _tasks.length > 4)
+      if (!widget.standalone && !inlineCards && showDetails && _tasks.length > 4)
         TextButton(
             onPressed: () => setState(() => _expanded = !_expanded),
             child: Text(_expanded

@@ -16,6 +16,7 @@ import 'package:omni_code/src/settings/app_settings_store.dart';
 import 'package:omni_code/src/shortcuts/app_desktop_shortcuts.dart';
 import 'package:omni_code/src/shortcuts/desktop_shortcut.dart';
 import 'package:omni_code/src/shortcuts/recent_session_shortcuts.dart';
+import 'package:omni_code/src/widgets/desktop_window_header.dart';
 import 'package:omni_code/src/widgets/navigation_panel.dart';
 
 void main() {
@@ -114,6 +115,42 @@ void main() {
       expect(find.text('Open session'), findsOneWidget);
     }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
   }
+
+  testWidgets('Window menu enables only available recent session actions',
+      (tester) async {
+    await tester.pumpWidget(_TestApp(
+      initialSession: _session('a'),
+      sessions: [_session('a'), _session('b')],
+      showHeader: true,
+    ));
+    final menu = find.text('Window');
+    final previous =
+        find.widgetWithText(MenuItemButton, 'Previous recent session');
+    final next = find.widgetWithText(MenuItemButton, 'Next recent session');
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MenuItemButton>(previous).onPressed, isNull);
+    expect(tester.widget<MenuItemButton>(next).onPressed, isNull);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open session'));
+    await tester.pumpAndSettle();
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MenuItemButton>(previous).onPressed, isNull);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect(find.text('active:b'), findsOneWidget);
+
+    await tester.tap(menu);
+    await tester.pumpAndSettle();
+    expect(tester.widget<MenuItemButton>(next).onPressed, isNull);
+    await tester.tap(previous);
+    await tester.pumpAndSettle();
+    expect(find.text('active:a'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets(
       'scope changes apply immediately and hints follow actual bindings',
@@ -262,11 +299,13 @@ class _TestApp extends StatefulWidget {
     required this.sessions,
     this.initialRouteName = '/session',
     this.client,
+    this.showHeader = false,
   });
   final SessionSummary initialSession;
   final List<SessionSummary> sessions;
   final String? initialRouteName;
   final BridgeClient? client;
+  final bool showHeader;
 
   @override
   State<_TestApp> createState() => _TestAppState();
@@ -337,7 +376,20 @@ class _TestAppState extends State<_TestApp> {
         builder: (context, child) => AppDesktopShortcuts(
           navigatorKey: navigatorKey,
           observer: observer,
-          child: child!,
+          child: widget.showHeader
+              ? Overlay.wrap(
+                  child: Column(children: [
+                    DesktopWindowHeader(
+                      maximized: false,
+                      onDrag: () {},
+                      onMinimize: () {},
+                      onToggleMaximize: () {},
+                      onClose: () {},
+                    ),
+                    Expanded(child: child!),
+                  ]),
+                )
+              : child!,
         ),
         onGenerateRoute: (settings) => MaterialPageRoute<void>(
           settings: settings,

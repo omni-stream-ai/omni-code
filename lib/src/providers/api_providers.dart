@@ -31,6 +31,15 @@ final projectProvider = FutureProvider.autoDispose
 final sessionProvider = FutureProvider.autoDispose
     .family<SessionSummary, ({String projectId, String sessionId})>(
         (ref, key) async {
+  if (BridgeClient.isFirstWorkSessionId(key.sessionId)) {
+    final detail =
+        await ref.watch(bridgeClientProvider).getSession(key.sessionId);
+    if (detail.session.id != key.sessionId ||
+        detail.session.projectId != key.projectId) {
+      throw StateError('Session not found: ${key.sessionId}');
+    }
+    return detail.session;
+  }
   final sessions = await ref.watch(sessionsProvider(key.projectId).future);
   return sessions.firstWhere(
     (session) => session.id == key.sessionId,

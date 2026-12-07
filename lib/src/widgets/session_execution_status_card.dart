@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../l10n/app_locale.dart';
 import '../models.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
 
 class SessionExecutionStatusCard extends StatefulWidget {
   const SessionExecutionStatusCard(
@@ -12,11 +13,15 @@ class SessionExecutionStatusCard extends StatefulWidget {
       required this.health,
       required this.onCheck,
       required this.onStopAndContinue,
+      this.showOnDemand = false,
+      this.onDismiss,
       this.now});
 
   final ExecutionHealth health;
   final Future<bool> Function() onCheck;
-  final Future<void> Function() onStopAndContinue;
+  final Future<void> Function()? onStopAndContinue;
+  final bool showOnDemand;
+  final VoidCallback? onDismiss;
   final DateTime Function()? now;
 
   @override
@@ -29,6 +34,7 @@ class _SessionExecutionStatusCardState
   Timer? _timer;
   bool _checking = false;
   bool _recovering = false;
+  bool _showReminder = false;
   DateTime? _quietUntil;
   String? _actionError;
 
@@ -37,8 +43,9 @@ class _SessionExecutionStatusCardState
   @override
   void initState() {
     super.initState();
+    _updateReminder();
     _timer = Timer.periodic(const Duration(seconds: 15), (_) {
-      if (mounted) setState(() {});
+      setState(_updateReminder);
     });
   }
 
@@ -48,7 +55,31 @@ class _SessionExecutionStatusCardState
     if (widget.health.lastProgressAt.isAfter(oldWidget.health.lastProgressAt)) {
       _quietUntil = null;
       _actionError = null;
+      _showReminder = false;
+    } else {
+      _updateReminder();
     }
+  }
+
+  void _updateReminder() {
+    final now = _now;
+    final until = _quietUntil;
+    if (until != null && now.isBefore(until)) return;
+    _quietUntil = null;
+    // Status checks can change the phase without advancing the turn.
+    _showReminder = _showReminder || widget.health.needsAttention(now);
+  }
+
+  void _dismiss() {
+    final now = _now;
+    setState(() {
+      if (_showReminder || widget.health.needsAttention(now)) {
+        _quietUntil = now.add(const Duration(minutes: 5));
+      }
+      _showReminder = false;
+      _actionError = null;
+    });
+    widget.onDismiss?.call();
   }
 
   @override
@@ -59,17 +90,20 @@ class _SessionExecutionStatusCardState
 
   Future<void> _check() async {
     if (_checking || _recovering) return;
+    final progressAt = widget.health.lastProgressAt;
     setState(() {
       _checking = true;
       _actionError = null;
     });
     try {
       final requested = await widget.onCheck();
-      if (mounted && !requested) {
+      if (mounted &&
+          !requested &&
+          !widget.health.lastProgressAt.isAfter(progressAt)) {
         setState(() => _actionError = context.l10n.executionCheckUnavailable);
       }
     } catch (_) {
-      if (mounted) {
+      if (mounted && !widget.health.lastProgressAt.isAfter(progressAt)) {
         setState(() => _actionError = context.l10n.executionCheckFailed);
       }
     } finally {
@@ -79,14 +113,17 @@ class _SessionExecutionStatusCardState
 
   Future<void> _stopAndContinue() async {
     if (_checking || _recovering) return;
+    final stopAndContinue = widget.onStopAndContinue;
+    if (stopAndContinue == null) return;
+    final progressAt = widget.health.lastProgressAt;
     setState(() {
       _recovering = true;
       _actionError = null;
     });
     try {
-      await widget.onStopAndContinue();
+      await stopAndContinue();
     } catch (_) {
-      if (mounted) {
+      if (mounted && !widget.health.lastProgressAt.isAfter(progressAt)) {
         setState(() => _actionError = context.l10n.executionRecoveryFailed);
       }
     } finally {
@@ -96,11 +133,13 @@ class _SessionExecutionStatusCardState
 
   @override
   Widget build(BuildContext context) {
-    final l10n = context.l10n;
     final health = widget.health;
+    if (health.phase == ExecutionPhase.awaitingApproval ||
+        (!_showReminder && !widget.showOnDemand)) {
+      return const SizedBox.shrink();
+    }
+    final l10n = context.l10n;
     final now = _now;
-    final attention = health.needsAttention(now) &&
-        (_quietUntil == null || !now.isBefore(_quietUntil!));
     final elapsed = now.difference(health.lastProgressAt);
     final progress = elapsed.inMinutes > 0
         ? l10n.executionNoProgressMinutes(elapsed.inMinutes)
@@ -124,102 +163,141 @@ class _SessionExecutionStatusCardState
       'provider_waiting_on_approval' => l10n.executionProviderApproval,
       'provider_waiting_on_user_input' => l10n.executionProviderInput,
       'provider_idle_without_turn_completion' => l10n.executionProviderIdle,
-      'provider_system_error' || 'provider_thread_not_loaded' =>
+      'provider_system_error' ||
+      'provider_thread_not_loaded' =>
         l10n.executionProviderError,
       _ => null,
     };
-    final checkError = providerReason ?? (health.checkError == 'timeout' ||
-            (health.checkStartedAt != null && !checkPending)
-        ? l10n.executionCheckTimeout
-        : health.checkError != null
-            ? l10n.executionCheckFailed
-            : null);
-    final brightness = Theme.of(context).brightness;
-    final color = attention
-        ? AppColors.warningTextFor(brightness)
-        : AppColors.mutedFor(brightness);
-    return Container(
+    final checkError = providerReason ??
+        (health.checkError == 'timeout' ||
+                (health.checkStartedAt != null && !checkPending)
+            ? l10n.executionCheckTimeout
+            : health.checkError != null
+                ? l10n.executionCheckFailed
+                : null);
+    final theme = Theme.of(context);
+    final brightness = theme.brightness;
+    final muted = AppColors.mutedSoftFor(brightness);
+    final surface = AppColors.panelFor(brightness);
+    final accent = AppColors.assistantActionFor(brightness);
+    final busy = checking || _recovering;
+    final detailStyle = theme.textTheme.bodySmall?.copyWith(color: muted);
+    return Material(
       key: const Key('session-execution-status'),
-      margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: attention
-            ? AppColors.warningSurfaceFor(brightness)
-            : AppColors.surfaceAltFor(brightness),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-            color: attention
-                ? AppColors.warningBorderFor(brightness)
-                : AppColors.outlineFor(brightness)),
+      color: surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+        side: BorderSide(color: AppColors.outlineFor(brightness)),
       ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Icon(
-              attention
-                  ? Icons.hourglass_disabled_outlined
-                  : Icons.schedule_outlined,
-              size: 18,
-              color: color),
-          const SizedBox(width: 8),
-          Expanded(
+      child: Padding(
+        padding: AppSpacing.tilePadding,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    color: _showReminder
+                        ? AppColors.warningSurfaceFor(brightness)
+                        : AppColors.surfaceAltFor(brightness),
+                    borderRadius:
+                        BorderRadius.circular(AppSpacing.radiusControl),
+                  ),
+                  child: Icon(
+                    Icons.schedule_outlined,
+                    size: 16,
+                    color: _showReminder
+                        ? AppColors.warningTextFor(brightness)
+                        : muted,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.fieldGap),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(l10n.executionStatusTitle,
+                          style: theme.textTheme.labelLarge),
+                      const SizedBox(height: AppSpacing.textStack),
+                      Text('$phase · $progress', style: detailStyle),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  key: const Key('session-execution-dismiss'),
+                  tooltip: l10n.close,
+                  onPressed: _recovering ? null : _dismiss,
+                  color: muted,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                ),
+              ],
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(
+                start: 32 + AppSpacing.fieldGap,
+                top: AppSpacing.compact,
+              ),
               child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                Text(attention ? l10n.executionLongWait : phase,
-                    style:
-                        TextStyle(color: color, fontWeight: FontWeight.w600)),
-                Text(attention ? '$phase · $progress' : progress,
-                    style: Theme.of(context).textTheme.bodySmall),
-              ])),
-          if (!attention)
-            IconButton(
-              key: const Key('session-execution-check'),
-              tooltip: checking ? l10n.executionChecking : l10n.executionCheck,
-              onPressed: checking || _recovering ? null : _check,
-              icon: checking
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh_rounded, size: 20),
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (_actionError ?? checkError case final String message)
+                    Padding(
+                      padding:
+                          const EdgeInsets.only(bottom: AppSpacing.compact),
+                      child: Text(message, style: detailStyle),
+                    ),
+                  Wrap(
+                    spacing: AppSpacing.compact,
+                    runSpacing: AppSpacing.micro,
+                    children: [
+                      TextButton.icon(
+                        key: const Key('session-execution-check'),
+                        onPressed: busy ? null : _check,
+                        style: TextButton.styleFrom(
+                          foregroundColor: accent,
+                          backgroundColor: AppColors.tintSurfaceFor(
+                            brightness,
+                            accent,
+                          ),
+                          minimumSize: const Size(0, kMinInteractiveDimension),
+                        ),
+                        icon: checking
+                            ? const SizedBox.square(
+                                dimension: 14,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 16),
+                        label: Text(checking
+                            ? l10n.executionChecking
+                            : l10n.executionCheck),
+                      ),
+                      if (_showReminder)
+                        TextButton(
+                          key: const Key('session-execution-wait'),
+                          onPressed: _recovering ? null : _dismiss,
+                          style: TextButton.styleFrom(foregroundColor: muted),
+                          child: Text(l10n.executionKeepWaiting),
+                        ),
+                      if (_showReminder && widget.onStopAndContinue != null)
+                        OutlinedButton(
+                          key: const Key('session-execution-stop-continue'),
+                          onPressed: busy ? null : _stopAndContinue,
+                          child: Text(_recovering
+                              ? l10n.executionRecovering
+                              : l10n.executionStopContinue),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
             ),
-        ]),
-        if (_actionError ?? checkError case final String message)
-          Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child:
-                  Text(message, style: Theme.of(context).textTheme.bodySmall)),
-        if (attention)
-          Wrap(spacing: 8, runSpacing: 4, children: [
-            TextButton.icon(
-              key: const Key('session-execution-check'),
-              onPressed: checking || _recovering ? null : _check,
-              icon: checking
-                  ? const SizedBox.square(
-                      dimension: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.refresh_rounded, size: 18),
-              label:
-                  Text(checking ? l10n.executionChecking : l10n.executionCheck),
-            ),
-            TextButton(
-              key: const Key('session-execution-wait'),
-              onPressed: _checking || _recovering
-                  ? null
-                  : () => setState(() {
-                        _quietUntil = _now.add(const Duration(minutes: 5));
-                        _actionError = null;
-                      }),
-              child: Text(l10n.executionKeepWaiting),
-            ),
-            OutlinedButton(
-              key: const Key('session-execution-stop-continue'),
-              onPressed: _checking || _recovering ? null : _stopAndContinue,
-              child: Text(_recovering
-                  ? l10n.executionRecovering
-                  : l10n.executionStopContinue),
-            ),
-          ]),
-      ]),
+          ],
+        ),
+      ),
     );
   }
 }

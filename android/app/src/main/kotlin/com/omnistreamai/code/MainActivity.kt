@@ -91,6 +91,24 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, updateChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "openDeveloperSettings" -> {
+                        try {
+                            val intent = Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)
+                            // Settings needs its own task so the pairing dialog can stay
+                            // visible while the user types into Omni Code in split screen.
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                                intent.addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
+                            }
+                            intent.putExtra(":settings:fragment_args_key", "toggle_adb_wireless")
+                            startActivity(intent)
+                            result.success(null)
+                        } catch (error: android.content.ActivityNotFoundException) {
+                            result.error("SETTINGS_UNAVAILABLE", null, null)
+                        } catch (error: SecurityException) {
+                            result.error("SETTINGS_RESTRICTED", null, null)
+                        }
+                    }
                     "showDesktopKeyboard" -> {
                         fun findWebView(view: View): WebView? {
                             if (view is WebView) return view
@@ -181,6 +199,12 @@ class MainActivity : FlutterActivity() {
         val file = File(path)
         if (!file.exists()) {
             result.error("FILE_NOT_FOUND", "APK file does not exist", null)
+            return
+        }
+        @Suppress("DEPRECATION")
+        val archive = packageManager.getPackageArchiveInfo(file.absolutePath, 0)
+        if (archive?.packageName != packageName) {
+            result.error("INVALID_UPDATE_PACKAGE", null, null)
             return
         }
 

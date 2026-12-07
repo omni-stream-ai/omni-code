@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../app_routes.dart';
+import '../bridge_client.dart';
 import '../models.dart';
 import '../theme/app_spacing.dart';
 import 'navigation_panel.dart';
@@ -22,6 +23,8 @@ class MobileNavigationDrawer extends StatelessWidget {
     this.onNewSessionForProject,
     this.onNewSessionForSession,
     this.agentLabelFor,
+    this.scheduledTasksClient,
+    this.footer,
   });
 
   final AppRouteKind activeRoute;
@@ -38,6 +41,8 @@ class MobileNavigationDrawer extends StatelessWidget {
   final ValueChanged<ProjectSummary>? onNewSessionForProject;
   final ValueChanged<SessionSummary>? onNewSessionForSession;
   final AgentLabelResolver? agentLabelFor;
+  final BridgeClient? scheduledTasksClient;
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -56,6 +61,8 @@ class MobileNavigationDrawer extends StatelessWidget {
               Expanded(
                 child: NavigationPanel(
                   activeRoute: activeRoute,
+                  scheduledTasksClient: scheduledTasksClient,
+                  footer: footer,
                   onNavigateHome: onNavigateHome,
                   onNavigateProjects: onNavigateProjects,
                   onNavigateSettings: onNavigateSettings,
@@ -69,7 +76,6 @@ class MobileNavigationDrawer extends StatelessWidget {
                   onNewSessionForProject: onNewSessionForProject,
                   onNewSessionForSession: onNewSessionForSession,
                   agentLabelFor: agentLabelFor,
-                  showRecentContent: activeRoute != AppRouteKind.home,
                   alwaysShowRecentMenus: true,
                   onBeforeNavigate: () => Navigator.of(context).pop(),
                   headerStyle: NavigationHeaderStyle.prominent,

@@ -1,60 +1,88 @@
 import 'package:flutter/material.dart';
 
 class AppColors {
-  static const Color darkBoard = Color(0xFF17181D);
-  static const Color darkBoardAlt = Color(0xFF121A24);
-  static const Color darkScreen = Color(0xFF0E1319);
-  static const Color darkPanel = Color(0xFF151B22);
-  static const Color darkPanelAlt = Color(0xFF141B22);
-  static const Color darkPanelDeep = Color(0xFF0F151B);
-  static const Color darkStroke = Color(0xFF27313C);
-  static const Color darkStrokeStrong = Color(0xFF31404D);
-  static const Color darkText = Color(0xFFE7EDF2);
-  static const Color darkTextSoft = Color(0xFFD7DEE5);
-  static const Color darkMuted = Color(0xFF7F92A3);
-  static const Color darkMutedSoft = Color(0xFF9AA9B8);
-  static const Color darkSignal = Color(0xFF6EC7FF);
+  // Material 3 roles generated from the main.op moss seed (#586B43).
+  static Color assistantActionFor(Brightness brightness) =>
+      brightness == Brightness.light
+          ? const Color(0xFF4A662D)
+          : const Color(0xFFB0D18B);
+  static Color assistantActionOnFor(Brightness brightness) =>
+      brightness == Brightness.light ? Colors.white : const Color(0xFF1E3702);
+  static Color sessionSurfaceFor(Brightness brightness) =>
+      brightness == Brightness.light
+          ? const Color(0xFFEDEFE4)
+          : const Color(0xFF282B24);
+  static const Color darkBoard = Color(0xFF0C0F09);
+  static const Color darkBoardAlt = Color(0xFF1C1F18);
+  static const Color darkScreen = Color(0xFF12140E);
+  static const Color darkPanel = Color(0xFF1C1F18);
+  static const Color darkPanelAlt = Color(0xFF262922);
+  static const Color darkPanelDeep = Color(0xFF0C0F09);
+  static const Color darkStroke = Color(0xFF44483D);
+  static const Color darkStrokeStrong = Color(0xFF8E9285);
+  static const Color darkText = Color(0xFFE2E3D8);
+  static const Color darkTextSoft = Color(0xFFE2E3D8);
+  static const Color darkMuted = Color(0xFF8E9285);
+  static const Color darkMutedSoft = Color(0xFFC4C8BA);
+  static const Color darkSignal = Color(0xFFA0CFCC);
   static const Color darkAccentPurple = Color(0xFFA78BFA);
   static const Color darkProjectsAccent = darkAccentPurple;
-  static const Color darkPrimary = Color(0xFFA3FF12);
-  static const Color darkPrimaryOn = Color(0xFF09110A);
-  static const Color darkSuccessBg = Color(0xFF132018);
-  static const Color darkSuccessStroke = Color(0xFF285641);
-  static const Color darkSuccessText = Color(0xFFE5FFF1);
-  static const Color darkWarningBg = Color(0xFF291C12);
-  static const Color darkWarningStroke = Color(0xFFA05A1B);
-  static const Color darkWarningText = Color(0xFFFFD9A8);
-  static const Color darkWarningMuted = Color(0xFFE8C9A2);
-  static const Color darkDanger = Color(0xFFFF7A7A);
-  static const Color darkIdle = Color(0xFF7F92A3);
+  static const Color darkPrimary = Color(0xFFB0D18B);
+  static const Color darkPrimaryOn = Color(0xFF1E3702);
+  static const Color darkSuccessBg = Color(0xFF005233);
+  static const Color darkSuccessStroke = Color(0xFF8FD6AC);
+  static const Color darkSuccessText = Color(0xFFAAF2C7);
+  static const Color darkWarningBg = Color(0xFF653E00);
+  static const Color darkWarningStroke = Color(0xFFFFB960);
+  static const Color darkWarningText = Color(0xFFFFDDB8);
+  static const Color darkWarningMuted = Color(0xFFFFB960);
+  static const Color darkDanger = Color(0xFFFFB4AB);
+  static const Color darkIdle = Color(0xFF8E9285);
+  static const Color darkPrimaryContainer = Color(0xFF334E17);
+  static const Color darkOnPrimaryContainer = Color(0xFFCBEDA5);
+  static const Color darkSecondaryContainer = Color(0xFF404A34);
+  static const Color darkOnSecondaryContainer = Color(0xFFDBE7C8);
+  static const Color darkTertiaryContainer = Color(0xFF1F4E4C);
+  static const Color darkOnTertiaryContainer = Color(0xFFBBECE8);
+  static const Color darkErrorContainer = Color(0xFF93000A);
+  static const Color darkOnErrorContainer = Color(0xFFFFDAD6);
 
   static const Color lightBoard = Colors.white;
-  static const Color lightBoardAlt = Color(0xFFE8EEF3);
-  static const Color lightScreen = Colors.white;
-  static const Color lightPanel = Color(0xFFF7F9FC);
-  static const Color lightPanelAlt = Color(0xFFE7EDF3);
-  static const Color lightPanelDeep = Color(0xFFE7EDF3);
-  static const Color lightStroke = Color(0xFFCDD6E0);
-  static const Color lightStrokeStrong = Color(0xFFC7D0DA);
-  static const Color lightText = Color(0xFF10161D);
-  static const Color lightTextSoft = Color(0xFF1A2430);
-  static const Color lightMuted = Color(0xFF748292);
-  static const Color lightMutedSoft = Color(0xFF536170);
-  static const Color lightSignal = Color(0xFF66C8FF);
-  static const Color lightAccentBlue = Color(0xFF006CFF);
+  static const Color lightBoardAlt = Color(0xFFF3F5E9);
+  static const Color lightScreen = Color(0xFFFEFEFC);
+  static const Color lightPanel = Color(0xFFF3F5E9);
+  static const Color lightPanelAlt = Color(0xFFEDEFE4);
+  static const Color lightPanelDeep = Color(0xFFE2E3D8);
+  static const Color lightStroke = Color(0xFFC4C8BA);
+  static const Color lightStrokeStrong = Color(0xFF75796C);
+  static const Color lightText = Color(0xFF1A1C16);
+  static const Color lightTextSoft = Color(0xFF1A1C16);
+  static const Color lightMuted = Color(0xFF75796C);
+  static const Color lightMutedSoft = Color(0xFF44483D);
+  static const Color lightSignal = Color(0xFF386664);
+  static const Color lightAccentBlue = Color(0xFF4A662D);
+  static const Color lightLink = Color(0xFF4A662D);
   static const Color lightAccentPurple = Color(0xFF8B5CF6);
   static const Color lightProjectsAccent = lightAccentPurple;
-  static const Color lightPrimary = Color(0xFFB2FF2E);
-  static const Color lightPrimaryOn = Color(0xFF0F151B);
-  static const Color lightSuccessBg = Color(0xFFEAF7E9);
-  static const Color lightSuccessStroke = Color(0xFF7DCCA0);
-  static const Color lightSuccessText = Color(0xFF10321F);
-  static const Color lightWarningBg = Color(0xFFFFF2E6);
-  static const Color lightWarningStroke = Color(0xFFF2B57E);
-  static const Color lightWarningText = Color(0xFF8C4A18);
-  static const Color lightWarningMuted = Color(0xFF9A693E);
-  static const Color lightDanger = Color(0xFFD85C5C);
-  static const Color lightIdle = Color(0xFF8E98A4);
+  static const Color lightPrimary = Color(0xFF4A662D);
+  static const Color lightPrimaryOn = Colors.white;
+  static const Color lightSuccessBg = Color(0xFFAAF2C7);
+  static const Color lightSuccessStroke = Color(0xFF236B49);
+  static const Color lightSuccessText = Color(0xFF002112);
+  static const Color lightWarningBg = Color(0xFFFFDDB8);
+  static const Color lightWarningStroke = Color(0xFF855300);
+  static const Color lightWarningText = Color(0xFF2A1700);
+  static const Color lightWarningMuted = Color(0xFF855300);
+  static const Color lightDanger = Color(0xFFBA1A1A);
+  static const Color lightIdle = Color(0xFF75796C);
+  static const Color lightPrimaryContainer = Color(0xFFCBEDA5);
+  static const Color lightOnPrimaryContainer = Color(0xFF334E17);
+  static const Color lightSecondaryContainer = Color(0xFFDBE7C8);
+  static const Color lightOnSecondaryContainer = Color(0xFF404A34);
+  static const Color lightTertiaryContainer = Color(0xFFBBECE8);
+  static const Color lightOnTertiaryContainer = Color(0xFF1F4E4C);
+  static const Color lightErrorContainer = Color(0xFFFFDAD6);
+  static const Color lightOnErrorContainer = Color(0xFF93000A);
 
   static const Color primary = darkPrimary;
   static const Color onPrimary = darkPrimaryOn;
@@ -78,30 +106,90 @@ class AppColors {
 
   static const ColorScheme darkColorScheme = ColorScheme(
     brightness: Brightness.dark,
-    primary: darkPrimary,
-    onPrimary: darkPrimaryOn,
-    secondary: darkSignal,
-    onSecondary: darkPrimaryOn,
-    error: darkDanger,
-    onError: darkText,
-    surface: darkPanel,
-    onSurface: darkText,
+    primary: Color(0xFFB0D18B),
+    onPrimary: Color(0xFF1E3702),
+    primaryContainer: darkPrimaryContainer,
+    onPrimaryContainer: darkOnPrimaryContainer,
+    secondary: Color(0xFFBFCBAD),
+    onSecondary: Color(0xFF2A331F),
+    secondaryContainer: darkSecondaryContainer,
+    onSecondaryContainer: darkOnSecondaryContainer,
+    tertiary: Color(0xFFA0CFCC),
+    onTertiary: Color(0xFF003735),
+    tertiaryContainer: darkTertiaryContainer,
+    onTertiaryContainer: darkOnTertiaryContainer,
+    error: Color(0xFFFFB4AB),
+    onError: Color(0xFF690005),
+    errorContainer: darkErrorContainer,
+    onErrorContainer: darkOnErrorContainer,
+    surface: Color(0xFF12140E),
+    surfaceBright: Color(0xFF373A33),
+    surfaceDim: Color(0xFF12140E),
+    surfaceContainerLowest: Color(0xFF0C0F09),
+    surfaceContainerLow: Color(0xFF1C1F18),
+    surfaceContainer: Color(0xFF262922),
+    surfaceContainerHigh: Color(0xFF282B24),
+    surfaceContainerHighest: Color(0xFF33362E),
+    onSurface: Color(0xFFE2E3D8),
+    onSurfaceVariant: Color(0xFFC4C8BA),
+    outline: Color(0xFF8E9285),
+    outlineVariant: Color(0xFF44483D),
+    inverseSurface: Color(0xFFE2E3D8),
+    onInverseSurface: Color(0xFF2F312A),
+    inversePrimary: Color(0xFF4A662D),
+    scrim: Color(0x99000000),
+    shadow: Color(0x66000000),
   );
 
   static const ColorScheme lightColorScheme = ColorScheme(
     brightness: Brightness.light,
-    primary: lightPrimary,
-    onPrimary: lightPrimaryOn,
-    secondary: lightSignal,
-    onSecondary: lightPrimaryOn,
-    error: lightDanger,
+    primary: Color(0xFF4A662D),
+    onPrimary: Colors.white,
+    primaryContainer: lightPrimaryContainer,
+    onPrimaryContainer: lightOnPrimaryContainer,
+    secondary: Color(0xFF57624A),
+    onSecondary: Colors.white,
+    secondaryContainer: lightSecondaryContainer,
+    onSecondaryContainer: lightOnSecondaryContainer,
+    tertiary: Color(0xFF386664),
+    onTertiary: Colors.white,
+    tertiaryContainer: lightTertiaryContainer,
+    onTertiaryContainer: lightOnTertiaryContainer,
+    error: Color(0xFFBA1A1A),
     onError: Colors.white,
-    surface: lightPanel,
-    onSurface: lightText,
+    errorContainer: lightErrorContainer,
+    onErrorContainer: lightOnErrorContainer,
+    surface: Color(0xFFFEFEFC),
+    surfaceBright: Color(0xFFFEFEFC),
+    surfaceDim: Color(0xFFD9DBD0),
+    surfaceContainerLowest: Colors.white,
+    surfaceContainerLow: Color(0xFFF3F5E9),
+    surfaceContainer: Color(0xFFEDEFE4),
+    surfaceContainerHigh: Color(0xFFE8E9DE),
+    surfaceContainerHighest: Color(0xFFE2E3D8),
+    onSurface: Color(0xFF1A1C16),
+    onSurfaceVariant: Color(0xFF44483D),
+    outline: Color(0xFF75796C),
+    outlineVariant: Color(0xFFC4C8BA),
+    inverseSurface: Color(0xFF2F312A),
+    onInverseSurface: Color(0xFFF0F2E6),
+    inversePrimary: Color(0xFFB0D18B),
+    scrim: Color(0x80000000),
+    shadow: Color(0x33000000),
   );
 
   static Color boardFor(Brightness brightness) =>
       brightness == Brightness.dark ? darkBoard : lightBoard;
+
+  static Color desktopContentFor(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFF1C1F18)
+          : const Color(0xFFF3F5E9);
+
+  static Color workspaceDividerFor(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFF44483D)
+          : const Color(0xFFC4C8BA);
 
   static Color boardAltFor(Brightness brightness) =>
       brightness == Brightness.dark ? darkBoardAlt : lightBoardAlt;
@@ -155,27 +243,33 @@ class AppColors {
       brightness == Brightness.dark ? darkSignal : lightSignal;
 
   static Color accentBlueFor(Brightness brightness) =>
-      brightness == Brightness.dark ? darkSignal : lightAccentBlue;
+      brightness == Brightness.dark ? darkPrimary : lightAccentBlue;
+
+  static Color linkFor(Brightness brightness) =>
+      brightness == Brightness.dark ? darkPrimary : lightLink;
 
   static Color accentBlueOnFor(Brightness brightness) =>
       brightness == Brightness.dark ? darkPrimaryOn : Colors.white;
 
   static Color userMessageSurfaceFor(Brightness brightness) =>
       brightness == Brightness.dark
-          ? const Color(0xFF2F7D99)
-          : const Color(0xFF1E6EDB);
+          ? const Color(0xFF334E17)
+          : const Color(0xFFCBEDA5);
 
-  static Color userMessageOnSurfaceFor(Brightness brightness) => Colors.white;
+  static Color userMessageOnSurfaceFor(Brightness brightness) =>
+      brightness == Brightness.dark
+          ? const Color(0xFFCBEDA5)
+          : const Color(0xFF334E17);
 
   static Color assistantMessageSurfaceFor(Brightness brightness) =>
       brightness == Brightness.dark
-          ? const Color(0xFF121A22)
-          : const Color(0xFFEEF3F8);
+          ? const Color(0xFF1C1F18)
+          : const Color(0xFFF3F5E9);
 
   static Color assistantMessageBorderFor(Brightness brightness) =>
       brightness == Brightness.dark
-          ? const Color(0xFF2B3947)
-          : const Color(0xFFC4CFDA);
+          ? const Color(0xFF44483D)
+          : const Color(0xFFC4C8BA);
 
   static Color accentPurpleFor(Brightness brightness) =>
       brightness == Brightness.dark ? darkAccentPurple : lightAccentPurple;

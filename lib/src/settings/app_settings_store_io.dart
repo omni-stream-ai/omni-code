@@ -9,6 +9,8 @@ import 'package:path_provider/path_provider.dart';
 import 'app_settings_store.dart';
 
 class FileAppSettingsStore implements AppSettingsStore {
+  FileAppSettingsStore([this.name = 'omni-code-settings']);
+  final String name;
   encrypt.Key? _key;
   Directory? _dir;
 
@@ -30,7 +32,18 @@ class FileAppSettingsStore implements AppSettingsStore {
   Future<void> write(String value) async {
     final file = await _settingsFile();
     final encrypted = await _encrypt(value);
-    await file.writeAsString(encrypted, flush: true);
+    final staging = await file.parent.createTemp('.settings-');
+    try {
+      final temporary = File('${staging.path}/settings.json');
+      await temporary.writeAsString(encrypted, flush: true);
+      await temporary.rename(file.path);
+    } finally {
+      try {
+        await staging.delete(recursive: true);
+      } on FileSystemException {
+        // The replacement may already be committed.
+      }
+    }
   }
 
   Future<String> _encrypt(String plainText) async {
@@ -98,8 +111,8 @@ class FileAppSettingsStore implements AppSettingsStore {
 
   Future<File> _settingsFile() async {
     final dir = await _initDir();
-    return File('${dir.path}/omni-code-settings.json');
+    return File('${dir.path}/$name.json');
   }
 }
 
-AppSettingsStore createPlatformAppSettingsStore() => FileAppSettingsStore();
+AppSettingsStore createPlatformAppSettingsStore(String name) => FileAppSettingsStore(name);

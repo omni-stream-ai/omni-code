@@ -98,6 +98,780 @@ abstract class AppLocalizations {
     Locale('zh')
   ];
 
+  /// No description provided for @relayCopyDeviceCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy device code'**
+  String get relayCopyDeviceCode;
+
+  /// No description provided for @relayPairingUpdates.
+  ///
+  /// In en, this message translates to:
+  /// **'This window updates after you approve the device.'**
+  String get relayPairingUpdates;
+
+  /// No description provided for @relayLoadingComputers.
+  ///
+  /// In en, this message translates to:
+  /// **'Loading computers…'**
+  String get relayLoadingComputers;
+
+  /// No description provided for @accountConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Current connection'**
+  String get accountConnection;
+
+  /// No description provided for @accountAndConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Account and connection'**
+  String get accountAndConnection;
+
+  /// No description provided for @accountSignIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in'**
+  String get accountSignIn;
+
+  /// No description provided for @accountSignedIn.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed in'**
+  String get accountSignedIn;
+
+  /// No description provided for @accountSignedOut.
+  ///
+  /// In en, this message translates to:
+  /// **'Signed out'**
+  String get accountSignedOut;
+
+  /// No description provided for @accountThisComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'This computer'**
+  String get accountThisComputer;
+
+  /// No description provided for @accountCurrentComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'Current computer'**
+  String get accountCurrentComputer;
+
+  /// No description provided for @accountNoComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'No computer connected'**
+  String get accountNoComputer;
+
+  /// No description provided for @accountConnectionOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'View connection options'**
+  String get accountConnectionOptions;
+
+  /// No description provided for @accountConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get accountConnected;
+
+  /// No description provided for @accountConnectionPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign in to choose an authorized computer.'**
+  String get accountConnectionPrompt;
+
+  /// No description provided for @accountConnectionMethod.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection method'**
+  String get accountConnectionMethod;
+
+  /// No description provided for @accountLocalConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Local connection'**
+  String get accountLocalConnection;
+
+  /// No description provided for @accountDirectConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct connection'**
+  String get accountDirectConnection;
+
+  /// No description provided for @accountRelayConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'Account connection'**
+  String get accountRelayConnection;
+
+  /// No description provided for @accountNoConnection.
+  ///
+  /// In en, this message translates to:
+  /// **'No connection'**
+  String get accountNoConnection;
+
+  /// No description provided for @accountLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Account'**
+  String get accountLabel;
+
+  /// No description provided for @accountComputerAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Computer address'**
+  String get accountComputerAddress;
+
+  /// No description provided for @accountSwitchComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch computer'**
+  String get accountSwitchComputer;
+
+  /// No description provided for @accountUseAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Use computer address'**
+  String get accountUseAddress;
+
+  /// No description provided for @mobileAdbChoose.
+  ///
+  /// In en, this message translates to:
+  /// **'Select ADB phone'**
+  String get mobileAdbChoose;
+
+  /// No description provided for @mobileAdbNone.
+  ///
+  /// In en, this message translates to:
+  /// **'No phone'**
+  String get mobileAdbNone;
+
+  /// No description provided for @mobileAdbThisPhone.
+  ///
+  /// In en, this message translates to:
+  /// **'This phone'**
+  String get mobileAdbThisPhone;
+
+  /// No description provided for @mobileAdbEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No phones available. Connect another phone to this Bridge and enable sharing on its remote debugging screen.'**
+  String get mobileAdbEmpty;
+
+  /// No description provided for @mobileAdbShare.
+  ///
+  /// In en, this message translates to:
+  /// **'Share with authorized clients of this Bridge'**
+  String get mobileAdbShare;
+
+  /// No description provided for @mobileAdbChat.
+  ///
+  /// In en, this message translates to:
+  /// **'Chat with an agent about this phone'**
+  String get mobileAdbChat;
+
+  /// No description provided for @mobileAdbPromptToggle.
+  ///
+  /// In en, this message translates to:
+  /// **'Include ADB phone'**
+  String get mobileAdbPromptToggle;
+
+  /// No description provided for @mobileAdbChatTask.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspect and describe the current screen on this phone.'**
+  String get mobileAdbChatTask;
+
+  /// No description provided for @mobileAdbHttpTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect over HTTP?'**
+  String get mobileAdbHttpTitle;
+
+  /// No description provided for @mobileAdbHttpNotice.
+  ///
+  /// In en, this message translates to:
+  /// **'{origin} uses an unencrypted connection. Others on the network could read or tamper with Bridge credentials, pairing codes and screenshots. Continue only on a trusted network or encrypted VPN.'**
+  String mobileAdbHttpNotice(String origin);
+
+  /// No description provided for @mobileAdbHttpAllow.
+  ///
+  /// In en, this message translates to:
+  /// **'Use HTTP for this session'**
+  String get mobileAdbHttpAllow;
+
+  /// No description provided for @mobileAdbOpenSettings.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Developer options'**
+  String get mobileAdbOpenSettings;
+
+  /// No description provided for @mobileAdbPairSteps.
+  ///
+  /// In en, this message translates to:
+  /// **'1. Tap Open Developer options. If both apps do not appear side by side, open Recents, tap the icon above the Settings card, choose Split screen, then select Omni Code.\n2. In Wireless debugging, select Pair device with pairing code and keep the dialog open.\n3. Enter the port after the colon and the six-digit code from the dialog, then tap Pair. After pairing, enter the connection port.'**
+  String get mobileAdbPairSteps;
+
+  /// No description provided for @mobileAdbConnectSteps.
+  ///
+  /// In en, this message translates to:
+  /// **'For a new Bridge, enable First-time pairing above.\nIf already paired, enter the number after the colon in IP address & port on the Wireless debugging screen. Tap Start remote debugging to let the Bridge control this phone. Leaving this page ends the session.'**
+  String get mobileAdbConnectSteps;
+
+  /// No description provided for @mobileAdbSettingsFallback.
+  ///
+  /// In en, this message translates to:
+  /// **'Search for Developer options in Settings. If it is hidden, tap Build number seven times in About phone.'**
+  String get mobileAdbSettingsFallback;
+
+  /// No description provided for @mobileAdbAuthDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge denied the connection. For a direct connection, request device access on the home screen and approve it on the Bridge host. For Relay, check the device’s Relay authorization.'**
+  String get mobileAdbAuthDenied;
+
+  /// No description provided for @mobileAdbTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Android remote debugging'**
+  String get mobileAdbTitle;
+
+  /// No description provided for @mobileAdbInstructions.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to Wi-Fi. Open Developer options below, turn on Wireless debugging, then tap its name to view its details.'**
+  String get mobileAdbInstructions;
+
+  /// No description provided for @mobileAdbPairNew.
+  ///
+  /// In en, this message translates to:
+  /// **'First-time pairing'**
+  String get mobileAdbPairNew;
+
+  /// No description provided for @mobileAdbPairPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Port in the pairing dialog'**
+  String get mobileAdbPairPort;
+
+  /// No description provided for @mobileAdbConnectPort.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection port on the Wireless debugging screen'**
+  String get mobileAdbConnectPort;
+
+  /// No description provided for @mobileAdbCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Six-digit pairing code'**
+  String get mobileAdbCode;
+
+  /// No description provided for @mobileAdbStop.
+  ///
+  /// In en, this message translates to:
+  /// **'Stop'**
+  String get mobileAdbStop;
+
+  /// No description provided for @mobileAdbPair.
+  ///
+  /// In en, this message translates to:
+  /// **'Pair'**
+  String get mobileAdbPair;
+
+  /// No description provided for @mobileAdbStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Start remote debugging'**
+  String get mobileAdbStart;
+
+  /// No description provided for @mobileAdbCapture.
+  ///
+  /// In en, this message translates to:
+  /// **'Capture screen'**
+  String get mobileAdbCapture;
+
+  /// No description provided for @mobileAdbInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Check the port and pairing code.'**
+  String get mobileAdbInvalid;
+
+  /// No description provided for @mobileAdbOpening.
+  ///
+  /// In en, this message translates to:
+  /// **'Connecting…'**
+  String get mobileAdbOpening;
+
+  /// No description provided for @mobileAdbPaired.
+  ///
+  /// In en, this message translates to:
+  /// **'Paired. Enter the connection port on the Wireless debugging screen.'**
+  String get mobileAdbPaired;
+
+  /// No description provided for @mobileAdbClosed.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection closed.'**
+  String get mobileAdbClosed;
+
+  /// No description provided for @mobileAdbStopped.
+  ///
+  /// In en, this message translates to:
+  /// **'Stopped.'**
+  String get mobileAdbStopped;
+
+  /// No description provided for @mobileAdbConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge connected to {device}'**
+  String mobileAdbConnected(String device);
+
+  /// No description provided for @mobileAdbFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection failed: {error}'**
+  String mobileAdbFailed(String error);
+
+  /// No description provided for @deviceAccessBackgroundRelayRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Omni Code to review pending Relay access requests.'**
+  String get deviceAccessBackgroundRelayRequest;
+
+  /// No description provided for @deviceAccessBackgroundRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'Open Omni Code to review a pending direct access request.'**
+  String get deviceAccessBackgroundRequest;
+
+  /// No description provided for @directScanAmbiguous.
+  ///
+  /// In en, this message translates to:
+  /// **'More than one Bridge address is visible. Point the camera at just the target device’s code.'**
+  String get directScanAmbiguous;
+
+  /// No description provided for @deviceAccessAllowDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow direct access'**
+  String get deviceAccessAllowDirect;
+
+  /// No description provided for @deviceAccessAllowRelay.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Relay access'**
+  String get deviceAccessAllowRelay;
+
+  /// No description provided for @deviceAccessRejectRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'Reject request'**
+  String get deviceAccessRejectRequest;
+
+  /// No description provided for @deviceAccessNotProvided.
+  ///
+  /// In en, this message translates to:
+  /// **'Not provided'**
+  String get deviceAccessNotProvided;
+
+  /// No description provided for @deviceAccessNewRelayRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is requesting Relay access to {service}.'**
+  String deviceAccessNewRelayRequest(String device, String service);
+
+  /// No description provided for @deviceAccessNewRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} is requesting direct access to this device.'**
+  String deviceAccessNewRequest(String device);
+
+  /// No description provided for @deviceAccessRequestMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'This request is no longer in this device’s records.'**
+  String get deviceAccessRequestMissing;
+
+  /// No description provided for @directCodeNetworkError.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read this device’s network addresses. Retry, or enter the Bridge address on the requesting device.'**
+  String get directCodeNetworkError;
+
+  /// No description provided for @directReapply.
+  ///
+  /// In en, this message translates to:
+  /// **'Request access again'**
+  String get directReapply;
+
+  /// No description provided for @deviceAccessRemoved.
+  ///
+  /// In en, this message translates to:
+  /// **'Authorization removed'**
+  String get deviceAccessRemoved;
+
+  /// No description provided for @deviceAccessLocalSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Local access'**
+  String get deviceAccessLocalSection;
+
+  /// No description provided for @deviceAccessOsUser.
+  ///
+  /// In en, this message translates to:
+  /// **'Uses the current operating system user’s permissions. No device pairing required.'**
+  String get deviceAccessOsUser;
+
+  /// No description provided for @deviceAccessLegacyDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Legacy direct authorization for this client'**
+  String get deviceAccessLegacyDirect;
+
+  /// No description provided for @deviceAccessOtherSection.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote authorizations'**
+  String get deviceAccessOtherSection;
+
+  /// No description provided for @deviceAccessRevokeAll.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke all remote authorizations'**
+  String get deviceAccessRevokeAll;
+
+  /// No description provided for @deviceAccessBulkWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'Revoke these {count} removable direct and Relay authorizations for remote access? Local access, pending requests and device bans are unchanged.'**
+  String deviceAccessBulkWarning(int count);
+
+  /// No description provided for @deviceAccessBulkResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Revocation confirmed: {confirmed}. Not confirmed: {remaining}.'**
+  String deviceAccessBulkResult(int confirmed, int remaining);
+
+  /// No description provided for @deviceAccessApprovedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Approved {device} · {target}.'**
+  String deviceAccessApprovedResult(String device, String target);
+
+  /// No description provided for @deviceAccessRejectedResult.
+  ///
+  /// In en, this message translates to:
+  /// **'Rejected the request from {device} · {target}.'**
+  String deviceAccessRejectedResult(String device, String target);
+
+  /// No description provided for @deviceAccessIdentifier.
+  ///
+  /// In en, this message translates to:
+  /// **'Device ID'**
+  String get deviceAccessIdentifier;
+
+  /// No description provided for @deviceAccessTargetLabel.
+  ///
+  /// In en, this message translates to:
+  /// **'Access target'**
+  String get deviceAccessTargetLabel;
+
+  /// No description provided for @deviceAccessThisDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'This device'**
+  String get deviceAccessThisDevice;
+
+  /// No description provided for @deviceAccessScopeTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Access after approval'**
+  String get deviceAccessScopeTitle;
+
+  /// No description provided for @deviceAccessQueueDeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'Due {time}'**
+  String deviceAccessQueueDeadline(String time);
+
+  /// No description provided for @deviceAccessRelayAllow.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow {device} to access {service} through Relay?'**
+  String deviceAccessRelayAllow(String device, String service);
+
+  /// No description provided for @directSubmitRequest.
+  ///
+  /// In en, this message translates to:
+  /// **'Request access to this Bridge'**
+  String get directSubmitRequest;
+
+  /// No description provided for @directSwitchSeparate.
+  ///
+  /// In en, this message translates to:
+  /// **'Save or discard approval settings before changing Bridge.'**
+  String get directSwitchSeparate;
+
+  /// No description provided for @directScanTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan connection QR code'**
+  String get directScanTitle;
+
+  /// No description provided for @directScanGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Scan the code displayed on the target computer. This only fills in its Bridge address.'**
+  String get directScanGuide;
+
+  /// No description provided for @directScanInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Not a Bridge address. Scan a connection QR code or enter the address manually.'**
+  String get directScanInvalid;
+
+  /// No description provided for @directScanManual.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter address manually'**
+  String get directScanManual;
+
+  /// No description provided for @directScanDenied.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera permission was denied. You can still enter the address manually.'**
+  String get directScanDenied;
+
+  /// No description provided for @directScanUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Camera unavailable. Enter the Bridge address manually.'**
+  String get directScanUnavailable;
+
+  /// No description provided for @directCodePortError.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a port between 1 and 65535.'**
+  String get directCodePortError;
+
+  /// No description provided for @directConnectionCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Show connection QR code'**
+  String get directConnectionCode;
+
+  /// No description provided for @directConnectHere.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to this computer'**
+  String get directConnectHere;
+
+  /// No description provided for @directCodeGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose the address reachable from the requesting device and check the Bridge port. Scan the code or enter the address. Scanning does not grant access or submit a request.'**
+  String get directCodeGuide;
+
+  /// No description provided for @directCodeNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'Network address'**
+  String get directCodeNetwork;
+
+  /// No description provided for @directCodePort.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge port'**
+  String get directCodePort;
+
+  /// No description provided for @directCodeNoNetwork.
+  ///
+  /// In en, this message translates to:
+  /// **'No local IPv4 address available. Connect to the network and retry, or enter the Bridge address on the requesting device.'**
+  String get directCodeNoNetwork;
+
+  /// No description provided for @deviceAccessRequestedAt.
+  ///
+  /// In en, this message translates to:
+  /// **'Requested at'**
+  String get deviceAccessRequestedAt;
+
+  /// No description provided for @deviceAccessEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable direct access'**
+  String get deviceAccessEnable;
+
+  /// No description provided for @deviceAccessDisable.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable direct access'**
+  String get deviceAccessDisable;
+
+  /// No description provided for @deviceAccessRemove.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove authorization'**
+  String get deviceAccessRemove;
+
+  /// No description provided for @deviceAccessDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled'**
+  String get deviceAccessDisabled;
+
+  /// No description provided for @deviceAccessEnabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Enabled'**
+  String get deviceAccessEnabled;
+
+  /// No description provided for @deviceAccessGrantTarget.
+  ///
+  /// In en, this message translates to:
+  /// **'{device} · Direct → this computer'**
+  String deviceAccessGrantTarget(String device);
+
+  /// No description provided for @deviceAccessRemoveHint.
+  ///
+  /// In en, this message translates to:
+  /// **'A new approval will be required. Other connection methods, projects and accepted tasks are unaffected.'**
+  String get deviceAccessRemoveHint;
+
+  /// No description provided for @deviceAccessTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Device access'**
+  String get deviceAccessTitle;
+
+  /// No description provided for @deviceAccessLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Manage access to this computer and its Relay service'**
+  String get deviceAccessLocal;
+
+  /// No description provided for @deviceAccessRelayUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Relay records could not be refreshed. Refresh to check the service.'**
+  String get deviceAccessRelayUnavailable;
+
+  /// No description provided for @deviceAccessRelayScope.
+  ///
+  /// In en, this message translates to:
+  /// **'This device will be able to view current and future projects available to its identity on this service, read sessions, and start tasks. This does not grant direct access or permission to manage devices.'**
+  String get deviceAccessRelayScope;
+
+  /// No description provided for @deviceAccessPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Pending'**
+  String get deviceAccessPending;
+
+  /// No description provided for @deviceAccessRecords.
+  ///
+  /// In en, this message translates to:
+  /// **'Authorizations'**
+  String get deviceAccessRecords;
+
+  /// No description provided for @deviceAccessNoPending.
+  ///
+  /// In en, this message translates to:
+  /// **'No pending requests'**
+  String get deviceAccessNoPending;
+
+  /// No description provided for @deviceAccessNoPendingHint.
+  ///
+  /// In en, this message translates to:
+  /// **'New device access requests will appear here.'**
+  String get deviceAccessNoPendingHint;
+
+  /// No description provided for @deviceAccessNoGrants.
+  ///
+  /// In en, this message translates to:
+  /// **'No authorized devices'**
+  String get deviceAccessNoGrants;
+
+  /// No description provided for @deviceAccessDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get deviceAccessDirect;
+
+  /// No description provided for @deviceAccessUnknownDevice.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown device'**
+  String get deviceAccessUnknownDevice;
+
+  /// No description provided for @deviceAccessScope.
+  ///
+  /// In en, this message translates to:
+  /// **'This device will be able to view current and future projects available to its identity on this computer, read sessions, and start tasks. It will not be able to manage device access.'**
+  String get deviceAccessScope;
+
+  /// No description provided for @deviceAccessAllowPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow {device} to access this computer directly?'**
+  String deviceAccessAllowPrompt(String device);
+
+  /// No description provided for @directRequestTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct access request'**
+  String get directRequestTitle;
+
+  /// No description provided for @directRequestPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Awaiting approval'**
+  String get directRequestPending;
+
+  /// No description provided for @directRequestApproved.
+  ///
+  /// In en, this message translates to:
+  /// **'Approved'**
+  String get directRequestApproved;
+
+  /// No description provided for @directRequestRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Rejected'**
+  String get directRequestRejected;
+
+  /// No description provided for @directRequestExpired.
+  ///
+  /// In en, this message translates to:
+  /// **'Expired'**
+  String get directRequestExpired;
+
+  /// No description provided for @directRequestWithdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdrawn'**
+  String get directRequestWithdrawn;
+
+  /// No description provided for @directRequestWithdraw.
+  ///
+  /// In en, this message translates to:
+  /// **'Withdraw request'**
+  String get directRequestWithdraw;
+
+  /// No description provided for @directRequestUnknown.
+  ///
+  /// In en, this message translates to:
+  /// **'Status not confirmed. Refresh to check.'**
+  String get directRequestUnknown;
+
+  /// No description provided for @directRequestDeadline.
+  ///
+  /// In en, this message translates to:
+  /// **'Expires at'**
+  String get directRequestDeadline;
+
   /// No description provided for @approvalMode.
   ///
   /// In en, this message translates to:
@@ -212,6 +986,378 @@ abstract class AppLocalizations {
   /// **'Omni Code'**
   String get appTitle;
 
+  /// No description provided for @settingsConnectionCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection & devices'**
+  String get settingsConnectionCategory;
+
+  /// No description provided for @settingsConnectionCategoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct connection, Relay, device access'**
+  String get settingsConnectionCategoryDescription;
+
+  /// No description provided for @settingsPreferencesCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Client preferences'**
+  String get settingsPreferencesCategory;
+
+  /// No description provided for @settingsPreferencesCategoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Language, appearance, notifications and replies'**
+  String get settingsPreferencesCategoryDescription;
+
+  /// No description provided for @settingsToolsCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Agents & tools'**
+  String get settingsToolsCategory;
+
+  /// No description provided for @settingsToolsCategoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Models, extensions, approvals and task analysis'**
+  String get settingsToolsCategoryDescription;
+
+  /// No description provided for @settingsSpeechCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech & acceptance'**
+  String get settingsSpeechCategory;
+
+  /// No description provided for @settingsSpeechCategoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech services and application acceptance'**
+  String get settingsSpeechCategoryDescription;
+
+  /// No description provided for @settingsDiagnosticsCategory.
+  ///
+  /// In en, this message translates to:
+  /// **'Updates & diagnostics'**
+  String get settingsDiagnosticsCategory;
+
+  /// No description provided for @settingsDiagnosticsCategoryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'App updates, diagnostics and privacy'**
+  String get settingsDiagnosticsCategoryDescription;
+
+  /// No description provided for @settingsPreferencesScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Applies to this client. Preferences save automatically.'**
+  String get settingsPreferencesScope;
+
+  /// No description provided for @settingsBridgeConnected.
+  ///
+  /// In en, this message translates to:
+  /// **'Connected'**
+  String get settingsBridgeConnected;
+
+  /// No description provided for @settingsBridgeUnverified.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection unverified'**
+  String get settingsBridgeUnverified;
+
+  /// No description provided for @settingsApprovalPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge did not confirm the write. Check which settings took effect on the original Bridge before retrying.'**
+  String get settingsApprovalPending;
+
+  /// No description provided for @settingsApprovalCheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Check saved settings'**
+  String get settingsApprovalCheck;
+
+  /// No description provided for @settingsApprovalRetry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry approval settings'**
+  String get settingsApprovalRetry;
+
+  /// No description provided for @settingsApprovalDraftTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'This draft belongs to a different Bridge connection. Reload approval settings before editing this Bridge.'**
+  String get settingsApprovalDraftTargetChanged;
+
+  /// No description provided for @settingsApprovalReload.
+  ///
+  /// In en, this message translates to:
+  /// **'Reload approval settings'**
+  String get settingsApprovalReload;
+
+  /// No description provided for @settingsApprovalPolicyUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not verify the approval policy on this Bridge. Reload before editing.'**
+  String get settingsApprovalPolicyUnavailable;
+
+  /// No description provided for @settingsApprovalLocalCopyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge saved the approval settings. The client copy could not be saved.'**
+  String get settingsApprovalLocalCopyFailed;
+
+  /// No description provided for @settingsApprovalRetryLocal.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry saving client copy'**
+  String get settingsApprovalRetryLocal;
+
+  /// No description provided for @settingsDiagnosticDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'Diagnostics and error details'**
+  String get settingsDiagnosticDetails;
+
+  /// No description provided for @settingsDiagnosticRecheck.
+  ///
+  /// In en, this message translates to:
+  /// **'Recheck Bridge connection'**
+  String get settingsDiagnosticRecheck;
+
+  /// No description provided for @settingsLastError.
+  ///
+  /// In en, this message translates to:
+  /// **'Last settings error (UTC)'**
+  String get settingsLastError;
+
+  /// No description provided for @settingsDiagnosticCopy.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy diagnostics summary'**
+  String get settingsDiagnosticCopy;
+
+  /// No description provided for @settingsDiagnosticConnectionMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection mode'**
+  String get settingsDiagnosticConnectionMode;
+
+  /// No description provided for @settingsDiagnosticReachable.
+  ///
+  /// In en, this message translates to:
+  /// **'Status reachable'**
+  String get settingsDiagnosticReachable;
+
+  /// No description provided for @settingsDiagnosticUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Status unavailable'**
+  String get settingsDiagnosticUnavailable;
+
+  /// No description provided for @settingsDiagnosticUnchecked.
+  ///
+  /// In en, this message translates to:
+  /// **'Not checked'**
+  String get settingsDiagnosticUnchecked;
+
+  /// No description provided for @settingsDiagnosticDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct'**
+  String get settingsDiagnosticDirect;
+
+  /// No description provided for @settingsDiagnosticBridgeVersion.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge version'**
+  String get settingsDiagnosticBridgeVersion;
+
+  /// No description provided for @settingsDiagnosticConnectionError.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge connection failed. Check that the Bridge is online and review its address and access status.'**
+  String get settingsDiagnosticConnectionError;
+
+  /// No description provided for @settingsDiagnosticUpdateError.
+  ///
+  /// In en, this message translates to:
+  /// **'The update could not be completed. Check the release channel and try again.'**
+  String get settingsDiagnosticUpdateError;
+
+  /// No description provided for @settingsDiagnosticSaveError.
+  ///
+  /// In en, this message translates to:
+  /// **'The settings operation failed. Review the setting and try again.'**
+  String get settingsDiagnosticSaveError;
+
+  /// No description provided for @settingsRecoveryTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Recover client settings'**
+  String get settingsRecoveryTitle;
+
+  /// No description provided for @settingsRecoveryDescription.
+  ///
+  /// In en, this message translates to:
+  /// **'This client could not read its saved settings. Restore the previous backup or reset this client\'s settings to their defaults.'**
+  String get settingsRecoveryDescription;
+
+  /// No description provided for @settingsRecoveryRestore.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore backup'**
+  String get settingsRecoveryRestore;
+
+  /// No description provided for @settingsRecoveryReset.
+  ///
+  /// In en, this message translates to:
+  /// **'Reset client settings'**
+  String get settingsRecoveryReset;
+
+  /// No description provided for @settingsRecoveryUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No readable backup is available.'**
+  String get settingsRecoveryUnavailable;
+
+  /// No description provided for @settingsRecoveryFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Client settings could not be recovered. You can try again.'**
+  String get settingsRecoveryFailed;
+
+  /// No description provided for @settingsCompatibilityTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Bridge version is incompatible'**
+  String get settingsCompatibilityTitle;
+
+  /// No description provided for @settingsCompatibilityDetails.
+  ///
+  /// In en, this message translates to:
+  /// **'This Bridge can be inspected, but configuration, device access changes, and task requests are paused until you update.'**
+  String get settingsCompatibilityDetails;
+
+  /// No description provided for @settingsCompatibilityUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Open update options'**
+  String get settingsCompatibilityUpdate;
+
+  /// No description provided for @settingsDirectAddress.
+  ///
+  /// In en, this message translates to:
+  /// **'Direct connection address'**
+  String get settingsDirectAddress;
+
+  /// No description provided for @settingsRegenerateClientId.
+  ///
+  /// In en, this message translates to:
+  /// **'Regenerate client ID'**
+  String get settingsRegenerateClientId;
+
+  /// No description provided for @settingsRegenerateClientIdWarning.
+  ///
+  /// In en, this message translates to:
+  /// **'This client will receive a new ID. A remote direct connection may need to be authorized again.'**
+  String get settingsRegenerateClientIdWarning;
+
+  /// No description provided for @settingsNotifications.
+  ///
+  /// In en, this message translates to:
+  /// **'Notifications'**
+  String get settingsNotifications;
+
+  /// No description provided for @settingsNotificationsSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose which session and device alerts to receive.'**
+  String get settingsNotificationsSummary;
+
+  /// No description provided for @settingsNotificationInput.
+  ///
+  /// In en, this message translates to:
+  /// **'Input required'**
+  String get settingsNotificationInput;
+
+  /// No description provided for @settingsNotificationReplies.
+  ///
+  /// In en, this message translates to:
+  /// **'Replies and completion'**
+  String get settingsNotificationReplies;
+
+  /// No description provided for @settingsNotificationFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'Task failures'**
+  String get settingsNotificationFailures;
+
+  /// No description provided for @settingsNotificationDeviceAccess.
+  ///
+  /// In en, this message translates to:
+  /// **'Device access requests'**
+  String get settingsNotificationDeviceAccess;
+
+  /// No description provided for @settingsNotificationSyncPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Saved on this client. Push settings still need to sync to this Bridge.'**
+  String get settingsNotificationSyncPending;
+
+  /// No description provided for @settingsNotificationTargetUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This session is unavailable on the current Bridge. Check the connection and your access.'**
+  String get settingsNotificationTargetUnavailable;
+
+  /// No description provided for @settingsDefaultSessionOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Default agent and model'**
+  String get settingsDefaultSessionOptions;
+
+  /// No description provided for @settingsUseSessionOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Use this selection'**
+  String get settingsUseSessionOptions;
+
+  /// No description provided for @settingsConfirmSessionOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Confirm the recommended agent and model for this session.'**
+  String get settingsConfirmSessionOptions;
+
+  /// No description provided for @settingsSessionOptionsUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The saved agent or model is unavailable. Choose a replacement to keep this draft.'**
+  String get settingsSessionOptionsUnavailable;
+
+  /// No description provided for @settingsNoAvailableAgent.
+  ///
+  /// In en, this message translates to:
+  /// **'Set up an available agent for this Bridge before continuing.'**
+  String get settingsNoAvailableAgent;
+
+  /// No description provided for @settingsDefaultSessionOptionsScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Applies to new sessions on the current Bridge.'**
+  String get settingsDefaultSessionOptionsScope;
+
+  /// No description provided for @settingsDefaultSessionOptionsUnset.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose an agent and model'**
+  String get settingsDefaultSessionOptionsUnset;
+
+  /// No description provided for @settingsDefaultSessionOptionsTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The Bridge changed. Open the settings again to choose defaults for the current Bridge.'**
+  String get settingsDefaultSessionOptionsTargetChanged;
+
   /// No description provided for @settingsTitle.
   ///
   /// In en, this message translates to:
@@ -233,7 +1379,7 @@ abstract class AppLocalizations {
   /// No description provided for @automaticTaskAnalysisHelp.
   ///
   /// In en, this message translates to:
-  /// **'Identify tasks from conversations and update their progress automatically. When off, show linked conversations and hide task lists.'**
+  /// **'Bridge identifies tasks after replies finish, even when the app is closed. Turning this off also hides task lists.'**
   String get automaticTaskAnalysisHelp;
 
   /// No description provided for @taskAnalysisPrompt.
@@ -287,7 +1433,7 @@ abstract class AppLocalizations {
   /// No description provided for @languageSection.
   ///
   /// In en, this message translates to:
-  /// **'Language'**
+  /// **'Language and appearance'**
   String get languageSection;
 
   /// No description provided for @languageLabel.
@@ -632,6 +1778,18 @@ abstract class AppLocalizations {
   /// **'Optimize replies for speech playback'**
   String get speechPlaybackPrompt;
 
+  /// No description provided for @trimAsrSilence.
+  ///
+  /// In en, this message translates to:
+  /// **'Trim silence before upload'**
+  String get trimAsrSilence;
+
+  /// No description provided for @trimAsrSilenceHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Detect speech locally for live recognition and recorded transcription. Keep short pauses and send about one second of silence at longer pauses.'**
+  String get trimAsrSilenceHelp;
+
   /// No description provided for @speechPlaybackPromptSubtitle.
   ///
   /// In en, this message translates to:
@@ -656,6 +1814,18 @@ abstract class AppLocalizations {
   /// **'Compressed reply max chars'**
   String get compressReplyMaxChars;
 
+  /// No description provided for @settingsReplyLimitValue.
+  ///
+  /// In en, this message translates to:
+  /// **'{count} characters'**
+  String settingsReplyLimitValue(int count);
+
+  /// No description provided for @settingsReplyLimitInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a positive whole number.'**
+  String get settingsReplyLimitInvalid;
+
   /// No description provided for @settingsSaved.
   ///
   /// In en, this message translates to:
@@ -667,6 +1837,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Connecting...'**
   String get connectingBridge;
+
+  /// No description provided for @settingsReconnectBridge.
+  ///
+  /// In en, this message translates to:
+  /// **'Reconnect to Bridge'**
+  String get settingsReconnectBridge;
 
   /// No description provided for @settingsSavedBridgeConnected.
   ///
@@ -1244,6 +2420,30 @@ abstract class AppLocalizations {
   /// **'This Bridge version is incompatible with the client. Update Bridge to a compatible release, or continue with Agent.'**
   String get localBridgeIncompatibleError;
 
+  /// No description provided for @localBridgeNoCompatibleRelease.
+  ///
+  /// In en, this message translates to:
+  /// **'GitHub has no Bridge release that meets the minimum version requirement of {version}.'**
+  String localBridgeNoCompatibleRelease(String version);
+
+  /// No description provided for @localBridgeVersionCheckFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not read the installed Bridge version using --version.'**
+  String get localBridgeVersionCheckFailed;
+
+  /// No description provided for @localBridgeVersionTooOld.
+  ///
+  /// In en, this message translates to:
+  /// **'The installed Bridge is older than {version}. Update Bridge and try again.'**
+  String localBridgeVersionTooOld(String version);
+
+  /// No description provided for @localBridgeWorkspaceAgentUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The running Bridge does not support the /workspace-agent endpoint. Restart Bridge if you have already updated it.'**
+  String get localBridgeWorkspaceAgentUnavailable;
+
   /// No description provided for @localBridgeDownloadError.
   ///
   /// In en, this message translates to:
@@ -1484,6 +2684,72 @@ abstract class AppLocalizations {
   /// **'Stop reply'**
   String get stopReply;
 
+  /// No description provided for @sessionStopPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for the stop to be confirmed'**
+  String get sessionStopPending;
+
+  /// No description provided for @sessionStopRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not stop this turn'**
+  String get sessionStopRejected;
+
+  /// No description provided for @sessionReplyRecordIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Some of the execution record may be missing'**
+  String get sessionReplyRecordIncomplete;
+
+  /// No description provided for @openVisualization.
+  ///
+  /// In en, this message translates to:
+  /// **'Open visualization'**
+  String get openVisualization;
+
+  /// No description provided for @sessionCompletedWithoutFinalReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Completed without a final reply'**
+  String get sessionCompletedWithoutFinalReply;
+
+  /// No description provided for @sessionAnswerPending.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your answer to be confirmed'**
+  String get sessionAnswerPending;
+
+  /// No description provided for @sessionAnswerRejected.
+  ///
+  /// In en, this message translates to:
+  /// **'The answer was not accepted'**
+  String get sessionAnswerRejected;
+
+  /// No description provided for @sessionTerminalBusy.
+  ///
+  /// In en, this message translates to:
+  /// **'This session is open in the terminal'**
+  String get sessionTerminalBusy;
+
+  /// No description provided for @sessionTerminalBusyDetail.
+  ///
+  /// In en, this message translates to:
+  /// **'Input unlocks when the terminal closes this session.'**
+  String get sessionTerminalBusyDetail;
+
+  /// No description provided for @sessionFork.
+  ///
+  /// In en, this message translates to:
+  /// **'Fork'**
+  String get sessionFork;
+
+  /// No description provided for @sessionForkFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not fork this session: {error}'**
+  String sessionForkFailed(String error);
+
   /// No description provided for @messageInputHint.
   ///
   /// In en, this message translates to:
@@ -1721,7 +2987,7 @@ abstract class AppLocalizations {
   /// No description provided for @callModeSection.
   ///
   /// In en, this message translates to:
-  /// **'Call mode'**
+  /// **'Call settings'**
   String get callModeSection;
 
   /// No description provided for @callModeAllowInterruptionsLabel.
@@ -1982,6 +3248,30 @@ abstract class AppLocalizations {
   /// **'TTS failed: {error}'**
   String ttsFailed(Object error);
 
+  /// No description provided for @ttsAudioLinkUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'The speech service did not return a usable audio link. Try generating the audio again.'**
+  String get ttsAudioLinkUnavailable;
+
+  /// No description provided for @ttsAudioDataMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'The speech service did not return audio data. Try generating the audio again.'**
+  String get ttsAudioDataMissing;
+
+  /// No description provided for @doubaoTtsVoiceResourceMismatch.
+  ///
+  /// In en, this message translates to:
+  /// **'This voice ID does not match the selected model. Enter a voice ID supported by that model in the Doubao Speech settings.'**
+  String get doubaoTtsVoiceResourceMismatch;
+
+  /// No description provided for @ttsAudioDownloadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not download the generated audio (HTTP {statusCode}). Try generating it again.'**
+  String ttsAudioDownloadFailed(int statusCode);
+
   /// No description provided for @ttsInitFailed.
   ///
   /// In en, this message translates to:
@@ -2035,6 +3325,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Voice transcription failed: {error}'**
   String voiceTranscriptionFailed(Object error);
+
+  /// No description provided for @voiceTokenPlanStreamingUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Token Plan does not support streaming speech recognition yet. Use non-realtime transcription in the Qwen Speech settings instead.'**
+  String get voiceTokenPlanStreamingUnsupported;
+
+  /// No description provided for @voiceHarnessMcpStreamingUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The Harness MCP benefit only covers text-to-speech. Use Token Plan or the Workspace API for streaming recognition.'**
+  String get voiceHarnessMcpStreamingUnsupported;
+
+  /// No description provided for @voiceHarnessMcpAsrUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'The Harness MCP benefit only covers text-to-speech. Switch to Token Plan or the Workspace API for recorded-speech transcription.'**
+  String get voiceHarnessMcpAsrUnsupported;
+
+  /// No description provided for @voiceHarnessMcpKeyRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'The Harness MCP benefit requires an API key starting with sk-. sk-sp- keys are not supported.'**
+  String get voiceHarnessMcpKeyRequired;
+
+  /// No description provided for @voiceMcpApiKeyRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Fill in a DashScope API key starting with sk- in the Qwen Speech plugin first.'**
+  String get voiceMcpApiKeyRequired;
+
+  /// No description provided for @voiceMcpFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'MCP speech request failed: {error}'**
+  String voiceMcpFailed(Object error);
 
   /// No description provided for @reinitializingTts.
   ///
@@ -2324,6 +3650,30 @@ abstract class AppLocalizations {
   /// **'Queued'**
   String get draftQueued;
 
+  /// No description provided for @sendToCurrentTurn.
+  ///
+  /// In en, this message translates to:
+  /// **'Add to current reply'**
+  String get sendToCurrentTurn;
+
+  /// No description provided for @steeringAwaitingConfirmation.
+  ///
+  /// In en, this message translates to:
+  /// **'Addition awaiting confirmation'**
+  String get steeringAwaitingConfirmation;
+
+  /// No description provided for @steeringNotAccepted.
+  ///
+  /// In en, this message translates to:
+  /// **'Addition was not delivered'**
+  String get steeringNotAccepted;
+
+  /// No description provided for @steeringQueueInstead.
+  ///
+  /// In en, this message translates to:
+  /// **'Send as next turn'**
+  String get steeringQueueInstead;
+
   /// No description provided for @draftQueuedDescription.
   ///
   /// In en, this message translates to:
@@ -2390,6 +3740,18 @@ abstract class AppLocalizations {
   /// **'APK download URL is invalid'**
   String get apkUrlInvalid;
 
+  /// No description provided for @apkDownloadIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'The update download is incomplete. Download it again.'**
+  String get apkDownloadIncomplete;
+
+  /// No description provided for @apkInstallerOpened.
+  ///
+  /// In en, this message translates to:
+  /// **'Download complete. Finish installing in Android’s system installer.'**
+  String get apkInstallerOpened;
+
   /// No description provided for @apkDownloadHttpFailed.
   ///
   /// In en, this message translates to:
@@ -2401,6 +3763,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Unable to open system installer'**
   String get cannotOpenInstaller;
+
+  /// No description provided for @apkInstallPermissionRequired.
+  ///
+  /// In en, this message translates to:
+  /// **'Allow Omni Code to install apps in Android settings, then retry using the downloaded update.'**
+  String get apkInstallPermissionRequired;
+
+  /// No description provided for @apkInvalidPackage.
+  ///
+  /// In en, this message translates to:
+  /// **'The downloaded package could not be read or belongs to another app.'**
+  String get apkInvalidPackage;
 
   /// No description provided for @updateManifestMissingVersionName.
   ///
@@ -3023,14 +4397,44 @@ abstract class AppLocalizations {
   /// No description provided for @providerModel.
   ///
   /// In en, this message translates to:
-  /// **'Model (optional)'**
+  /// **'Model (required)'**
   String get providerModel;
 
   /// No description provided for @providerModelHint.
   ///
   /// In en, this message translates to:
-  /// **'Leave empty for default'**
+  /// **'Enter a model ID'**
   String get providerModelHint;
+
+  /// No description provided for @providerSelectModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Choose model from API'**
+  String get providerSelectModel;
+
+  /// No description provided for @providerSearchModels.
+  ///
+  /// In en, this message translates to:
+  /// **'Search model IDs'**
+  String get providerSearchModels;
+
+  /// No description provided for @providerModelsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'The provider returned no models. Enter a model ID manually.'**
+  String get providerModelsEmpty;
+
+  /// No description provided for @providerModelsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load models. Check the provider settings or enter a model ID manually.'**
+  String get providerModelsLoadFailed;
+
+  /// No description provided for @providerModelsNoMatches.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching models'**
+  String get providerModelsNoMatches;
 
   /// No description provided for @providerFormat.
   ///
@@ -3473,7 +4877,7 @@ abstract class AppLocalizations {
   /// No description provided for @replyBehaviorSection.
   ///
   /// In en, this message translates to:
-  /// **'Reply behavior'**
+  /// **'Notifications and replies'**
   String get replyBehaviorSection;
 
   /// No description provided for @currentVersionLabel.
@@ -3781,6 +5185,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Microphone permission is required.'**
   String get microphonePermissionRequired;
+
+  /// No description provided for @linuxRecordingToolsMissing.
+  ///
+  /// In en, this message translates to:
+  /// **'Linux recording tools are missing or unavailable ({tools}).\nOn Debian or Ubuntu, run {installCommand}. On NixOS, use the Nix package or launch from nix develop. Restart the app and try again.'**
+  String linuxRecordingToolsMissing(String tools, String installCommand);
 
   /// No description provided for @recordingStartedSpeakThenStop.
   ///
@@ -4328,6 +5738,234 @@ abstract class AppLocalizations {
   /// **'Upload anonymous diagnostics when the app encounters an error to help us identify issues and improve stability. Conversations, input text, and credentials are never included.'**
   String get errorReportingDescription;
 
+  /// No description provided for @agentPluginsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'{agent} marketplace'**
+  String agentPluginsTitle(String agent);
+
+  /// No description provided for @agentPluginsEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No installed plugins.'**
+  String get agentPluginsEmpty;
+
+  /// No description provided for @agentPluginsEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse the marketplace to find a plugin to install.'**
+  String get agentPluginsEmptyBody;
+
+  /// No description provided for @agentPluginsUnsupported.
+  ///
+  /// In en, this message translates to:
+  /// **'Update Bridge to manage these plugins.'**
+  String get agentPluginsUnsupported;
+
+  /// No description provided for @agentPluginsPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Some marketplaces could not be read.'**
+  String get agentPluginsPartial;
+
+  /// No description provided for @agentPluginsBrowse.
+  ///
+  /// In en, this message translates to:
+  /// **'Browse plugins'**
+  String get agentPluginsBrowse;
+
+  /// No description provided for @agentPluginsSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search plugins'**
+  String get agentPluginsSearch;
+
+  /// No description provided for @agentPluginsMarketSearch.
+  ///
+  /// In en, this message translates to:
+  /// **'Search by name or source'**
+  String get agentPluginsMarketSearch;
+
+  /// No description provided for @agentPluginsNoAvailable.
+  ///
+  /// In en, this message translates to:
+  /// **'No matching marketplace plugins.'**
+  String get agentPluginsNoAvailable;
+
+  /// No description provided for @agentPluginsMarketEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No plugins available to install'**
+  String get agentPluginsMarketEmpty;
+
+  /// No description provided for @agentPluginConfirm.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply this change to {plugin} in {agent} on the connected computer. The change applies to the user account.'**
+  String agentPluginConfirm(String plugin, String agent);
+
+  /// No description provided for @agentPluginNeedsAuth.
+  ///
+  /// In en, this message translates to:
+  /// **'Finish authorizing this plugin in {agent}.'**
+  String agentPluginNeedsAuth(String agent);
+
+  /// No description provided for @agentPluginNativeManagement.
+  ///
+  /// In en, this message translates to:
+  /// **'Managed by {agent}'**
+  String agentPluginNativeManagement(String agent);
+
+  /// No description provided for @agentPluginRequestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugin request failed. {detail}'**
+  String agentPluginRequestFailed(String detail);
+
+  /// No description provided for @agentPluginEnable.
+  ///
+  /// In en, this message translates to:
+  /// **'Enable'**
+  String get agentPluginEnable;
+
+  /// No description provided for @agentPluginDisable.
+  ///
+  /// In en, this message translates to:
+  /// **'Disable'**
+  String get agentPluginDisable;
+
+  /// No description provided for @agentPluginUpdate.
+  ///
+  /// In en, this message translates to:
+  /// **'Update'**
+  String get agentPluginUpdate;
+
+  /// No description provided for @agentPluginUserScope.
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get agentPluginUserScope;
+
+  /// No description provided for @agentPluginProjectScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Project'**
+  String get agentPluginProjectScope;
+
+  /// No description provided for @agentPluginLocalScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Local to project'**
+  String get agentPluginLocalScope;
+
+  /// No description provided for @agentPluginManagedScope.
+  ///
+  /// In en, this message translates to:
+  /// **'Managed'**
+  String get agentPluginManagedScope;
+
+  /// No description provided for @pluginCenterTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugins'**
+  String get pluginCenterTitle;
+
+  /// No description provided for @pluginCenterAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All'**
+  String get pluginCenterAll;
+
+  /// No description provided for @pluginCenterVoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice'**
+  String get pluginCenterVoice;
+
+  /// No description provided for @pluginCenterDirectory.
+  ///
+  /// In en, this message translates to:
+  /// **'Plugin directory'**
+  String get pluginCenterDirectory;
+
+  /// No description provided for @pluginCenterBack.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to plugins'**
+  String get pluginCenterBack;
+
+  /// No description provided for @pluginCenterViewAll.
+  ///
+  /// In en, this message translates to:
+  /// **'View all {count}'**
+  String pluginCenterViewAll(int count);
+
+  /// No description provided for @pluginCenterInstalledCount.
+  ///
+  /// In en, this message translates to:
+  /// **'Installed {count}'**
+  String pluginCenterInstalledCount(int count);
+
+  /// No description provided for @pluginCenterResultCount.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 result} other{{count} results}}'**
+  String pluginCenterResultCount(int count);
+
+  /// No description provided for @pluginCenterSearchEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Try a shorter keyword or search by plugin name or source.'**
+  String get pluginCenterSearchEmptyBody;
+
+  /// No description provided for @pluginCenterSearchIncomplete.
+  ///
+  /// In en, this message translates to:
+  /// **'Some plugins could not be searched ({sources}).'**
+  String pluginCenterSearchIncomplete(String sources);
+
+  /// No description provided for @speechPluginsTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech plugins'**
+  String get speechPluginsTitle;
+
+  /// No description provided for @speechPluginConfigurationTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Speech plugin settings'**
+  String get speechPluginConfigurationTitle;
+
+  /// No description provided for @speechPluginUseFor.
+  ///
+  /// In en, this message translates to:
+  /// **'Use plugin for'**
+  String get speechPluginUseFor;
+
+  /// No description provided for @speechPluginCatalogFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load the speech plugin catalog.'**
+  String get speechPluginCatalogFailed;
+
+  /// No description provided for @speechPluginInstallFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not install the speech plugin.'**
+  String get speechPluginInstallFailed;
+
+  /// No description provided for @pluginUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'This plugin is no longer available.'**
+  String get pluginUnavailable;
+
+  /// No description provided for @pluginDisabled.
+  ///
+  /// In en, this message translates to:
+  /// **'Disabled'**
+  String get pluginDisabled;
+
   /// No description provided for @piPluginsTitle.
   ///
   /// In en, this message translates to:
@@ -4345,6 +5983,12 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'No Pi plugins installed'**
   String get piPluginEmpty;
+
+  /// No description provided for @piPluginEmptyBody.
+  ///
+  /// In en, this message translates to:
+  /// **'Install an extension from a package, link, or file.'**
+  String get piPluginEmptyBody;
 
   /// No description provided for @piPluginAdd.
   ///
@@ -4411,6 +6055,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All projects'**
   String get piPluginGlobal;
+
+  /// No description provided for @piPluginSelectProject.
+  ///
+  /// In en, this message translates to:
+  /// **'Select at least one project.'**
+  String get piPluginSelectProject;
+
+  /// No description provided for @piPluginInvalidConfig.
+  ///
+  /// In en, this message translates to:
+  /// **'Configuration must be a valid JSON object.'**
+  String get piPluginInvalidConfig;
+
+  /// No description provided for @piPluginMissingSource.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a source or upload a file.'**
+  String get piPluginMissingSource;
+
+  /// No description provided for @piPluginTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The Bridge changed. Review the plugin on the current Bridge and try again.'**
+  String get piPluginTargetChanged;
+
+  /// No description provided for @piPluginAlreadyInstalled.
+  ///
+  /// In en, this message translates to:
+  /// **'The original installation succeeded. Close this form and edit the installed plugin to apply your changes.'**
+  String get piPluginAlreadyInstalled;
 
   /// No description provided for @piPluginSelectedProjects.
   ///
@@ -5162,6 +6836,12 @@ abstract class AppLocalizations {
   /// **'Enter an image name or Dockerfile.'**
   String get acceptanceEnvironmentRequired;
 
+  /// No description provided for @acceptanceEnvironmentTargetChanged.
+  ///
+  /// In en, this message translates to:
+  /// **'The Bridge changed. Reopen this project’s environment on the current Bridge to continue.'**
+  String get acceptanceEnvironmentTargetChanged;
+
   /// No description provided for @acceptanceFullscreen.
   ///
   /// In en, this message translates to:
@@ -5177,7 +6857,7 @@ abstract class AppLocalizations {
   /// No description provided for @acceptanceIntro.
   ///
   /// In en, this message translates to:
-  /// **'Verify every delivery, from requirements to results'**
+  /// **'Acceptance workflow'**
   String get acceptanceIntro;
 
   /// No description provided for @acceptanceIntroHint.
@@ -5336,10 +7016,16 @@ abstract class AppLocalizations {
   /// **'No recent progress'**
   String get executionLongWait;
 
+  /// No description provided for @executionStatusTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Execution status'**
+  String get executionStatusTitle;
+
   /// No description provided for @executionCheck.
   ///
   /// In en, this message translates to:
-  /// **'Check again'**
+  /// **'Check status'**
   String get executionCheck;
 
   /// No description provided for @executionChecking.
@@ -5426,6 +7112,30 @@ abstract class AppLocalizations {
   /// **'Relay remote access'**
   String get relayTitle;
 
+  /// No description provided for @relayConnectionTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Remote connection'**
+  String get relayConnectionTitle;
+
+  /// No description provided for @relayConnectionOptions.
+  ///
+  /// In en, this message translates to:
+  /// **'Connection options'**
+  String get relayConnectionOptions;
+
+  /// No description provided for @relayConnectComputer.
+  ///
+  /// In en, this message translates to:
+  /// **'Connect to a remote computer'**
+  String get relayConnectComputer;
+
+  /// No description provided for @relayUseDirect.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to direct connection'**
+  String get relayUseDirect;
+
   /// No description provided for @relayUse.
   ///
   /// In en, this message translates to:
@@ -5507,7 +7217,7 @@ abstract class AppLocalizations {
   /// No description provided for @relayHost.
   ///
   /// In en, this message translates to:
-  /// **'Remote access to the computer'**
+  /// **'Let other devices access this computer'**
   String get relayHost;
 
   /// No description provided for @relayHostHint.
@@ -5543,7 +7253,7 @@ abstract class AppLocalizations {
   /// No description provided for @relayEnable.
   ///
   /// In en, this message translates to:
-  /// **'Enable remote access'**
+  /// **'Enable remote access to this computer'**
   String get relayEnable;
 
   /// No description provided for @relayDisable.
@@ -5609,7 +7319,7 @@ abstract class AppLocalizations {
   /// No description provided for @relayLoginRequired.
   ///
   /// In en, this message translates to:
-  /// **'Relay login expired. Sign in again in settings.'**
+  /// **'Relay login expired. Sign in again.'**
   String get relayLoginRequired;
 
   /// No description provided for @relayFailure.
@@ -5809,6 +7519,18 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Toggle navigation sidebar'**
   String get shortcutToggleNavigation;
+
+  /// No description provided for @shortcutEnterZenMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter Zen Mode'**
+  String get shortcutEnterZenMode;
+
+  /// No description provided for @shortcutExitZenMode.
+  ///
+  /// In en, this message translates to:
+  /// **'Exit Zen Mode'**
+  String get shortcutExitZenMode;
 
   /// No description provided for @shortcutGoBack.
   ///
@@ -6116,6 +7838,24 @@ abstract class AppLocalizations {
   /// **'This field is required.'**
   String get projectRuntimeTargetRequired;
 
+  /// No description provided for @projectRuntimeTargetRestoreDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'Restore detected values'**
+  String get projectRuntimeTargetRestoreDefaults;
+
+  /// No description provided for @projectRuntimeTargetDefaultsRestored.
+  ///
+  /// In en, this message translates to:
+  /// **'Detected values filled in. Save to apply them.'**
+  String get projectRuntimeTargetDefaultsRestored;
+
+  /// No description provided for @projectRuntimeTargetNoDefaults.
+  ///
+  /// In en, this message translates to:
+  /// **'The scanner found no default settings for this subproject. Your draft is still available.'**
+  String get projectRuntimeTargetNoDefaults;
+
   /// No description provided for @projectRuntimeDeleteTargetConfirm.
   ///
   /// In en, this message translates to:
@@ -6131,8 +7871,80 @@ abstract class AppLocalizations {
   /// No description provided for @projectRuntimeAutoConfigure.
   ///
   /// In en, this message translates to:
-  /// **'Auto-configure all environments'**
+  /// **'Detect start commands'**
   String get projectRuntimeAutoConfigure;
+
+  /// No description provided for @projectRuntimeCommandSummary.
+  ///
+  /// In en, this message translates to:
+  /// **'{ready} of {total} subprojects have a start command'**
+  String projectRuntimeCommandSummary(int ready, int total);
+
+  /// No description provided for @projectRuntimeAgentDetect.
+  ///
+  /// In en, this message translates to:
+  /// **'Detect with Agent'**
+  String get projectRuntimeAgentDetect;
+
+  /// No description provided for @projectRuntimeAgentDiscuss.
+  ///
+  /// In en, this message translates to:
+  /// **'Discuss commands'**
+  String get projectRuntimeAgentDiscuss;
+
+  /// No description provided for @projectRuntimeAgentTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Runtime commands'**
+  String get projectRuntimeAgentTitle;
+
+  /// No description provided for @projectRuntimeAgentGuide.
+  ///
+  /// In en, this message translates to:
+  /// **'Tell Agent which project or command to review. You can review its suggestions before applying them.'**
+  String get projectRuntimeAgentGuide;
+
+  /// No description provided for @projectRuntimeAgentPrompt.
+  ///
+  /// In en, this message translates to:
+  /// **'e.g. Use make dev to start the API'**
+  String get projectRuntimeAgentPrompt;
+
+  /// No description provided for @projectRuntimeAgentSend.
+  ///
+  /// In en, this message translates to:
+  /// **'Send to Agent'**
+  String get projectRuntimeAgentSend;
+
+  /// No description provided for @projectRuntimeAgentApply.
+  ///
+  /// In en, this message translates to:
+  /// **'Apply changes'**
+  String get projectRuntimeAgentApply;
+
+  /// No description provided for @projectRuntimeAgentNoChanges.
+  ///
+  /// In en, this message translates to:
+  /// **'Agent proposed no command changes.'**
+  String get projectRuntimeAgentNoChanges;
+
+  /// No description provided for @projectRuntimeAgentReconnect.
+  ///
+  /// In en, this message translates to:
+  /// **'The Bridge connection changed. Reopen the discussion to continue.'**
+  String get projectRuntimeAgentReconnect;
+
+  /// No description provided for @projectRuntimeDetectOrStart.
+  ///
+  /// In en, this message translates to:
+  /// **'Detect or start'**
+  String get projectRuntimeDetectOrStart;
+
+  /// No description provided for @projectRuntimeStatusStale.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not refresh runtimes'**
+  String get projectRuntimeStatusStale;
 
   /// No description provided for @projectRuntimeAutoConfiguring.
   ///
@@ -6149,7 +7961,7 @@ abstract class AppLocalizations {
   /// No description provided for @projectRuntimeStartRequired.
   ///
   /// In en, this message translates to:
-  /// **'A start command is required. Edit settings or use auto-configuration.'**
+  /// **'No start command is configured. Detect one or enter it manually.'**
   String get projectRuntimeStartRequired;
 
   /// No description provided for @projectRuntimeConfigHint.
@@ -6257,7 +8069,7 @@ abstract class AppLocalizations {
   /// No description provided for @projectRuntimeEmpty.
   ///
   /// In en, this message translates to:
-  /// **'No subprojects yet. Add one manually or use auto-configuration.'**
+  /// **'No subprojects yet. Detect them or add one manually.'**
   String get projectRuntimeEmpty;
 
   /// No description provided for @projectRuntimeAvailable.
@@ -6367,6 +8179,180 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This run has no source session. You can analyze it in a new session.'**
   String get acceptanceAnalysisNoSession;
+
+  /// No description provided for @sessionReplyUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to retrieve the reply'**
+  String get sessionReplyUnavailable;
+
+  /// No description provided for @sessionFetchingReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Retrieving the reply…'**
+  String get sessionFetchingReply;
+
+  /// No description provided for @sessionReplyRetryCountdown.
+  ///
+  /// In en, this message translates to:
+  /// **'Retrying automatically in {seconds}s'**
+  String sessionReplyRetryCountdown(int seconds);
+
+  /// No description provided for @sessionRetryFetchNow.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry now'**
+  String get sessionRetryFetchNow;
+
+  /// No description provided for @sessionRemoveAttachment.
+  ///
+  /// In en, this message translates to:
+  /// **'Remove attachment'**
+  String get sessionRemoveAttachment;
+
+  /// No description provided for @sessionReplyFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Reply failed'**
+  String get sessionReplyFailed;
+
+  /// No description provided for @sessionRetryReply.
+  ///
+  /// In en, this message translates to:
+  /// **'Retry reply'**
+  String get sessionRetryReply;
+
+  /// No description provided for @sessionOutboxDeliveryUnconfirmed.
+  ///
+  /// In en, this message translates to:
+  /// **'Unable to confirm delivery. Check the original task.'**
+  String get sessionOutboxDeliveryUnconfirmed;
+
+  /// No description provided for @sessionOutboxAttachmentFailures.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, one{1 attachment failed} other{{count} attachments failed}}'**
+  String sessionOutboxAttachmentFailures(int count);
+
+  /// No description provided for @callMute.
+  ///
+  /// In en, this message translates to:
+  /// **'Mute microphone'**
+  String get callMute;
+
+  /// No description provided for @callUnmute.
+  ///
+  /// In en, this message translates to:
+  /// **'Unmute microphone'**
+  String get callUnmute;
+
+  /// No description provided for @callMuted.
+  ///
+  /// In en, this message translates to:
+  /// **'Microphone muted'**
+  String get callMuted;
+
+  /// No description provided for @callReceived.
+  ///
+  /// In en, this message translates to:
+  /// **'Received.'**
+  String get callReceived;
+
+  /// No description provided for @callDetailsInChat.
+  ///
+  /// In en, this message translates to:
+  /// **'I’ve left the details in the conversation.'**
+  String get callDetailsInChat;
+
+  /// No description provided for @callConnectionFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'The voice call stopped. Check your microphone and voice settings, or continue by typing.'**
+  String get callConnectionFailed;
+
+  /// No description provided for @callReplyFrequency.
+  ///
+  /// In en, this message translates to:
+  /// **'Spoken replies'**
+  String get callReplyFrequency;
+
+  /// No description provided for @callReplyAll.
+  ///
+  /// In en, this message translates to:
+  /// **'All replies'**
+  String get callReplyAll;
+
+  /// No description provided for @callReplyResults.
+  ///
+  /// In en, this message translates to:
+  /// **'Acknowledgment and results'**
+  String get callReplyResults;
+
+  /// No description provided for @callReplyFrequencyHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Progress stays visible in the conversation.'**
+  String get callReplyFrequencyHelp;
+
+  /// No description provided for @callRealtimeModel.
+  ///
+  /// In en, this message translates to:
+  /// **'Realtime voice model'**
+  String get callRealtimeModel;
+
+  /// No description provided for @callRealtimeModelHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Sends microphone audio and short announcements to the configured provider. Available in desktop and mobile apps.'**
+  String get callRealtimeModelHelp;
+
+  /// No description provided for @callRealtimeEndpoint.
+  ///
+  /// In en, this message translates to:
+  /// **'Realtime WebSocket URL'**
+  String get callRealtimeEndpoint;
+
+  /// No description provided for @callRealtimeModelName.
+  ///
+  /// In en, this message translates to:
+  /// **'Model'**
+  String get callRealtimeModelName;
+
+  /// No description provided for @callRealtimeVoiceName.
+  ///
+  /// In en, this message translates to:
+  /// **'Voice'**
+  String get callRealtimeVoiceName;
+
+  /// No description provided for @callRealtimeApiKey.
+  ///
+  /// In en, this message translates to:
+  /// **'API key'**
+  String get callRealtimeApiKey;
+
+  /// No description provided for @callRealtimeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a secure WebSocket URL, model, voice, and API key.'**
+  String get callRealtimeInvalid;
+
+  /// No description provided for @callRealtimeTest.
+  ///
+  /// In en, this message translates to:
+  /// **'Test connection'**
+  String get callRealtimeTest;
+
+  /// No description provided for @callRealtimeTestSucceeded.
+  ///
+  /// In en, this message translates to:
+  /// **'Realtime model connected.'**
+  String get callRealtimeTestSucceeded;
+
+  /// No description provided for @callRealtimeTestFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not connect to the realtime model. Check the endpoint and credentials.'**
+  String get callRealtimeTestFailed;
 }
 
 class _AppLocalizationsDelegate

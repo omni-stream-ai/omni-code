@@ -3,8 +3,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
+import '../widgets/app_page_header.dart';
 import '../bridge_client.dart';
 import '../models.dart';
+import '../responsive/app_responsive_layout.dart';
+import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../theme/app_theme.dart';
 import '../widgets/mcp_content_view.dart';
 import '../widgets/mcp_elicitation_dialog.dart';
 
@@ -13,10 +18,12 @@ class McpServersScreen extends StatefulWidget {
       {super.key,
       required this.client,
       this.profileId = 'default',
-      this.sessionId});
+      this.sessionId,
+      this.initialServer});
   final BridgeClient client;
   final String profileId;
   final String? sessionId;
+  final String? initialServer;
   @override
   State<McpServersScreen> createState() => _McpServersScreenState();
 }
@@ -236,16 +243,89 @@ class _McpServersScreenState extends State<McpServersScreen> {
   }
 
   Future<void> _edit([String? name]) async {
-    final result = await showDialog<Map<String, dynamic>>(
-        context: context,
-        builder: (_) => _McpServerEditor(
-            name: name,
-            config: name == null
-                ? null
-                : Map<String, dynamic>.from(_servers[name] as Map)));
-    if (result == null || !mounted) return;
-    await _run(() => _save(result['name'] as String,
-        Map<String, dynamic>.from(result['config'] as Map)));
+    if (_busy || _revision.isEmpty || !_connected) return;
+    final profile = _profile;
+    final revision = _revision;
+    final connection = widget.client.connectionRevision;
+    final mobile = MediaQuery.sizeOf(context).width < 600;
+    var verifyBeforeRetry = false;
+    final editor = _McpServerEditor(
+      name: name,
+      profile: profile,
+      fullPage: mobile,
+      config: name == null
+          ? null
+          : Map<String, dynamic>.from(_servers[name] as Map),
+      onSave: (context, server, config) async {
+        bool targetUnchanged() =>
+            mounted &&
+            widget.client.connectionRevision == connection &&
+            _profile == profile;
+
+        String changedTarget() => mcpText(
+              context,
+              'The Bridge or profile changed. Reopen the editor on the original target.',
+              'Bridge 或 Profile 已切换，请在原目标上重新打开编辑器。',
+            );
+
+        if (!targetUnchanged()) return changedTarget();
+        if (name == null && _servers.containsKey(server)) {
+          return mcpText(
+              context, 'A service with this name already exists.', '已存在同名服务。');
+        }
+        try {
+          if (verifyBeforeRetry) {
+            final current = await _request('config');
+            if (!context.mounted) return '';
+            if (!targetUnchanged()) return changedTarget();
+            if (current['revision'] != revision) {
+              final saved = (current['servers'] as Map?)?[server];
+              final inherited = current['inherited'] as List? ?? [];
+              if (!inherited.contains(server) &&
+                  _sameMcpConfig(saved, config)) {
+                return null;
+              }
+              return mcpText(
+                  context,
+                  'This profile was changed. Copy your draft, then reopen the service to review the current configuration.',
+                  '此 Profile 已更改。请复制草稿，再重新打开服务核对当前配置。');
+            }
+          }
+          verifyBeforeRetry = true;
+          await _request('servers/${Uri.encodeComponent(server)}',
+              method: 'PUT',
+              body: {'config': config, 'expected_revision': revision});
+          if (!context.mounted) return '';
+          return targetUnchanged() ? null : changedTarget();
+        } catch (_) {
+          if (!context.mounted) return '';
+          return mcpText(
+              context,
+              'Bridge did not confirm the save. Your draft is still here. Retry to check the original profile.',
+              'Bridge 未确认保存。草稿已保留，重试时会先核对原 Profile。');
+        }
+      },
+    );
+    final saved = mobile
+        ? await Navigator.of(context)
+            .push<bool>(MaterialPageRoute(builder: (_) => editor))
+        : await showDialog<bool>(context: context, builder: (_) => editor);
+    if (!mounted) return;
+    if (saved == true || verifyBeforeRetry) unawaited(_load());
+  }
+
+  bool _sameMcpConfig(Object? left, Object? right) {
+    if (left is Map && right is Map) {
+      return left.length == right.length &&
+          left.keys.every((key) =>
+              right.containsKey(key) && _sameMcpConfig(left[key], right[key]));
+    }
+    if (left is List && right is List) {
+      return left.length == right.length &&
+          List.generate(left.length, (index) => index)
+              .every((index) => _sameMcpConfig(left[index], right[index]));
+    }
+    return left == right;
   }
 
   Future<void> _delete(String name) async {
@@ -431,6 +511,7 @@ class _McpServersScreenState extends State<McpServersScreen> {
             borderRadius: BorderRadius.circular(16),
             side: BorderSide(color: colors.outlineVariant)),
         child: ExpansionTile(
+            initiallyExpanded: name == widget.initialServer && _profile == widget.profileId,
             tilePadding:
                 const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
             shape: const Border(),
@@ -602,38 +683,56 @@ class _McpServersScreenState extends State<McpServersScreen> {
   @override
   Widget build(BuildContext context) {
     final names = {..._servers.keys, ..._statuses.keys}.toList()..sort();
+    final desktop =
+        AppResponsiveLayout.isDesktopWidth(MediaQuery.sizeOf(context).width);
+    final inset = desktop ? AppSpacing.workspaceToolbarInset : 20.0;
+    final brightness = Theme.of(context).brightness;
     return Scaffold(
-        appBar: AppBar(title: const Text('MCP · Codex'), actions: [
-          IconButton(
-              tooltip: mcpText(context, 'Refresh', '刷新'),
-              onPressed: _busy ? null : _load,
-              icon: const Icon(Icons.refresh))
-        ]),
+        appBar: appPageHeader(context,
+            title: const Text('MCP · Codex'),
+            desktopContentWidth: AppSpacing.settingsDetailMaxWidth,
+            actions: [
+              IconButton(
+                  tooltip: mcpText(context, 'Refresh', '刷新'),
+                  onPressed: _busy ? null : _load,
+                  icon: const Icon(Icons.refresh))
+            ]),
         bottomNavigationBar: SafeArea(
-            child: Container(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
-                decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.surface,
-                    border: Border(
-                        top: BorderSide(
-                            color:
-                                Theme.of(context).colorScheme.outlineVariant))),
-                child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-                  FilledButton.icon(
-                      key: const Key('mcp-add-server'),
-                      onPressed: _revision.isEmpty ? null : () => _edit(),
-                      icon: const Icon(Icons.add_rounded, size: 20),
-                      label: Text(mcpText(context, 'Add service', '添加服务')),
-                      style: FilledButton.styleFrom(
-                          iconColor: Theme.of(context).colorScheme.onPrimary,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 16))),
-                ]))),
+            child: Center(
+                heightFactor: 1,
+                child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxWidth:
+                            AppSpacing.settingsDetailMaxWidth + 2 * inset),
+                    child: Padding(
+                        padding: EdgeInsets.fromLTRB(inset, 12, inset, 16),
+                        child: Row(
+                            mainAxisAlignment: MainAxisAlignment.end,
+                            children: [
+                              FilledButton.icon(
+                                  key: const Key('mcp-add-server'),
+                                  onPressed:
+                                      _busy || !_connected || _revision.isEmpty
+                                          ? null
+                                          : () => _edit(),
+                                  icon: const Icon(Icons.add_rounded, size: 20),
+                                  label: Text(
+                                      mcpText(context, 'Add service', '添加服务')),
+                                  style: FilledButton.styleFrom(
+                                      foregroundColor:
+                                          AppColors.assistantActionOnFor(
+                                              brightness),
+                                      backgroundColor:
+                                          AppColors.assistantActionFor(
+                                              brightness),
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 20, vertical: 16))),
+                            ]))))),
         body: Center(
             child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 960),
+                constraints: BoxConstraints(maxWidth: AppSpacing.settingsDetailMaxWidth + 2 * inset),
                 child: ListView(
-                    padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+                    padding: EdgeInsets.symmetric(horizontal: inset, vertical: 20),
                     children: [
                       Text(mcpText(context, 'MCP services', 'MCP 服务'),
                           style: Theme.of(context)
@@ -736,9 +835,19 @@ class _McpServersScreenState extends State<McpServersScreen> {
 }
 
 class _McpServerEditor extends StatefulWidget {
-  const _McpServerEditor({this.name, this.config});
+  const _McpServerEditor({
+    this.name,
+    this.config,
+    required this.profile,
+    required this.fullPage,
+    required this.onSave,
+  });
   final String? name;
   final Map<String, dynamic>? config;
+  final String profile;
+  final bool fullPage;
+  final Future<String?> Function(BuildContext, String, Map<String, dynamic>)
+      onSave;
   @override
   State<_McpServerEditor> createState() => _McpServerEditorState();
 }
@@ -746,6 +855,7 @@ class _McpServerEditor extends StatefulWidget {
 class _McpServerEditorState extends State<_McpServerEditor> {
   late final TextEditingController _name, _config;
   String? _error;
+  bool _saving = false;
   @override
   void initState() {
     super.initState();
@@ -762,89 +872,156 @@ class _McpServerEditorState extends State<_McpServerEditor> {
     super.dispose();
   }
 
-  void _save() {
+  Future<void> _save() async {
+    if (_saving) return;
+    final name = _name.text.trim();
+    if (name.isEmpty) {
+      setState(() =>
+          _error = mcpText(context, 'Server name is required.', '请输入服务名称。'));
+      return;
+    }
+    final Map<String, dynamic> config;
     try {
-      final name = _name.text.trim();
-      if (name.isEmpty) throw const FormatException('Server name is required');
-      final config = jsonDecode(_config.text);
-      if (config is! Map<String, dynamic>) {
-        throw const FormatException('Configuration must be an object');
-      }
-      Navigator.pop(context, <String, dynamic>{'name': name, 'config': config});
-    } catch (error) {
-      setState(() => _error = '$error');
+      config = jsonDecode(_config.text) as Map<String, dynamic>;
+    } on Object {
+      setState(() => _error = mcpText(context,
+          'Configuration must be a valid JSON object.', '配置须为有效的 JSON 对象。'));
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await widget.onSave(context, name, config);
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.pop(context, true);
+    } else {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
     }
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-          title: Text(mcpText(
+  Widget build(BuildContext context) {
+    final title = Text(mcpText(
+        context,
+        widget.name == null ? 'Add MCP service' : 'Edit MCP service',
+        widget.name == null ? '添加 MCP 服务' : '编辑 MCP 服务'));
+    final fields = SingleChildScrollView(
+        child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+          Text('Profile · ${widget.profile}'),
+          const SizedBox(height: 12),
+          TextField(
+              key: const Key('mcp-server-name'),
+              controller: _name,
+              enabled: widget.name == null,
+              readOnly: _saving,
+              decoration: InputDecoration(
+                  labelText: mcpText(context, 'Server name', '服务名称'))),
+          const SizedBox(height: 12),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => _config.text =
+                            const JsonEncoder.withIndent('  ').convert({
+                          'command': 'npx',
+                          'args': ['-y', 'your-mcp-package'],
+                          'env': <String, String>{},
+                          'enabled': true
+                        }),
+                child: const Text('stdio')),
+            TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => _config.text = const JsonEncoder.withIndent('  ')
+                            .convert({
+                          'url': 'https://example.com/mcp',
+                          'enabled': true
+                        }),
+                child: const Text('HTTP'))
+          ]),
+          TextField(
+              key: const Key('mcp-server-config'),
+              controller: _config,
+              readOnly: _saving,
+              maxLines: 14,
+              minLines: 8,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+              decoration: InputDecoration(
+                  labelText:
+                      mcpText(context, 'Configuration (JSON)', '配置（JSON）'),
+                  border: const OutlineInputBorder())),
+          const SizedBox(height: 12),
+          Text(mcpText(
               context,
-              widget.name == null ? 'Add MCP service' : 'Edit MCP service',
-              widget.name == null ? '添加 MCP 服务' : '编辑 MCP 服务')),
-          content: SizedBox(
-              width: 600,
-              child: SingleChildScrollView(
-                  child: Column(
-                      mainAxisSize: MainAxisSize.min,
+              'Supports args, env, cwd, env_vars, http_headers, env_http_headers, bearer_token_env_var, enabled_tools, disabled_tools, startup_timeout_sec and tool_timeout_sec.',
+              '支持 args、env、cwd、env_vars、HTTP 请求头、bearer_token_env_var、工具白名单/黑名单及启动/调用超时。')),
+        ]));
+    final actions = <Widget>[
+      TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context),
+          child: Text(mcpText(context, 'Cancel', '取消'))),
+      FilledButton(
+          key: const Key('mcp-save-server'),
+          onPressed: _saving ? null : _save,
+          child: Text(_saving
+              ? mcpText(context, 'Saving…', '正在保存…')
+              : mcpText(context, 'Save', '保存'))),
+    ];
+    final error = _error == null
+        ? null
+        : Text(_error!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error));
+    return Theme(
+      data: AppTheme.settings(Theme.of(context)),
+      child: PopScope(
+        canPop: !_saving,
+        child: widget.fullPage
+            ? Scaffold(
+                appBar: appPageHeader(context, title: title),
+                body: SafeArea(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 12),
+                    child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                    TextField(
-                        key: const Key('mcp-server-name'),
-                        controller: _name,
-                        enabled: widget.name == null,
-                        decoration: InputDecoration(
-                            labelText:
-                                mcpText(context, 'Server name', '服务名称'))),
-                    const SizedBox(height: 12),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      TextButton(
-                          onPressed: () => _config.text =
-                                  const JsonEncoder.withIndent('  ').convert({
-                                'command': 'npx',
-                                'args': ['-y', 'your-mcp-package'],
-                                'env': <String, String>{},
-                                'enabled': true
-                              }),
-                          child: const Text('stdio')),
-                      TextButton(
-                          onPressed: () => _config.text =
-                                  const JsonEncoder.withIndent('  ').convert({
-                                'url': 'https://example.com/mcp',
-                                'enabled': true
-                              }),
-                          child: const Text('HTTP'))
-                    ]),
-                    TextField(
-                        key: const Key('mcp-server-config'),
-                        controller: _config,
-                        maxLines: 14,
-                        minLines: 8,
-                        style: const TextStyle(
-                            fontFamily: 'monospace', fontSize: 13),
-                        decoration: InputDecoration(
-                            labelText: mcpText(
-                                context, 'Configuration (JSON)', '配置（JSON）'),
-                            border: const OutlineInputBorder())),
-                    const SizedBox(height: 12),
-                    Text(mcpText(
-                        context,
-                        'Supports args, env, cwd, env_vars, http_headers, env_http_headers, bearer_token_env_var, enabled_tools, disabled_tools, startup_timeout_sec and tool_timeout_sec.',
-                        '支持 args、env、cwd、env_vars、HTTP 请求头、bearer_token_env_var、工具白名单/黑名单及启动/调用超时。')),
-                    if (_error != null)
-                      Text(_error!,
-                          style: TextStyle(
-                              color: Theme.of(context).colorScheme.error)),
-                  ]))),
-          actions: [
-            TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(mcpText(context, 'Cancel', '取消'))),
-            FilledButton(
-                key: const Key('mcp-save-server'),
-                onPressed: _save,
-                child: Text(mcpText(context, 'Save', '保存')))
-          ]);
+                        Expanded(child: fields),
+                        if (error != null) error,
+                        OverflowBar(
+                          alignment: MainAxisAlignment.end,
+                          spacing: 8,
+                          children: actions,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              )
+            : AlertDialog(
+                title: title,
+                content: SizedBox(
+                  width: 600,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Flexible(child: fields),
+                      if (error != null) error,
+                    ],
+                  ),
+                ),
+                actions: actions,
+              ),
+      ),
+    );
+  }
 }
 
 class _McpLoginDialog extends StatefulWidget {

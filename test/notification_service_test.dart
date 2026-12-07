@@ -1,9 +1,15 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:omni_code/l10n/generated/app_localizations.dart';
+import 'package:omni_code/src/bridge_client.dart';
 import 'package:omni_code/src/models.dart';
 import 'package:omni_code/src/services/notification_delivery.dart';
 import 'package:omni_code/src/services/notification_service.dart';
@@ -21,7 +27,117 @@ void main() {
     debugDefaultTargetPlatformOverride = null;
   });
 
+  testWidgets('session notification verifies the Bridge before navigating',
+      (tester) async {
+    debugDefaultTargetPlatformOverride = null;
+    final session = {
+      'id': 'notification-session',
+      'project_id': 'notification-project',
+      'title': 'Push fixture',
+      'agent': 'codex',
+      'status': 'completed',
+      'updated_at': '2026-12-01T00:00:00Z',
+      'unread_count': 0,
+    };
+    var reads = 0;
+    Completer<http.Response>? delayedResponse;
+    final client = BridgeClient(httpClient: MockClient((request) async {
+      reads++;
+      final pending = delayedResponse;
+      return pending == null
+          ? http.Response(jsonEncode({'session': session}), 200)
+          : await pending.future;
+    }));
+    addTearDown(client.dispose);
+    final notifications = NotificationService(client: client);
+    await notifications.showRemoteAssistantReplyNotification(
+      payload:
+          jsonEncode({'session': session, 'bridge_target': 'other-bridge'}),
+      body: 'Reply from another Bridge',
+    );
+    expect(platform.payload, isNull);
+    await tester.pumpWidget(MaterialApp(
+      navigatorKey: notifications.navigatorKey,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const Scaffold(body: Text('Original page')),
+      onGenerateRoute: (settings) => MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Opened session')),
+      ),
+    ));
+    notifications.handleNotificationPayload(
+      jsonEncode({'session': session, 'bridge_target': 'other-bridge'}),
+    );
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    expect(find.text('Opened session'), findsNothing);
+    expect(find.textContaining('unavailable on the current Bridge'),
+        findsOneWidget);
+
+    final currentPayload = jsonEncode({
+      'session': session,
+      'bridge_target': notifications.currentBridgeTarget,
+    });
+    delayedResponse = Completer<http.Response>();
+    notifications.handleNotificationPayload(currentPayload);
+    await tester.pump();
+    expect(reads, 1);
+    notifications.handleNotificationPayload(
+      jsonEncode({'session': session, 'bridge_target': 'other-bridge'}),
+    );
+    delayedResponse
+        .complete(http.Response(jsonEncode({'session': session}), 200));
+    delayedResponse = null;
+    await tester.pumpAndSettle();
+    expect(find.text('Opened session'), findsNothing);
+
+    notifications.handleNotificationPayload(currentPayload);
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(find.text('Opened session'), findsOneWidget);
+  });
+
+  test('disabled device access notifications are not delivered', () async {
+    final settings = appSettingsController.settings;
+    addTearDown(() => appSettingsController.debugReplaceSettings(settings));
+    appSettingsController.debugReplaceSettings(settings.copyWith(
+      disabledNotifications: {SettingsNotification.deviceAccess},
+    ));
+    await NotificationService().showDeviceRequestNotification('request-id',
+        title: 'Device access', body: 'Review request');
+    expect(platform.payload, isNull);
+  });
+
   test('Linux startup cleanup skips notifications that were never delivered',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final linuxPlatform = _LinuxNotificationPlatform();
+    FlutterLocalNotificationsPlatform.instance = linuxPlatform;
+    await NotificationService().cancelSessionActivityNotifications('session');
+    expect(linuxPlatform.cancelled, isEmpty);
+  });
+
+  test(
+      'device notification payload contains a reference, not the request credential',
+      () async {
+    await NotificationService().showDeviceRequestNotification('secret-request',
+        title: 'Device access', body: 'Review request');
+    expect(
+        platform.payload,
+        matches(RegExp(
+            r'^\{"kind":"device_access","reference":"[0-9a-f]{64}"\}$')));
+  });
+
+  test(
+      'Relay notification opens only the queue without identifying a client or service',
+      () async {
+    await NotificationService().showDeviceRequestNotification(null,
+        title: 'Device access', body: 'Review queue');
+    expect(platform.payload, '{"kind":"relay_access_queue"}');
+  });
+
+  test(
+      'bulk Linux startup cleanup skips notifications that were never delivered',
       () async {
     debugDefaultTargetPlatformOverride = TargetPlatform.linux;
     final linuxPlatform = _LinuxNotificationPlatform();
@@ -172,6 +288,70 @@ void main() {
     );
   });
 
+  test('Linux plays permitted sounds when the notification server cannot',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final linuxPlatform = _LinuxNotificationPlatform();
+    FlutterLocalNotificationsPlatform.instance = linuxPlatform;
+    final settings = appSettingsController.settings;
+    addTearDown(() => appSettingsController.debugReplaceSettings(settings));
+    var sounds = 0;
+    final service = NotificationService(playLinuxSound: () async {
+      sounds++;
+    });
+    final session = SessionSummary(
+      id: 'session-1',
+      projectId: 'project-1',
+      title: 'Session',
+      agentId: 'codex',
+      briefReplyMode: false,
+      status: SessionStatus.idle,
+      updatedAt: DateTime(2026),
+      unreadCount: 1,
+    );
+
+    appSettingsController.debugReplaceSettings(AppSettings.defaults());
+    await service.showAssistantReplyNotification(session, 'First reply');
+    expect(sounds, 0);
+    await service.showSessionErrorNotification(session, 'Failed',
+        title: 'Error');
+    expect(sounds, 1);
+
+    appSettingsController.debugReplaceSettings(AppSettings.defaults()
+        .copyWith(notificationSoundMode: NotificationSoundMode.all));
+    await service.showAssistantReplyNotification(session, 'Second reply');
+    await service.showAssistantReplyNotification(session, 'Second reply');
+    expect(sounds, 2);
+
+    appSettingsController.debugReplaceSettings(AppSettings.defaults()
+        .copyWith(notificationSoundMode: NotificationSoundMode.muted));
+    await service.showDeviceRequestNotification(null,
+        title: 'Device access', body: 'Review request');
+    expect(sounds, 2);
+    expect(linuxPlatform.shown.map((details) => details.suppressSound),
+        [true, false, false, true]);
+  });
+
+  test('Linux leaves sound playback to a sound-capable notification server',
+      () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+    final linuxPlatform = _LinuxNotificationPlatform(supportsSound: true);
+    FlutterLocalNotificationsPlatform.instance = linuxPlatform;
+    final settings = appSettingsController.settings;
+    addTearDown(() => appSettingsController.debugReplaceSettings(settings));
+    appSettingsController.debugReplaceSettings(AppSettings.defaults());
+    var sounds = 0;
+    final service = NotificationService(playLinuxSound: () async {
+      sounds++;
+    });
+
+    await service.showDeviceRequestNotification(null,
+        title: 'Device access', body: 'Review request');
+
+    expect(linuxPlatform.shown.single.sound, isA<ThemeLinuxSound>());
+    expect(sounds, 0);
+  });
+
   test('truncateNotificationBody keeps short text unchanged', () {
     expect(truncateNotificationBody('hello', 10), 'hello');
   });
@@ -199,8 +379,39 @@ class _GatedDelivery implements NotificationDelivery {
 }
 
 class _LinuxNotificationPlatform extends LinuxFlutterLocalNotificationsPlugin {
+  _LinuxNotificationPlatform({this.supportsSound = false});
+
+  final bool supportsSound;
   final Map<int, int> systemIds = {};
   final List<int> cancelled = [];
+  final List<LinuxNotificationDetails> shown = [];
+
+  @override
+  Future<LinuxServerCapabilities> getCapabilities() async =>
+      LinuxServerCapabilities(
+        otherCapabilities: const {},
+        body: true,
+        bodyHyperlinks: false,
+        bodyImages: false,
+        bodyMarkup: true,
+        iconMulti: false,
+        iconStatic: true,
+        persistence: true,
+        sound: supportsSound,
+        actions: true,
+        actionIcons: false,
+      );
+
+  @override
+  Future<void> show({
+    required int id,
+    String? title,
+    String? body,
+    LinuxNotificationDetails? notificationDetails,
+    String? payload,
+  }) async {
+    shown.add(notificationDetails!);
+  }
 
   @override
   Future<Map<int, int>> getSystemIdMap() async => Map.of(systemIds);
@@ -215,6 +426,7 @@ class _LinuxNotificationPlatform extends LinuxFlutterLocalNotificationsPlugin {
 class _NotificationPlatform extends AndroidFlutterLocalNotificationsPlugin {
   final List<(int, String?)> cancelled = [];
   final List<int> shown = [];
+  String? payload;
   List<ActiveNotification> active = [];
   @override
   Future<void> cancel({required int id, String? tag}) async {
@@ -231,5 +443,6 @@ class _NotificationPlatform extends AndroidFlutterLocalNotificationsPlugin {
       AndroidNotificationDetails? notificationDetails,
       String? payload}) async {
     shown.add(id);
+    this.payload = payload;
   }
 }

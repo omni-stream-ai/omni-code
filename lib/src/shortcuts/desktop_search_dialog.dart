@@ -11,13 +11,17 @@ import '../settings/app_settings.dart';
 import '../workspace_agent_models.dart';
 import '../utils/task_search.dart';
 import '../theme/app_colors.dart';
+import '../theme/app_spacing.dart';
+import '../widgets/app_page_header.dart';
 import '../screens/keyboard_shortcuts_screen.dart';
 import 'shortcut_keycaps.dart';
 
 class DesktopSearchDialog extends StatefulWidget {
-  const DesktopSearchDialog({super.key, required this.client});
+  const DesktopSearchDialog(
+      {super.key, required this.client, this.compact = false});
 
   final BridgeClient client;
+  final bool compact;
 
   @override
   State<DesktopSearchDialog> createState() => _DesktopSearchDialogState();
@@ -179,6 +183,10 @@ class _DesktopSearchDialogState extends State<DesktopSearchDialog> {
         ? l10n.shortcutSearchHint
         : l10n.shortcutConversationSearchHint;
     return Dialog(
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSpacing.radiusCard),
+      ),
+      insetPadding: widget.compact ? const EdgeInsets.all(12) : null,
       child: SizedBox(
         width: 640,
         height: 480,
@@ -207,6 +215,7 @@ class _DesktopSearchDialogState extends State<DesktopSearchDialog> {
                   },
                 )),
                 IconButton(
+                  style: pageHeaderButtonStyle(),
                   tooltip: l10n.cancel,
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
@@ -251,7 +260,7 @@ class _DesktopSearchDialogState extends State<DesktopSearchDialog> {
                               selected: index == _selected,
                               selectedColor: AppColors.textFor(
                                   Theme.of(context).brightness),
-                              selectedTileColor: AppColors.accentBlueFor(
+                              selectedTileColor: AppColors.assistantActionFor(
                                       Theme.of(context).brightness)
                                   .withValues(alpha: 0.08),
                               shape: RoundedRectangleBorder(
@@ -287,28 +296,30 @@ class _DesktopSearchDialogState extends State<DesktopSearchDialog> {
                             );
                           },
                         )),
-              Divider(
-                  height: 24,
-                  color: AppColors.outlineFor(Theme.of(context).brightness)),
-              Wrap(
-                spacing: 16,
-                runSpacing: 12,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  _keyHint(context, const ['↑', '↓'], l10n.shortcutSelect),
-                  _keyHint(context, const ['Enter'], l10n.shortcutOpen),
-                  _keyHint(context, const ['Esc'], l10n.close),
-                  TextButton.icon(
-                    onPressed: () {
-                      final navigator = Navigator.of(context);
-                      navigator.pop();
-                      navigator.pushNamed(KeyboardShortcutsScreen.routeName);
-                    },
-                    icon: const Icon(Icons.keyboard_outlined, size: 16),
-                    label: Text(l10n.shortcutGuide),
-                  ),
-                ],
-              ),
+              if (!widget.compact) ...[
+                Divider(
+                    height: 24,
+                    color: AppColors.outlineFor(Theme.of(context).brightness)),
+                Wrap(
+                  spacing: 16,
+                  runSpacing: 12,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    _keyHint(context, const ['↑', '↓'], l10n.shortcutSelect),
+                    _keyHint(context, const ['Enter'], l10n.shortcutOpen),
+                    _keyHint(context, const ['Esc'], l10n.close),
+                    TextButton.icon(
+                      onPressed: () {
+                        final navigator = Navigator.of(context);
+                        navigator.pop();
+                        navigator.pushNamed(KeyboardShortcutsScreen.routeName);
+                      },
+                      icon: const Icon(Icons.keyboard_outlined, size: 16),
+                      label: Text(l10n.shortcutGuide),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),

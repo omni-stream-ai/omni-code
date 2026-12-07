@@ -121,6 +121,8 @@ flutter run
 nix develop --command flutter run -d linux
 ```
 
+如果 shell 已启用 direnv，在项目根目录执行一次 `direnv allow`。之后进入项目时会自动加载同一套环境，可以直接执行 `flutter run -d linux`。
+
 `nix develop --command flutter build linux --release` 也会修正 bundle 中的原生库，
 让本地构建结果能在 NixOS 开发环境之外直接运行；这个 Nix 构建结果不是供其他发行版
 使用的通用发布包。

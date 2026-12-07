@@ -7,19 +7,38 @@ import 'package:uuid/uuid.dart';
 import 'app_snack_bar.dart';
 import 'project_avatar.dart';
 import 'workspace_agent_composer.dart';
+import 'workspace_assistant_discussion.dart';
+import 'workspace_assistant_context_card.dart';
+import 'workspace_assistant_style.dart';
+import 'workspace_assistant_welcome.dart';
+import 'workspace_assistant_page_header.dart';
+import 'session_call_mode_view.dart';
+import '../services/call_spoken_reply.dart';
+import '../services/conversation_voice_call.dart';
+import '../services/speech_input_service.dart';
+import '../services/tts_service.dart';
+import '../shortcuts/desktop_shortcut_scope.dart';
+import 'workspace_assistant_session_action.dart';
+import 'workspace_assistant_settings_card.dart';
+import 'workspace_page_navigation.dart';
+import '../services/workspace_assistant_settings.dart';
 import 'workspace_dispatch_panel.dart';
 import 'workspace_conversation_actions.dart';
 import 'workspace_home_skeleton.dart';
-import 'message_markdown.dart';
+import 'message_bubble.dart';
+import 'message_media_card.dart';
 import 'workspace_project_context.dart';
 import 'session_file_preview.dart';
+import 'session_file_preview_host.dart';
 import '../services/session_file_access.dart';
 import '../app_routes.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../message_file_citation.dart';
 import '../models.dart';
 import '../settings/app_settings.dart';
 import '../theme/app_colors.dart';
+import '../responsive/app_responsive_layout.dart';
 import '../utils/time_format.dart';
 import '../workspace_agent_models.dart';
 
@@ -39,12 +58,14 @@ class WorkspaceAgentPanel extends StatefulWidget {
       this.showRecentTracking = true,
       this.recentSessions,
       this.emptyHome = const SizedBox.shrink(),
-      this.homeSurface = false});
+      this.homeSurface = false,
+      this.latestTaskOnly = false});
   final BridgeClient client;
   final List<ProjectSummary> projects;
   final String? projectId, sessionId;
   final Object? revision;
   final bool homeSurface;
+  final bool latestTaskOnly;
   final bool showRecentTracking;
   final bool homeDashboard;
   final bool showMainAgent;
@@ -68,6 +89,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
   final _taskOverrides = <(String, String), WorkspaceTask>{};
   final _taskPending = <(String, String)>{};
   bool _openingChat = false;
+  int _homeConversationRefresh = 0;
   WorkspaceAgentComposerController? _homeDraft;
   WorkspaceAgentComposerController get _homeComposer =>
       _homeDraft ??= WorkspaceAgentComposerController(widget.client);
@@ -89,7 +111,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
     _timeTicker = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) setState(() {});
     });
-    unawaited(_load(analyze: true));
+    unawaited(_load());
   }
 
   @override
@@ -114,9 +136,9 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
       _taskOverrides.clear();
       _expandedTask = null;
       _taskPending.clear();
-      unawaited(_load(analyze: true));
+      unawaited(_load());
     } else if (oldWidget.revision != widget.revision) {
-      unawaited(_load(analyze: true));
+      unawaited(_load());
     }
   }
 
@@ -145,7 +167,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
       _taskOverrides.clear();
       _expandedTask = null;
     });
-    if (enabled) unawaited(_load(analyze: true));
+    if (enabled) unawaited(_load());
   }
 
   Widget _projectAvatar(WorkspaceTask task) {
@@ -180,7 +202,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
       _expandedTask = null;
       _taskPending.clear();
     });
-    unawaited(_load(analyze: true));
+    unawaited(_load());
   }
 
   @override
@@ -193,36 +215,28 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
     super.dispose();
   }
 
-  Future<void> _load(
-      {bool analyze = false, bool force = false, String? requestId}) async {
+  Future<void> _load({bool force = false}) async {
     if (_loading || !_autoAnalysisEnabled) return;
     if (force) _pendingForceRequestId ??= const Uuid().v4();
-    if (_pendingForceRequestId != null) {
-      analyze = true;
-      force = true;
-      requestId = _pendingForceRequestId;
-    }
-    if (analyze) requestId ??= const Uuid().v4();
+    final requestId = _pendingForceRequestId;
     final generation = _generation;
     final client = widget.client;
     final projectId = widget.homeSurface ? null : _projectId;
     final sessionId = widget.sessionId;
-    var analysisAccepted = !analyze;
     _poll?.cancel();
     setState(() {
       _loading = true;
       if (_connectionFailures == 0) _error = null;
     });
     try {
-      if (analyze) {
+      if (requestId != null) {
         await client.workspaceAgentRequest(
             action: '/analyze',
             method: 'POST',
             projectId: projectId,
-            force: force,
+            force: true,
             requestId: requestId);
         if (!mounted || generation != _generation) return;
-        analysisAccepted = true;
         if (_pendingForceRequestId == requestId) _pendingForceRequestId = null;
       }
       final response = await client.workspaceAgentRequest(
@@ -242,20 +256,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
           }
         }
       });
-      // Refresh derived titles without overwriting newer conversation metadata.
-      for (final task in _data!.tasks) {
-        final cached = widget.client.peekSessionById(task.sessionId);
-        if (cached != null &&
-            task.updatedAt == cached.updatedAt &&
-            task.sessionTitle.isNotEmpty &&
-            task.sessionTitle != cached.title) {
-          widget.client.syncSessionSummary(
-              cached.copyWith(title: task.sessionTitle),
-              authoritative: true);
-        }
-      }
-      _poll = Timer(Duration(seconds: _data!.running ? 2 : 60),
-          () => _load(analyze: !(_data?.running ?? false)));
+      _poll = Timer(Duration(seconds: _data!.running ? 2 : 60), () => _load());
     } catch (error) {
       if (!mounted || generation != _generation) return;
       if (BridgeClient.isWorkspaceAgentConnectionError(error)) {
@@ -265,12 +266,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
         });
         final seconds =
             [1, 2, 4, 8, 16, 30][(_connectionFailures - 1).clamp(0, 5)];
-        _poll = Timer(
-            Duration(seconds: seconds),
-            () => _load(
-                analyze: !analysisAccepted,
-                force: force && !analysisAccepted,
-                requestId: requestId));
+        _poll = Timer(Duration(seconds: seconds), () => _load());
       } else {
         _pendingForceRequestId = null;
         _connectionFailures = 0;
@@ -466,7 +462,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
       await Navigator.of(context).pushNamed(
           AppRoutes.session(task.projectId, task.sessionId),
           arguments: detail.session);
-      if (mounted) unawaited(_load(analyze: true));
+      if (mounted) unawaited(_load());
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context)
@@ -487,19 +483,23 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
           method: 'PUT',
           projectId: _projectId,
           body: scope.toJson());
-      if (mounted) await _load(analyze: true);
+      if (mounted) await _load();
     } catch (error) {
       if (mounted) setState(() => _error = error);
     }
   }
 
-  Future<void> _chat({String? message, bool sendDraft = false}) async {
+  Future<void> _chat(
+      {String? message, bool sendDraft = false, String? conversationId}) async {
     if (_openingChat ||
         (sendDraft && message == null && !_homeComposer.hasContent)) {
       return;
     }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() => _openingChat = true);
+    if (conversationId != null) {
+      widget.client.openWorkspaceConversation(conversationId);
+    }
     try {
       await Navigator.of(context).push<void>(MaterialPageRoute(
           settings: const RouteSettings(name: '/workspace-agent'),
@@ -516,7 +516,12 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
         unawaited(_load());
       }
     } finally {
-      if (mounted) setState(() => _openingChat = false);
+      if (mounted) {
+        setState(() {
+          _openingChat = false;
+          _homeConversationRefresh++;
+        });
+      }
     }
   }
 
@@ -614,7 +619,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
             ],
           );
         });
-    if (retry == true && mounted) unawaited(_load(analyze: true, force: true));
+    if (retry == true && mounted) unawaited(_load(force: true));
   }
 
   Widget _buildTaskStatusFilter(BuildContext context) {
@@ -694,6 +699,12 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
                 _taskStatusFilter == 'all' || task.status == _taskStatusFilter)
             .toList());
     final visible = _showAll ? tasks : tasks.take(6).toList();
+    final reviewBatch = _taskStatusFilter == 'awaiting_review'
+        ? scopedTasks
+            .where((task) => task.status == 'awaiting_review' && !task.archived)
+            .take(500)
+            .toList()
+        : const <WorkspaceTask>[];
     final running = _data?.running == true;
     final selectedProject =
         widget.projects.where((p) => p.id == _projectId).firstOrNull;
@@ -719,7 +730,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
             IconButton(
                 tooltip: agentText(context, '更新任务', 'Refresh tasks'),
                 onPressed:
-                    _loading ? null : () => _load(analyze: true, force: true),
+                    _loading ? null : () => _load(force: true),
                 icon: Icon(Icons.refresh_rounded, size: 20, color: muted)),
             IconButton(
                 tooltip: agentText(context, '分析范围', 'Analysis range'),
@@ -786,7 +797,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
                                     _expandedTask = null;
                                     _taskPending.clear();
                                   });
-                                  unawaited(_load(analyze: true));
+                                  unawaited(_load());
                                 },
                                 child: Padding(
                                     padding: const EdgeInsets.symmetric(
@@ -810,6 +821,21 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
                                               size: 16, color: muted),
                                         ])))),
                       _buildTaskStatusFilter(context),
+                      if (reviewBatch.isNotEmpty)
+                        TextButton.icon(
+                            key: const Key('home-accept-review-tasks'),
+                            onPressed: reviewBatch.any((task) => _taskPending
+                                    .contains((task.sessionId, task.id)))
+                                ? null
+                                : () =>
+                                    _changeTaskStatus(reviewBatch, 'completed'),
+                            icon: const Icon(Icons.done_all_rounded, size: 16),
+                            label: Text(agentText(
+                                context,
+                                '验收 ${reviewBatch.length} 项',
+                                reviewBatch.length == 1
+                                    ? 'Accept 1 task'
+                                    : 'Accept ${reviewBatch.length} tasks'))),
                     ])),
                 if (busy)
                   Tooltip(
@@ -942,23 +968,56 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
             enabled: !_openingChat,
             onSend: () => unawaited(_chat(sendDraft: true))),
         WorkspaceDispatchPanel(
-            key: Key(_autoAnalysisEnabled
-                ? 'home-main-agent-linked-tasks'
-                : 'home-main-agent-linked-sessions'),
+            key: const Key('home-assistant-recent-conversation'),
             client: widget.client,
-            projectId: _chatProjectId,
             projects: widget.projects,
-            compact: true,
-            dense: true,
-            recentTaskLimit: 2,
-            showSessionsOnly: !_autoAnalysisEnabled,
-            onConversationOpened: () => unawaited(_chat())),
+            refreshRevision: (widget.revision, _homeConversationRefresh),
+            onOpenLatestConversation: (id) =>
+                unawaited(_chat(conversationId: id))),
+      ],
+    );
+  }
+
+  Widget _buildLatestTask(BuildContext context) {
+    if (!_autoAnalysisEnabled) return const SizedBox.shrink();
+    final task = _effectiveTasks
+        .where(
+          (task) =>
+              task.sessionId == widget.sessionId &&
+              !task.archived &&
+              task.title.trim().isNotEmpty,
+        )
+        .firstOrNull;
+    if (task == null) return const SizedBox.shrink();
+
+    final theme = Theme.of(context);
+    return Column(
+      children: [
+        Row(
+          key: const Key('session-latest-task'),
+          children: [
+            Expanded(
+              child: Text(
+                task.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall,
+              ),
+            ),
+            const SizedBox(width: 8),
+            _TaskStatusIndicator(status: task.status, badge: true),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Divider(height: 1),
+        const SizedBox(height: 12),
       ],
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    if (widget.latestTaskOnly) return _buildLatestTask(context);
     if (widget.homeSurface) {
       final showTasks = _autoAnalysisEnabled && widget.showRecentTracking;
       if (widget.homeDashboard) {
@@ -1115,7 +1174,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
                               _expandedTask = null;
                               _taskPending.clear();
                             });
-                            unawaited(_load(analyze: true));
+                            unawaited(_load());
                           },
                         )),
                   Text(agentText(context, '本应用会话全部纳入', 'All app conversations'),
@@ -1256,7 +1315,7 @@ class _WorkspaceAgentPanelState extends State<WorkspaceAgentPanel> {
               IconButton(
                   tooltip: agentText(context, '更新任务', 'Refresh tasks'),
                   onPressed:
-                      _loading ? null : () => _load(analyze: true, force: true),
+                      _loading ? null : () => _load(force: true),
                   icon: const Icon(Icons.refresh_rounded))
             ]),
           ])),
@@ -1519,9 +1578,13 @@ String _taskStatusText(BuildContext context, String status) => switch (status) {
     };
 
 class _TaskStatusIndicator extends StatelessWidget {
-  const _TaskStatusIndicator({required this.status, this.showLabel = true});
+  const _TaskStatusIndicator({
+    required this.status,
+    this.showLabel = true,
+    this.badge = false,
+  });
   final String status;
-  final bool showLabel;
+  final bool showLabel, badge;
 
   @override
   Widget build(BuildContext context) {
@@ -1533,27 +1596,57 @@ class _TaskStatusIndicator extends StatelessWidget {
       'awaiting_review' => (Icons.fact_check_outlined, const Color(0xff8d85d6)),
       'blocked' => (Icons.pause_circle_outline, const Color(0xffcf8a36)),
       'in_progress' => (
-          Icons.timelapse_rounded,
-          AppColors.accentBlueFor(theme.brightness)
-        ),
+        Icons.timelapse_rounded,
+        AppColors.accentBlueFor(theme.brightness),
+      ),
       _ => (Icons.radio_button_unchecked, muted),
     };
     final label = _taskStatusText(context, status);
+    if (badge) {
+      final foreground = status == 'completed'
+          ? WorkspaceAssistantStyle.accent(theme.brightness)
+          : Color.alphaBlend(
+              color.withValues(alpha: .55),
+              theme.colorScheme.onSurface,
+            );
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .12),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          child: Text(
+            label,
+            style: theme.textTheme.labelMedium?.copyWith(color: foreground),
+          ),
+        ),
+      );
+    }
     if (!showLabel) {
       return Tooltip(
-          message: label,
-          child: Icon(icon, size: 17, color: color, semanticLabel: label));
+        message: label,
+        child: Icon(icon, size: 17, color: color, semanticLabel: label),
+      );
     }
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 13, color: color),
-      const SizedBox(width: 5),
-      Flexible(
-          child: Text(label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall
-                  ?.copyWith(color: color, fontWeight: FontWeight.w600))),
-    ]);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 13, color: color),
+        const SizedBox(width: 5),
+        Flexible(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 
@@ -2018,6 +2111,8 @@ class WorkspaceAgentChat extends StatefulWidget {
       this.autoSend = false,
       this.inline = false,
       this.fullPage = false,
+      this.voiceSpeech,
+      this.voiceTts,
       this.progress});
   final String? initialMessage;
   final WorkspaceAgentComposerController? composerController;
@@ -2025,6 +2120,8 @@ class WorkspaceAgentChat extends StatefulWidget {
   final bool inline;
   final bool fullPage;
   final Widget? progress;
+  final SpeechInputService? voiceSpeech;
+  final TtsService? voiceTts;
   final BridgeClient client;
   final String? projectId;
   final List<ProjectSummary> projects;
@@ -2032,25 +2129,138 @@ class WorkspaceAgentChat extends StatefulWidget {
   State<WorkspaceAgentChat> createState() => _WorkspaceAgentChatState();
 }
 
-class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
+class _WorkspaceChatSend {
+  _WorkspaceChatSend(this.draft);
+
+  final WorkspaceAgentDraft? draft;
+  String? requestId;
+  bool stopping = false;
+}
+
+class _WorkspaceAgentChatState extends State<WorkspaceAgentChat>
+    with WidgetsBindingObserver {
+  late final _voiceCall = ConversationVoiceCall(
+    client: widget.client,
+    speech: widget.voiceSpeech,
+    tts: widget.voiceTts,
+    onTranscript: (text) => _send(voiceTranscript: text),
+  )..addListener(_voiceCallChanged);
+  final _voiceDispatches = <String>{};
+  final _spokenVoiceReturns = <String>{};
+  int _voiceGeneration = 0;
+  bool _voiceWasActive = false;
+
+  void _voiceCallChanged() {
+    if (!mounted) return;
+    if (_voiceWasActive && !_voiceCall.active) {
+      _voiceGeneration++;
+      _voiceDispatches.clear();
+      _spokenVoiceReturns.clear();
+      if (_voiceCall.failed) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+          AppSnackBar(isError: true, content: Text(voiceCallLocalizations(context).callConnectionFailed)),
+        );
+      }
+    }
+    _voiceWasActive = _voiceCall.active;
+    setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (ModalRoute.isCurrentOf(context) == false && _voiceCall.active) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.isCurrentOf(context) == false) {
+          unawaited(_voiceCall.stop());
+        }
+      });
+    }
+  }
+
+  void _startVoiceCall() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    unawaited(_voiceCall.start(localeId: Localizations.localeOf(context).toLanguageTag()));
+  }
+
+  Widget? _voiceEntry() => _voiceCall.active
+      ? null
+      : VoiceCallEntry(
+          buttonKey: const Key('workspace-voice-call-button'),
+          tooltip: voiceCallLocalizations(context).startCallMode,
+          onPressed: _busy ? null : _startVoiceCall,
+        );
+
+  Widget _voiceBar(double horizontal) => Padding(
+        padding: EdgeInsets.fromLTRB(horizontal, 4, horizontal, 0),
+        child: ManagedConversationCallBar(call: _voiceCall),
+      );
+
+  void _announceDispatchReturns(List<Map<String, dynamic>> messages, Map<String, dynamic> snapshot) {
+    if (!_voiceCall.active || _voiceDispatches.isEmpty) return;
+    final resultsOnly = appSettingsController.settings.callModeResultsOnly;
+    final reported = (snapshot['dispatch_reports'] as List? ?? const [])
+        .whereType<Map>()
+        .where((report) => report['pending'] == false)
+        .map((report) => report['request_id'])
+        .toSet();
+    final tasks = (snapshot['dispatch_tasks'] as List? ?? const []).whereType<Map>();
+    final finalRequests = _voiceDispatches.where((request) {
+      if (!reported.contains(request)) return false;
+      final matching = tasks.where((task) => task['request_id'] == request);
+      return matching.isNotEmpty && matching.every((task) =>
+          const {'awaiting_review', 'blocked', 'cancelled'}.contains(task['status']));
+    }).toSet();
+    final eligible = messages.where((message) {
+      final id = message['id'] as String? ?? '';
+      final request = message['dispatch_request_id'];
+      return id.startsWith('dispatch-return-') && _voiceDispatches.contains(request) &&
+          (!resultsOnly || finalRequests.contains(request)) &&
+          !_spokenVoiceReturns.contains(id);
+    });
+    // In results-only mode the most recent consolidated result covers earlier returns.
+    final latest = {for (final message in eligible) message['dispatch_request_id']: message};
+    for (final message in resultsOnly ? latest.values : eligible) {
+      _spokenVoiceReturns.add(message['id'] as String);
+      unawaited(_voiceCall.announce(callSpokenReply(
+        message['content'] as String? ?? '',
+        fallback: voiceCallLocalizations(context).callDetailsInChat,
+      )));
+    }
+    _voiceDispatches.removeAll(latest.keys.where(finalRequests.contains));
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.hidden || state == AppLifecycleState.paused ||
+        state == AppLifecycleState.detached) {
+      unawaited(_voiceCall.stop());
+    }
+  }
+
   bool _autoAnalysisEnabled =
       appSettingsController.settings.autoTaskAnalysisEnabled;
   late final _composer = widget.composerController ??
       WorkspaceAgentComposerController(widget.client);
   TextEditingController get _input => _composer.text;
   final _scroll = ScrollController();
+  final _filePreviewHost = GlobalKey<SessionFilePreviewHostState>();
   List<Map<String, dynamic>> _messages = [];
   Map<String, dynamic> _snapshot = {};
   final _contextRevision = ValueNotifier<int>(0);
   final _projectTaskPending = <(String, String)>{};
   late String? _projectId = widget.projectId;
+  String? _selectedSessionId;
   bool _busy = true;
   bool _awayFromLatest = false;
+  bool _replyStopped = false;
   late int _connectionRevision;
   late String _conversationId;
   String? _pending;
   List<DomainAttachment> _pendingAttachments = [];
+  _WorkspaceChatSend? _activeSend;
   int _requestGeneration = 0;
+  int _scrollRequest = 0;
   Object? _error;
   Timer? _chatPoll;
   int _chatReadVersion = 0;
@@ -2058,6 +2268,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _scroll.addListener(_onConversationScroll);
     _connectionRevision = widget.client.connectionRevision;
     _conversationId = widget.client.workspaceConversationId;
@@ -2073,7 +2284,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
   Future<void> _initialize() async {
     final revision = _connectionRevision;
     final generation = _requestGeneration;
-    await Future.wait([_load(), _composer.ready]);
+    await Future.wait([_load(jumpToLatest: true), _composer.ready]);
     if (mounted &&
         revision == _connectionRevision &&
         generation == _requestGeneration &&
@@ -2097,6 +2308,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
             _conversationId == widget.client.workspaceConversationId)) {
       return;
     }
+    unawaited(_voiceCall.stop());
     _connectionRevision = widget.client.connectionRevision;
     _conversationId = widget.client.workspaceConversationId;
     _requestGeneration++;
@@ -2104,18 +2316,23 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
     _chatPollRequest = null;
     setState(() {
       _messages = [];
+      _selectedSessionId = null;
       _replaceSnapshot({});
       _projectTaskPending.clear();
+      _activeSend = null;
+      _replyStopped = false;
       _pending = null;
       _pendingAttachments = [];
       _busy = true;
       _error = null;
     });
-    unawaited(_load());
+    unawaited(_load(jumpToLatest: true));
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _voiceCall.dispose();
     _chatPoll?.cancel();
     appSettingsController.removeListener(_analysisSettingChanged);
     widget.client.sessionCacheRevision.removeListener(_connectionChanged);
@@ -2127,7 +2344,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool jumpToLatest = false}) async {
     final generation = _requestGeneration;
     try {
       final data =
@@ -2147,7 +2364,9 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
         setState(() => _busy = false);
       }
     }
-    _scrollToEnd();
+    if (mounted && generation == _requestGeneration) {
+      _scrollToEnd(immediately: jumpToLatest);
+    }
   }
 
   Future<void> _refreshConversation() async {
@@ -2167,13 +2386,14 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
       final messages =
           WorkspaceAgentSnapshot.fromJson(data as Map<String, dynamic>).chat;
       if (jsonEncode(data) == jsonEncode(_snapshot)) return;
-      final followTail = !_scroll.hasClients ||
-          _scroll.position.maxScrollExtent - _scroll.offset < 80;
+      final followTail = _nearLatest;
+      final firstMessages = _messages.isEmpty && messages.isNotEmpty;
       setState(() {
         _messages = messages;
         _replaceSnapshot(data);
       });
-      if (followTail) _scrollToEnd();
+      _announceDispatchReturns(messages, data);
+      if (followTail) _scrollToEnd(immediately: firstMessages);
     } catch (_) {
       // Preserve the conversation and draft; the next poll retries the read.
     } finally {
@@ -2181,13 +2401,61 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
     }
   }
 
-  void _scrollToEnd() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _scroll.hasClients) {
-        _scroll.animateTo(_scroll.position.maxScrollExtent,
-            duration: const Duration(milliseconds: 200), curve: Curves.easeOut);
-      }
+  bool get _nearLatest =>
+      !_scroll.hasClients || _scroll.position.extentAfter < 80;
+
+  void _selectAssistantProject(String value) {
+    unawaited(_voiceCall.stop());
+    setState(() {
+      _requestGeneration++;
+      _projectId = value.isEmpty ? null : value;
+      _selectedSessionId = null;
+      _busy = true;
+      _messages = [];
+      _replaceSnapshot({});
+      _projectTaskPending.clear();
+      _replyStopped = false;
+      _error = null;
     });
+    unawaited(_load());
+  }
+
+  void _onHistoryOpened() {
+    // Switching conversations scrolls after loading. Reselecting the current
+    // one keeps the existing messages and can jump directly to the end.
+    if (!_busy) _scrollToEnd(immediately: true);
+  }
+
+  void _scrollToEnd({bool immediately = false}) {
+    final request = ++_scrollRequest;
+    final generation = _requestGeneration;
+    double? previousTarget;
+    void afterLayout(Duration _) {
+      if (!mounted ||
+          request != _scrollRequest ||
+          generation != _requestGeneration ||
+          !_scroll.hasClients) {
+        return;
+      }
+      final position = _scroll.position;
+      if (position.extentAfter < 0.5) return;
+      if (!immediately) {
+        unawaited(position.animateTo(position.maxScrollExtent,
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOut));
+        return;
+      }
+      if (previousTarget case final target?) {
+        if (position.pixels < target - 0.5) return;
+      }
+      final target = position.maxScrollExtent;
+      previousTarget = target;
+      position.jumpTo(target);
+      // A lazy message list may discover more content when it lays out its tail.
+      WidgetsBinding.instance.addPostFrameCallback(afterLayout);
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback(afterLayout);
   }
 
   void _onConversationScroll() {
@@ -2198,22 +2466,43 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
     }
   }
 
-  Future<void> _send() async {
-    final text = _input.text.trim();
-    if (_busy || !_composer.hasContent || _composer.savingModel) return;
-    final references =
-        _composer.references.map((item) => item.toJson()).toList();
-    final generation = _requestGeneration;
+  Future<void> _send({String? voiceTranscript}) async {
+    if (_busy || _composer.savingModel || _composer.savingAssistantMode) return;
+    final fromCall = voiceTranscript != null;
+    final callGeneration = _voiceGeneration;
+    final resultsOnly = fromCall && appSettingsController.settings.callModeResultsOnly;
+    final text = voiceTranscript ?? _input.text.trim();
+    final selectedSessionId = _selectedSessionId;
+    final references = fromCall
+        ? const <Map<String, dynamic>>[]
+        : _composer.references.map((item) => item.toJson()).toList();
+    final draft = fromCall ? null : _composer.takeDraft();
+    if (!fromCall && draft == null) return;
+    final send = _WorkspaceChatSend(draft);
+    bool isCurrent() => mounted && identical(_activeSend, send);
+    bool canSubmit() => isCurrent() &&
+        (!fromCall || (_voiceCall.active && callGeneration == _voiceGeneration &&
+            ModalRoute.isCurrentOf(context) != false));
     _chatReadVersion++;
     setState(() {
+      _activeSend = send;
+      _replyStopped = false;
       _busy = true;
       _pending = text;
       _error = null;
     });
-    _scrollToEnd();
+    _scrollToEnd(immediately: true);
+    if (resultsOnly) {
+      unawaited(_voiceCall.announce(voiceCallLocalizations(context).callReceived));
+    }
+    List<Map<String, dynamic>>? reply;
+    Object? sendError;
+    var stopped = false;
     try {
       await _composer.ready;
+      if (!canSubmit()) return;
       if (_composer.modelError != null) await _composer.refreshModels();
+      if (!canSubmit()) return;
       if (_composer.modelError case final error?) throw error;
       final configuration = {
         'selection': _composer.selection == null
@@ -2222,12 +2511,21 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
         'agent': _composer.taskAgent,
         'approval_mode': _composer.approvalMode.name,
       };
-      final attachments = await _composer.uploadAttachments();
-      if (!mounted || generation != _requestGeneration) return;
-      setState(() => _pendingAttachments = attachments);
+      final attachments = draft == null ? <DomainAttachment>[] : await _composer.uploadAttachments(draft);
+      if (!canSubmit()) return;
+      if (attachments.isNotEmpty) {
+        final followTail = _nearLatest;
+        setState(() => _pendingAttachments = attachments);
+        if (followTail) _scrollToEnd(immediately: true);
+      }
+      final clientSettings = await WorkspaceAssistantSettings.context(
+          widget.client,
+          includeRemote: true);
+      if (!canSubmit()) return;
       final payload =
-          '$text|${attachments.map((a) => a.id).join(',')}|$_projectId|$_connectionRevision|$_conversationId|${jsonEncode(configuration)}|${jsonEncode(references)}';
-      final requestId = _composer.requestIdFor(payload);
+          '$text|${attachments.map((a) => a.id).join(',')}|$_projectId|$_connectionRevision|$_conversationId|$selectedSessionId|${jsonEncode(configuration)}|${jsonEncode(references)}|${jsonEncode(clientSettings)}';
+      final requestId = draft?.requestIdFor(payload) ?? const Uuid().v4();
+      send.requestId = requestId;
       final data = await widget.client.workspaceAgentRequest(
           action: '/chat',
           method: 'POST',
@@ -2235,29 +2533,101 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
           body: {
             'request_id': requestId,
             'message': text,
+            if (fromCall) 'voice_call': true,
+            'client_settings': clientSettings,
+            if (selectedSessionId != null)
+              'selected_session_id': selectedSessionId,
             'configuration': configuration,
             if (references.isNotEmpty) 'references': references,
             'attachments': attachments.map((a) => a.toJson()).toList()
           });
-      if (!mounted || generation != _requestGeneration) return;
-      setState(() {
-        _messages = (data as List).cast<Map<String, dynamic>>();
-        _composer.clear();
-      });
+      if (data is Map && data['cancelled'] == true) {
+        stopped = true;
+      } else {
+        reply = List<Map<String, dynamic>>.from(data as List);
+        if (isCurrent()) _selectedSessionId = null;
+      }
     } catch (error) {
-      if (mounted && generation == _requestGeneration) {
+      sendError = error;
+    } finally {
+      final maySpeak = fromCall && canSubmit();
+      if (mounted && maySpeak && reply?.isNotEmpty == true) {
+        final last = reply!.last;
+        final request = last['dispatch_request_id'] as String?;
+        if (request != null) _voiceDispatches.add(request);
+        if (request == null || !resultsOnly) {
+          final l10n = voiceCallLocalizations(context);
+          unawaited(_voiceCall.announce(callSpokenReply(
+            last['content'] as String? ?? '',
+            fallback: l10n.callDetailsInChat,
+          )));
+        }
+      }
+      _finishSend(send, reply: reply, error: sendError, stopped: stopped);
+    }
+  }
+
+  void _finishSend(_WorkspaceChatSend send,
+      {List<Map<String, dynamic>>? reply,
+      Object? error,
+      bool stopped = false}) {
+    if (send.draft case final draft?) {
+      _composer.finishDraft(draft, sent: reply != null, stopped: stopped);
+    }
+    if (!mounted || !identical(_activeSend, send)) return;
+    final followTail = _nearLatest;
+    setState(() {
+      if (reply != null) _messages = reply;
+      _activeSend = null;
+      _replyStopped = stopped;
+      _error = error;
+      _busy = false;
+      _pending = null;
+      _pendingAttachments = [];
+    });
+    if (followTail) _scrollToEnd(immediately: true);
+  }
+
+  Future<void> _stopReply() async {
+    final send = _activeSend;
+    if (send == null || send.stopping) return;
+    final id = send.requestId;
+    if (id == null) {
+      _finishSend(send, stopped: true);
+      return;
+    }
+    setState(() {
+      send.stopping = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.client.workspaceAgentRequest(
+          action: '/chat/${Uri.encodeComponent(id)}/cancel',
+          method: 'POST',
+          projectId: _projectId);
+      if (result is Map && result['cancelled'] == true) {
+        _finishSend(send, stopped: true);
+      }
+    } catch (error) {
+      if (mounted && identical(_activeSend, send)) {
         setState(() => _error = error);
       }
     } finally {
-      if (mounted && generation == _requestGeneration) {
-        setState(() {
-          _busy = false;
-          _pending = null;
-          _pendingAttachments = [];
-        });
+      if (mounted && identical(_activeSend, send)) {
+        setState(() => send.stopping = false);
       }
     }
-    _scrollToEnd();
+  }
+
+  Widget _stoppedReplyNotice(double horizontal) {
+    final theme = Theme.of(context);
+    return Padding(
+        padding: EdgeInsets.symmetric(horizontal: horizontal),
+        child: Semantics(
+            liveRegion: true,
+            child: Text(agentText(context, '已停止本次回答', 'Stopped this reply'),
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: AppColors.mutedSoftFor(theme.brightness)))));
   }
 
   Future<void> _apply(Map<String, dynamic> message) async {
@@ -2497,18 +2867,37 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    if (widget.fullPage) {
+      return SessionFilePreviewHost(
+          key: _filePreviewHost,
+          builder: (context, previewOpen) => WorkspacePageNavigation(
+              client: widget.client,
+              projectId: _projectId,
+              activeRoute: AppRouteKind.unknown,
+              child: _buildChat(context, previewOpen)));
+    }
+    return _buildChat(context, false);
+  }
+
+  Widget _buildChat(BuildContext context, bool filePreviewOpen) {
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
+    final composerTheme = Theme.of(context);
+    final theme = widget.fullPage
+        ? WorkspaceAssistantStyle.theme(composerTheme)
+        : composerTheme;
     final colors = theme.colorScheme;
     final brightness = theme.brightness;
     final muted = AppColors.mutedSoftFor(brightness);
     final accent = AppColors.accentBlueFor(brightness);
     final line = AppColors.outlineFor(brightness).withValues(alpha: .6);
     final compact = MediaQuery.sizeOf(context).width < 600;
-    final horizontal = compact ? 16.0 : 28.0;
+    final horizontal =
+        widget.fullPage ? (compact ? 16.0 : 0.0) : (compact ? 16.0 : 28.0);
     final selectedProject =
         widget.projects.where((p) => p.id == _projectId).firstOrNull;
-    final projectContext = _projectContext;
+    final projectContext = widget.fullPage ? null : _projectContext;
     final wideContext = widget.fullPage &&
+        !filePreviewOpen &&
         MediaQuery.sizeOf(context).width >= 1120 &&
         projectContext != null;
     final allProjectsLabel = _autoAnalysisEnabled
@@ -2526,44 +2915,73 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
           width: widget.fullPage ? double.infinity : 800,
           height: widget.fullPage ? availableHeight : 760,
           child: Column(children: [
-            Padding(
-                padding: EdgeInsets.fromLTRB(horizontal, 12, 12, 4),
-                child: Row(children: [
-                  if (widget.fullPage)
-                    IconButton(
-                        key: const Key('main-agent-conversation-back'),
-                        tooltip: agentText(context, '返回', 'Back'),
-                        onPressed: () => Navigator.pop(context),
-                        icon: const Icon(Icons.arrow_back_rounded)),
-                  const _WorkspaceAgentAvatar(size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                      child: Text(
-                          agentText(context, '工作区助手', 'Workspace agent'),
-                          style: theme.textTheme.titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w600))),
-                  WorkspaceConversationActions(
+            if (widget.fullPage && !zenMode)
+              Padding(
+                  padding: EdgeInsets.symmetric(horizontal: horizontal),
+                  child: WorkspaceAssistantPageHeader(
                       client: widget.client,
-                      enabled: !_busy,
+                      projects: widget.projects,
                       projectId: _projectId,
-                      projects: widget.projects),
-                  if (projectContext != null && !wideContext)
-                    IconButton(
-                        key: const Key('workspace-project-context-button'),
-                        tooltip: agentText(context, '项目概览', 'Project overview'),
-                        onPressed: _showProjectContext,
-                        icon: const Icon(Icons.info_outline_rounded, size: 20)),
-                  if (!widget.fullPage)
-                    IconButton(
-                        tooltip: agentText(context, '关闭', 'Close'),
-                        onPressed: () => Navigator.pop(context),
-                        style: IconButton.styleFrom(
-                            foregroundColor: muted,
-                            backgroundColor: Colors.transparent,
-                            side: BorderSide.none),
-                        icon: const Icon(Icons.close_rounded, size: 20)),
-                ])),
-            if (widget.projects.isNotEmpty)
+                      enabled: !_busy,
+                      mobile: compact,
+                      callAction: _voiceEntry(),
+                      onConversationOpened: _onHistoryOpened,
+                      onProjectSelected: _selectAssistantProject))
+            else if (!widget.fullPage)
+              Padding(
+                  padding: EdgeInsets.fromLTRB(horizontal, 12, 12, 4),
+                  child: Row(children: [
+                    if (widget.fullPage)
+                      IconButton(
+                          key: const Key('main-agent-conversation-back'),
+                          tooltip: agentText(context, '返回', 'Back'),
+                          onPressed: () => Navigator.pop(context),
+                          icon: const Icon(Icons.arrow_back_rounded)),
+                    if (widget.fullPage &&
+                        constraints.maxWidth <
+                            AppResponsiveLayout.desktopBreakpoint)
+                      IconButton(
+                          tooltip: MaterialLocalizations.of(context)
+                              .openAppDrawerTooltip,
+                          onPressed: () => Scaffold.of(context).openDrawer(),
+                          icon: const Icon(Icons.menu_rounded))
+                    else
+                      const _WorkspaceAgentAvatar(size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                        child: Text(
+                            agentText(context, '工作区助手', 'Workspace agent'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w600))),
+                    if (_voiceEntry() case final action?) action,
+                    WorkspaceConversationActions(
+                        client: widget.client,
+                        showNewButton: !compact,
+                        enabled: !_busy,
+                        projectId: _projectId,
+                        onConversationOpened: _onHistoryOpened,
+                        projects: widget.projects),
+                    if (projectContext != null && !wideContext)
+                      IconButton(
+                          key: const Key('workspace-project-context-button'),
+                          tooltip:
+                              agentText(context, '项目概览', 'Project overview'),
+                          onPressed: _showProjectContext,
+                          icon:
+                              const Icon(Icons.info_outline_rounded, size: 20)),
+                    if (!widget.fullPage)
+                      IconButton(
+                          tooltip: agentText(context, '关闭', 'Close'),
+                          onPressed: () => Navigator.pop(context),
+                          style: IconButton.styleFrom(
+                              foregroundColor: muted,
+                              backgroundColor: Colors.transparent,
+                              side: BorderSide.none),
+                          icon: const Icon(Icons.close_rounded, size: 20)),
+                  ])),
+            if (widget.projects.isNotEmpty && !widget.fullPage)
               Padding(
                   padding: EdgeInsets.fromLTRB(horizontal, 0, horizontal, 8),
                   child: Align(
@@ -2580,18 +2998,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                               child: Text(p.name,
                                   overflow: TextOverflow.ellipsis)))
                         ],
-                        onSelected: (value) {
-                          setState(() {
-                            _requestGeneration++;
-                            _projectId = value == '' ? null : value;
-                            _busy = true;
-                            _messages = [];
-                            _replaceSnapshot({});
-                            _projectTaskPending.clear();
-                            _error = null;
-                          });
-                          unawaited(_load());
-                        },
+                        onSelected: _selectAssistantProject,
                         child: Padding(
                             padding: const EdgeInsets.symmetric(vertical: 10),
                             child:
@@ -2610,73 +3017,72 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                                   size: 16, color: muted),
                             ])),
                       ))),
-            Divider(height: 1, color: line),
+            if (!widget.fullPage) Divider(height: 1, color: line),
             if (projectContext != null &&
                 !wideContext &&
                 availableHeight >= 560)
               _buildProjectContextSummary(projectContext),
             Expanded(
                 child: _messages.isEmpty && _pending == null && !_busy
-                    ? Center(
-                        child: SingleChildScrollView(
-                            padding: const EdgeInsets.all(24),
-                            child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  const _WorkspaceAgentAvatar(size: 32),
-                                  const SizedBox(height: 20),
-                                  Text(
-                                      agentText(context, '从一个问题开始',
-                                          'Start with a question'),
-                                      style: theme.textTheme.titleLarge
-                                          ?.copyWith(
-                                              fontWeight: FontWeight.w600)),
-                                  const SizedBox(height: 8),
-                                  Text(
-                                      _autoAnalysisEnabled
-                                          ? agentText(
+                    ? widget.fullPage
+                        ? WorkspaceAssistantWelcome(onPrompt: (prompt) {
+                            _input.text = prompt;
+                            unawaited(_send());
+                          })
+                        : Center(
+                            child: SingleChildScrollView(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const _WorkspaceAgentAvatar(size: 32),
+                                      const SizedBox(height: 20),
+                                      Text(
+                                          agentText(context, '从一个问题开始',
+                                              'Start with a question'),
+                                          style: theme.textTheme.titleLarge
+                                              ?.copyWith(
+                                                  fontWeight: FontWeight.w600)),
+                                      const SizedBox(height: 8),
+                                      Text(
+                                          agentText(
                                               context,
-                                              '理清待办、安排工作，或聊聊下一步。',
-                                              'Review your tasks, plan some work, or find your next step.')
-                                          : agentText(
-                                              context,
-                                              '聊聊想法，或继续已有会话中的工作。',
-                                              'Share an idea, or continue work in a conversation.'),
-                                      textAlign: TextAlign.center,
-                                      style: theme.textTheme.bodyMedium
-                                          ?.copyWith(
-                                              color: muted, height: 1.5)),
-                                  const SizedBox(height: 20),
-                                  Wrap(
-                                      spacing: 8,
-                                      runSpacing: 8,
-                                      alignment: WrapAlignment.center,
-                                      children: [
-                                        for (final prompt in [
-                                          if (_autoAnalysisEnabled)
-                                            agentText(context, '哪些任务还没完成？',
-                                                'Which tasks are still unfinished?')
-                                          else
-                                            agentText(context, '我们下一步做什么？',
-                                                'What should we do next?'),
-                                          agentText(context, '当前项目有哪些设置？',
-                                              'What are the current project settings?'),
-                                          if (_autoAnalysisEnabled)
-                                            agentText(context, '把分析范围改为最近 7 天',
-                                                'Change the analysis range to the last 7 days')
-                                        ])
-                                          TextButton(
-                                              style: TextButton.styleFrom(
-                                                  foregroundColor: muted,
-                                                  textStyle: theme
-                                                      .textTheme.bodySmall),
-                                              onPressed: () {
-                                                _input.text = prompt;
-                                                unawaited(_send());
-                                              },
-                                              child: Text(prompt)),
-                                      ]),
-                                ])))
+                                              '讨论项目需求、查找和管理会话，或查看与修改设置。',
+                                              'Discuss project requests, find and manage conversations, or review and change settings.'),
+                                          textAlign: TextAlign.center,
+                                          style: theme.textTheme.bodyMedium
+                                              ?.copyWith(
+                                                  color: muted, height: 1.5)),
+                                      const SizedBox(height: 20),
+                                      Wrap(
+                                          spacing: 8,
+                                          runSpacing: 8,
+                                          alignment: WrapAlignment.center,
+                                          children: [
+                                            for (final prompt in [
+                                              agentText(context, '帮我查找相关会话',
+                                                  'Help me find related conversations'),
+                                              agentText(context, '查看当前设置',
+                                                  'Review current settings'),
+                                              agentText(context, '查看已归档的会话',
+                                                  'Show archived conversations'),
+                                              if (_autoAnalysisEnabled &&
+                                                  !widget.fullPage)
+                                                agentText(context, '哪些任务还没完成？',
+                                                    'Which tasks are still unfinished?'),
+                                            ])
+                                              TextButton(
+                                                  style: TextButton.styleFrom(
+                                                      foregroundColor: muted,
+                                                      textStyle: theme
+                                                          .textTheme.bodySmall),
+                                                  onPressed: () {
+                                                    _input.text = prompt;
+                                                    unawaited(_send());
+                                                  },
+                                                  child: Text(prompt)),
+                                          ]),
+                                    ])))
                     : ListView(
                         key: const Key('agent-chat-messages'),
                         controller: _scroll,
@@ -2698,21 +3104,43 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                               Padding(
                                   padding:
                                       const EdgeInsets.symmetric(vertical: 12),
-                                  child: Row(children: [
-                                    const _WorkspaceAgentAvatar(size: 16),
-                                    const SizedBox(width: 10),
-                                    SizedBox(
-                                        width: 12,
-                                        height: 12,
-                                        child: CircularProgressIndicator(
-                                            color: accent, strokeWidth: 1.5)),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                        agentText(
-                                            context, '正在思考…', 'Thinking…'),
-                                        style: theme.textTheme.bodySmall
-                                            ?.copyWith(color: muted))
-                                  ])),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(children: [
+                                          const _WorkspaceAgentAvatar(size: 16),
+                                          const SizedBox(width: 10),
+                                          SizedBox(
+                                              width: 12,
+                                              height: 12,
+                                              child: CircularProgressIndicator(
+                                                  color: accent,
+                                                  strokeWidth: 1.5)),
+                                          const SizedBox(width: 8),
+                                          Flexible(
+                                              child: Text(
+                                                  agentText(
+                                                      context,
+                                                      widget.fullPage
+                                                          ? '正在检查历史会话并准备答复…'
+                                                          : '正在思考…',
+                                                      widget.fullPage
+                                                          ? 'Checking conversation history and preparing a reply…'
+                                                          : 'Thinking…'),
+                                                  style: theme
+                                                      .textTheme.bodySmall
+                                                      ?.copyWith(
+                                                          color: muted))),
+                                        ]),
+                                        if (widget.fullPage)
+                                          TextButton(
+                                              onPressed: _stopReply,
+                                              child: Text(agentText(
+                                                  context,
+                                                  '返回讨论',
+                                                  'Back to discussion'))),
+                                      ])),
                           ])),
             if (_error != null)
               Padding(
@@ -2722,38 +3150,56 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                       style: TextStyle(color: colors.error),
                       maxLines: 3,
                       overflow: TextOverflow.ellipsis)),
+            if (_replyStopped) _stoppedReplyNotice(compact ? 12 : 20),
+            if (_voiceCall.active) _voiceBar(compact ? 12 : 20),
             Container(
                 margin: EdgeInsets.fromLTRB(
                     compact ? 12 : 20, 12, compact ? 12 : 20, 16),
-                child: WorkspaceAgentComposer(
-                    controller: _composer,
-                    projectId: _projectId,
-                    projects: widget.projects,
-                    maxLines: availableHeight < 600 ? 2 : 4,
-                    enabled: !_busy,
-                    onSend: _send)),
+                child: Theme(
+                    data: composerTheme,
+                    child: WorkspaceAgentComposer(
+                        controller: _composer,
+                        projectId: _projectId,
+                        projects: widget.projects,
+                        onConversationOpened: _onHistoryOpened,
+                        maxLines: availableHeight < 600 ? 2 : 4,
+                        hintText: widget.fullPage
+                            ? agentText(context, '给工作区助手发消息…',
+                                'Message your workspace assistant…')
+                            : null,
+                        mobileHome: compact,
+                        enabled: !_busy,
+                        autofocus: widget.autoSend,
+                        onStopReply: _activeSend == null ? null : _stopReply,
+                        stoppingReply: _activeSend?.stopping ?? false,
+                        callActive: _voiceCall.active,
+                        onSend: _send))),
           ]));
     });
     if (widget.fullPage) {
-      return Scaffold(
-          backgroundColor: AppColors.screenFor(brightness),
-          body: SafeArea(
-              child: Center(
-                  child: ConstrainedBox(
-                      constraints:
-                          BoxConstraints(maxWidth: wideContext ? 1400 : 1040),
-                      child: wideContext
-                          ? Row(
+      return Theme(
+          data: theme,
+          child: ColoredBox(
+              color: AppResponsiveLayout.isDesktopWidth(
+                      MediaQuery.sizeOf(context).width)
+                  ? AppColors.desktopContentFor(brightness)
+                  : WorkspaceAssistantStyle.screen(brightness),
+              child: SafeArea(
+                  child: Center(
+                      child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 780),
+                          child: Row(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                  Expanded(child: conversation),
+                                Expanded(child: conversation),
+                                if (wideContext) ...[
                                   VerticalDivider(width: 1, color: line),
                                   SizedBox(
                                       width: 320,
                                       child: _buildProjectContextPanel(
                                           projectContext)),
-                                ])
-                          : conversation))));
+                                ],
+                              ]))))));
     }
     return Dialog(
         insetPadding: EdgeInsets.all(compact ? 8 : 24),
@@ -2813,10 +3259,12 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(color: muted)),
                 ])),
+            if (_voiceEntry() case final action?) action,
             WorkspaceConversationActions(
                 client: widget.client,
                 enabled: !_busy,
                 projectId: _projectId,
+                onConversationOpened: _onHistoryOpened,
                 projects: widget.projects),
             if (_projectContext != null)
               IconButton(
@@ -2973,6 +3421,8 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                           },
                     child: Text(agentText(context, '重试', 'Retry'))),
               ])),
+        if (_replyStopped) _stoppedReplyNotice(horizontal),
+        if (_voiceCall.active) _voiceBar(horizontal),
         Padding(
           key: const Key('home-agent-composer-surface'),
           padding: EdgeInsets.fromLTRB(horizontal, 12, horizontal, 16),
@@ -2984,9 +3434,15 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                     controller: _composer,
                     projectId: _projectId,
                     projects: widget.projects,
+                    onConversationOpened: _onHistoryOpened,
                     home: true,
+                    mobileHome: compact,
                     maxLines: 3,
                     enabled: !_busy,
+                    autofocus: widget.autoSend,
+                    onStopReply: _activeSend == null ? null : _stopReply,
+                    stoppingReply: _activeSend?.stopping ?? false,
+                    callActive: _voiceCall.active,
                     onSend: _send)),
           ),
         ),
@@ -2997,9 +3453,10 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
   Future<void> _openMarkdownLink(String? href, {File? sourceFile}) async {
     if (href == null || href.trim().isEmpty) return;
     try {
+      final citedPath = CodexFileCitationSyntax.pathFromLink(href);
       var uri = Uri.parse(href);
       if (sourceFile != null) uri = sourceFile.absolute.uri.resolveUri(uri);
-      if (!uri.hasScheme || uri.scheme == 'file') {
+      if (citedPath != null || !uri.hasScheme || uri.scheme == 'file') {
         ProjectSummary? project = widget.projects
                 .where((project) => project.id == _projectId)
                 .firstOrNull ??
@@ -3014,9 +3471,12 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
           }
           uri = Directory(project.rootPath).absolute.uri.resolveUri(uri);
         }
-        final file = uri.scheme == 'file'
-            ? File.fromUri(Uri(scheme: 'file', host: uri.host, path: uri.path))
-            : File(uri.path);
+        final file = citedPath != null
+            ? File(citedPath)
+            : uri.scheme == 'file'
+                ? File.fromUri(
+                    Uri(scheme: 'file', host: uri.host, path: uri.path))
+                : File(uri.path);
         if (project == null) {
           final projects = widget.projects.isNotEmpty
               ? widget.projects
@@ -3029,20 +3489,29 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
           project = matches.firstOrNull;
         }
         if (!mounted) return;
+        final access = SessionFileAccess(
+          file: file,
+          client: widget.client,
+          projectId: project?.id,
+          rootPath: project?.rootPath,
+          absoluteCitation: citedPath != null,
+        );
+        void openLink(String href) =>
+            unawaited(_openMarkdownLink(href, sourceFile: file));
+        if (_filePreviewHost.currentState?.open(
+              access: access,
+              onOpenLink: openLink,
+              followLink: sourceFile != null,
+            ) ==
+            true) {
+          return;
+        }
         await showDialog<void>(
             context: context,
             builder: (_) => SessionFilePreview(
-                access: SessionFileAccess(
-                    file: file,
-                    client: widget.client,
-                    projectId: project?.id,
-                    rootPath: project?.rootPath),
-                onOpenLink: (href) =>
-                    unawaited(_openMarkdownLink(href, sourceFile: file)),
-                sourceBuilder: (context, content) => SelectableText.rich(
-                    MessageCodeSyntaxHighlighter(Theme.of(context))
-                        .format(content),
-                    key: const ValueKey('markdown-file-preview-content'))));
+                  access: access,
+                  onOpenLink: openLink,
+                ));
       } else {
         final error = agentText(context, '无法打开链接', 'Could not open the link');
         if (!await launchUrl(uri)) throw StateError(error);
@@ -3057,15 +3526,90 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
 
   Widget _bubble(Map<String, dynamic> message,
       {Map<String, dynamic>? previous}) {
-    final theme = Theme.of(context);
-    final accent = AppColors.accentBlueFor(theme.brightness);
-    final muted = AppColors.mutedSoftFor(theme.brightness);
+    final theme = widget.fullPage
+        ? WorkspaceAssistantStyle.theme(Theme.of(context))
+        : Theme.of(context);
+    final brightness = theme.brightness;
+    final accent = AppColors.accentBlueFor(brightness);
+    final muted = AppColors.mutedSoftFor(brightness);
     final user = message['role'] == 'user';
+    final messageId = message['id'] as String? ?? 'pending';
+    final content = message['content'] as String? ?? '';
+    final attachments = (message['attachments'] as List? ?? [])
+        .map((a) =>
+            DomainAttachment.fromJson(Map<String, dynamic>.from(a as Map)))
+        .toList();
+    final textColor = widget.fullPage
+        ? WorkspaceAssistantStyle.text(brightness)
+        : user
+            ? AppColors.userMessageOnSurfaceFor(brightness)
+            : AppColors.textFor(brightness);
+    final images = <Widget>[];
+    final files = <Widget>[];
+    for (final attachment in attachments) {
+      if (attachment.kind == 'image' ||
+          attachment.contentType.startsWith('image/')) {
+        images.add(_attachmentImage(attachment,
+            messageId: messageId, user: user, textColor: textColor));
+      } else {
+        files.add(Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.attach_file, size: 18),
+            const SizedBox(width: 6),
+            Flexible(
+              child: Text(attachment.fileName,
+                  maxLines: 2, overflow: TextOverflow.ellipsis),
+            ),
+          ]),
+        ));
+      }
+    }
+    final shrinkToContent = content.isEmpty && images.isNotEmpty;
+    final body = MessageBody(
+      markdownKey: ValueKey('assistant-message-markdown-$messageId'),
+      data: content,
+      textColor: textColor,
+      adaptiveTables: true,
+      onTapLink: (href) => unawaited(_openMarkdownLink(href)),
+      imageCards: images,
+      files: files,
+      shrinkToContent: shrinkToContent,
+      imageAlignment: user ? Alignment.centerRight : Alignment.centerLeft,
+      imageWrapAlignment: user ? WrapAlignment.end : WrapAlignment.start,
+    );
+    if (user) {
+      return UserMessageBubble(
+        key: ValueKey(messageId),
+        messageId: messageId,
+        maxWidth: 560,
+        backgroundColor:
+            widget.fullPage ? WorkspaceAssistantStyle.tint(brightness) : null,
+        padding: widget.fullPage
+            ? const EdgeInsets.symmetric(horizontal: 12, vertical: 10)
+            : null,
+        bottomSpacing: widget.fullPage ? 22 : null,
+        radius: widget.fullPage ? 12 : null,
+        shrinkToContent: shrinkToContent,
+        body: (message['presentation'] as Map?)?['voice_transcript'] == true
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    agentText(context, '语音转写', 'Voice transcript'),
+                    style: theme.textTheme.labelSmall?.copyWith(color: accent),
+                  ),
+                  body,
+                ],
+              )
+            : body,
+      );
+    }
+
     final requestId = message['dispatch_request_id'] as String?;
-    final returned =
-        (message['id'] as String? ?? '').startsWith('dispatch-return-');
-    final continuation = !user &&
-        previous?['role'] == 'assistant' &&
+    final returned = messageId.startsWith('dispatch-return-');
+    final continuation = previous?['role'] == 'assistant' &&
         requestId != null &&
         previous?['dispatch_request_id'] == requestId;
     final origin = returned && !continuation
@@ -3075,8 +3619,7 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
                 entry['dispatch_request_id'] == requestId)
             .firstOrNull
         : null;
-    final progressAnchor = !user &&
-        requestId != null &&
+    final progressAnchor = requestId != null &&
         identical(
             _messages
                 .where((entry) =>
@@ -3086,136 +3629,250 @@ class _WorkspaceAgentChatState extends State<WorkspaceAgentChat> {
             message);
     final proposal = message['proposal'] as Map<String, dynamic>?;
     final taskAction = message['task_action'] as Map<String, dynamic>?;
-    final attachments = (message['attachments'] as List? ?? [])
-        .map((a) =>
-            DomainAttachment.fromJson(Map<String, dynamic>.from(a as Map)))
-        .toList();
-    return Align(
-        alignment: user ? Alignment.centerRight : Alignment.centerLeft,
-        child: Container(
-          constraints: BoxConstraints(maxWidth: user ? 560 : 700),
-          margin: const EdgeInsets.only(bottom: 24),
-          padding: user
-              ? const EdgeInsets.symmetric(horizontal: 16, vertical: 12)
-              : EdgeInsets.zero,
-          decoration: BoxDecoration(
-              color: user
-                  ? Color.alphaBlend(accent.withValues(alpha: .08),
-                      AppColors.panelDeepFor(theme.brightness))
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(14)),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (!user && !continuation) ...[
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                const _WorkspaceAgentAvatar(size: 14),
-                const SizedBox(width: 8),
-                Flexible(
-                    child: Text(agentText(context, '工作区助手', 'Workspace agent'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: muted))),
-              ]),
-              const SizedBox(height: 8),
+    return AssistantMessageBubble(
+      key: ValueKey(messageId),
+      messageId: messageId,
+      maxWidth: widget.fullPage ? 770 : 700,
+      padding: widget.fullPage ? EdgeInsets.zero : null,
+      reserveCopySpace: !widget.fullPage,
+      markdown: content,
+      body: body,
+      header: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!continuation) ...[
+          Row(mainAxisSize: MainAxisSize.min, children: [
+            if (!widget.fullPage) ...[
+              const _WorkspaceAgentAvatar(size: 14),
+              const SizedBox(width: 8)
             ],
-            if (origin != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                    agentText(context, '关于：', 'Re: ') +
-                        (origin['content'] as String? ?? ''),
-                    maxLines: 2,
+            Flexible(
+                child: Text(agentText(context, '工作区助手', 'Workspace agent'),
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(color: muted)),
-              ),
-            if ((message['content'] as String? ?? '').isNotEmpty)
-              MessageMarkdown(
-                  key: ValueKey(
-                      'assistant-message-markdown-${message['id'] ?? 'pending'}'),
-                  data: message['content'] as String? ?? '',
-                  theme: theme,
-                  textColor: theme.colorScheme.onSurface,
-                  adaptiveTables: true,
-                  onTapLink: (href) => unawaited(_openMarkdownLink(href))),
-            if (progressAnchor)
-              WorkspaceDispatchPanel(
-                key: ValueKey('conversation-progress-$requestId'),
-                client: widget.client,
-                projectId: _projectId,
-                projects: widget.projects,
-                compact: true,
-                showSessionsOnly: !_autoAnalysisEnabled,
-                requestId: requestId,
-                snapshot: _snapshot,
-                onRefresh: _refreshConversation,
-              ),
-            for (final attachment in attachments)
-              Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(
-                        attachment.kind == 'image'
-                            ? Icons.image_outlined
-                            : Icons.attach_file,
-                        size: 18),
-                    const SizedBox(width: 6),
-                    Flexible(
-                        child: Text(attachment.fileName,
-                            maxLines: 2, overflow: TextOverflow.ellipsis)),
-                  ])),
-            if (taskAction?['id'] case final String id) ...[
-              const SizedBox(height: 10),
-              TextButton.icon(
-                  style: TextButton.styleFrom(foregroundColor: accent),
-                  onPressed: _busy || taskAction?['undone'] == true
-                      ? null
-                      : () => _undoTaskAction(id),
-                  icon: Icon(
-                      taskAction?['undone'] == true ? Icons.check : Icons.undo,
-                      size: 17),
-                  label: Text(taskAction?['undone'] == true
-                      ? agentText(context, '任务修改已撤销', 'Task change undone')
-                      : agentText(context, '撤销任务修改', 'Undo task change'))),
-            ],
-            if (proposal != null) ...[
-              const SizedBox(height: 14),
-              const Divider(),
-              Text(agentText(context, '设置修改预览', 'Settings change preview'),
-                  style: const TextStyle(fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              if (proposal['analysis_scope']
-                  case final Map<String, dynamic> scope) ...[
-                Text(agentText(context, '最近天数：', 'Recent days: ') +
-                    scope['recent_days'].toString()),
-                Text(agentText(context, '最多会话：', 'Maximum conversations: ') +
-                    scope['max_sessions'].toString()),
-                Text(agentText(
-                        context, '包含未参与会话：', 'Include other conversations: ') +
-                    (scope['include_other_sessions'] == true
-                        ? agentText(context, '是', 'Yes')
-                        : agentText(context, '否', 'No'))),
-              ],
-              if (proposal['project_approval_prompt'] != null)
-                SelectableText(agentText(
-                        context, '项目审批说明：', 'Project approval instructions: ') +
-                    proposal['project_approval_prompt'].toString()),
-              const SizedBox(height: 10),
-              FilledButton.tonalIcon(
-                  style: FilledButton.styleFrom(
-                      backgroundColor: accent.withValues(alpha: .10),
-                      foregroundColor: accent),
-                  onPressed: _busy || message['applied'] == true
-                      ? null
-                      : () => _apply(message),
-                  icon: Icon(
-                      message['applied'] == true ? Icons.check : Icons.tune,
-                      size: 17),
-                  label: Text(message['applied'] == true
-                      ? agentText(context, '已应用', 'Applied')
-                      : agentText(context, '应用修改', 'Apply change'))),
-            ],
+                    style: widget.fullPage
+                        ? TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            color: WorkspaceAssistantStyle.accent(brightness))
+                        : theme.textTheme.labelSmall?.copyWith(color: muted))),
           ]),
-        ));
+          SizedBox(height: widget.fullPage ? 12 : 8),
+        ],
+        if (origin != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+                agentText(context, '关于：', 'Re: ') +
+                    (origin['content'] as String? ?? ''),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: muted)),
+          ),
+      ]),
+      footer: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (message['presentation']
+            case final Map<String, dynamic> presentation)
+          WorkspaceAssistantContextCard(
+              client: widget.client,
+              data: presentation,
+              enabled: !_busy,
+              onOpen: _openProjectSession,
+              onChoose: (text, projectId, sessionId) async {
+                if (projectId != null) {
+                  setState(() {
+                    _projectId = projectId;
+                    _selectedSessionId = sessionId;
+                  });
+                }
+                _input.text = text;
+                await _send();
+              }),
+        if (message['managed_settings']
+            case final Map<String, dynamic> settings)
+          WorkspaceAssistantSettingsCard(
+            key: ValueKey('assistant-settings-$messageId'),
+            client: widget.client,
+            messageId: messageId,
+            proposal: settings,
+            projectId: _projectId,
+            enabled: !_busy,
+            onRefresh: _refreshConversation,
+            onViewSettings: () async {
+              final items = (settings['changes'] as List)
+                  .whereType<Map>()
+                  .map((item) => '${item['label']}（${item['scope']}）')
+                  .join('、');
+              _input.text = agentText(context, '请只查询以下设置的当前值和生效范围，不修改：$items',
+                  'Show the current values and scopes without changes: $items');
+              await _send();
+            },
+          ),
+        if (message['session_operation']
+            case final Map<String, dynamic> operation)
+          WorkspaceAssistantSessionAction(
+            key: ValueKey('assistant-operation-$messageId'),
+            client: widget.client,
+            messageId: messageId,
+            proposal: operation,
+            enabled: !_busy,
+            onOpenSession: _openProjectSession,
+            onRefresh: _refreshConversation,
+          ),
+        if (message['discussion'] case final Map<String, dynamic> discussion)
+          WorkspaceAssistantDiscussion(
+            key: ValueKey('assistant-discussion-$messageId'),
+            client: widget.client,
+            messageId: messageId,
+            discussion: discussion,
+            enabled: !_busy,
+            onOpenSession: _openProjectSession,
+            onRefresh: _refreshConversation,
+          ),
+        if (progressAnchor)
+          WorkspaceDispatchPanel(
+            key: ValueKey('conversation-progress-$requestId'),
+            client: widget.client,
+            projectId: _projectId,
+            projects: widget.projects,
+            showSessionsOnly: !widget.fullPage && !_autoAnalysisEnabled,
+            requestId: requestId,
+            snapshot: _snapshot,
+            onRefresh: _refreshConversation,
+          ),
+        if (!widget.fullPage && taskAction?['id'] is String) ...[
+          const SizedBox(height: 10),
+          TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: accent),
+              onPressed: _busy || taskAction?['undone'] == true
+                  ? null
+                  : () => _undoTaskAction(taskAction!['id'] as String),
+              icon: Icon(
+                  taskAction?['undone'] == true ? Icons.check : Icons.undo,
+                  size: 17),
+              label: Text(taskAction?['undone'] == true
+                  ? agentText(context, '任务修改已撤销', 'Task change undone')
+                  : agentText(context, '撤销任务修改', 'Undo task change'))),
+        ],
+        if (proposal != null) ...[
+          const SizedBox(height: 14),
+          const Divider(),
+          Text(agentText(context, '设置修改预览', 'Settings change preview'),
+              style: const TextStyle(fontWeight: FontWeight.w700)),
+          const SizedBox(height: 8),
+          if (proposal['analysis_scope']
+              case final Map<String, dynamic> scope) ...[
+            Text(agentText(context, '最近天数：', 'Recent days: ') +
+                scope['recent_days'].toString()),
+            Text(agentText(context, '最多会话：', 'Maximum conversations: ') +
+                scope['max_sessions'].toString()),
+            Text(agentText(
+                    context, '包含未参与会话：', 'Include other conversations: ') +
+                (scope['include_other_sessions'] == true
+                    ? agentText(context, '是', 'Yes')
+                    : agentText(context, '否', 'No'))),
+          ],
+          if (proposal['project_approval_prompt'] != null)
+            SelectableText(agentText(
+                    context, '项目审批说明：', 'Project approval instructions: ') +
+                proposal['project_approval_prompt'].toString()),
+          const SizedBox(height: 10),
+          FilledButton.tonalIcon(
+              style: FilledButton.styleFrom(
+                  backgroundColor: accent.withValues(alpha: .10),
+                  foregroundColor: accent),
+              onPressed: _busy || message['applied'] == true
+                  ? null
+                  : () => _apply(message),
+              icon: Icon(message['applied'] == true ? Icons.check : Icons.tune,
+                  size: 17),
+              label: Text(message['applied'] == true
+                  ? agentText(context, '已应用', 'Applied')
+                  : agentText(context, '应用修改', 'Apply change'))),
+        ],
+      ]),
+    );
+  }
+
+  Widget _attachmentImage(
+    DomainAttachment attachment, {
+    required String messageId,
+    required bool user,
+    required Color textColor,
+  }) {
+    final brightness = Theme.of(context).brightness;
+    final key =
+        '${user ? 'user' : 'assistant'}-image-card-$messageId-${attachment.id}';
+    const failed = Center(child: Icon(Icons.broken_image_outlined, size: 20));
+    return Tooltip(
+      message: attachment.fileName,
+      child: MessageMediaCard(
+        key: ValueKey((widget.client, widget.client.connectionRevision, key)),
+        cardKey: ValueKey(key),
+        backgroundColor: user
+            ? textColor.withValues(alpha: 0.10)
+            : AppColors.surfaceFor(brightness),
+        borderColor: user
+            ? textColor.withValues(alpha: 0.26)
+            : AppColors.outlineStrongFor(brightness),
+        thumbnailBackgroundColor: textColor.withValues(alpha: 0.12),
+        load: () => widget.client.readUpload(attachment.id),
+        buildThumbnail: (file, _) => file == null
+            ? failed
+            : Image.memory(file.bytes,
+                fit: BoxFit.cover,
+                semanticLabel: attachment.fileName,
+                errorBuilder: (_, __, ___) => failed),
+        errorThumbnail: failed,
+        onOpen: (file) {
+          if (file != null) unawaited(_previewAttachment(attachment, file));
+        },
+      ),
+    );
+  }
+
+  Future<void> _previewAttachment(
+      DomainAttachment attachment, Future<BridgeFileResponse> file) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) {
+        final unavailable =
+            Text(agentText(context, '无法加载图片', 'Could not load image'));
+        return Dialog(
+          child: SizedBox(
+            width: 720,
+            height: 540,
+            child: Column(children: [
+              ListTile(
+                title: Text(attachment.fileName),
+                trailing: IconButton(
+                  tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
+                  icon: const Icon(Icons.close),
+                  onPressed: Navigator.of(context).pop,
+                ),
+              ),
+              Expanded(
+                child: FutureBuilder<BridgeFileResponse>(
+                  future: file,
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const Center(child: CircularProgressIndicator());
+                    }
+                    final loaded = snapshot.data;
+                    if (loaded == null) return Center(child: unavailable);
+                    return InteractiveViewer(
+                      child: Center(
+                        child: Image.memory(loaded.bytes,
+                            fit: BoxFit.contain,
+                            semanticLabel: attachment.fileName,
+                            errorBuilder: (_, __, ___) => unavailable),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
   }
 }

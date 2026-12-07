@@ -1,21 +1,28 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../widgets/app_logo.dart';
 import '../widgets/app_snack_bar.dart';
 import '../app_routes.dart';
 import '../bridge_client.dart';
 import '../l10n/app_locale.dart';
+import '../message_file_citation.dart';
 import '../models.dart';
 
 import '../responsive/app_responsive_layout.dart';
 import '../services/local_bridge_setup.dart';
+import '../services/local_desktop_access.dart';
 import '../settings/app_settings.dart';
+import '../settings/app_settings_store.dart';
+import '../widgets/home_session_filters.dart';
 import '../shortcuts/desktop_shortcut.dart';
+import '../shortcuts/desktop_search_dialog.dart';
+import '../utils/task_search.dart';
 import '../shortcuts/desktop_shortcut_scope.dart';
 import '../shortcuts/shortcut_keycaps.dart';
 import '../theme/app_colors.dart';
@@ -23,15 +30,21 @@ import '../theme/app_spacing.dart';
 import '../theme/app_theme.dart';
 import '../widgets/project_avatar.dart';
 import '../widgets/app_back_header.dart';
+import '../widgets/app_page_header.dart';
 import '../widgets/app_card.dart';
 import '../widgets/app_navigation_scaffold.dart';
 import '../widgets/app_skeleton.dart';
 import '../widgets/copyable_message.dart';
 import '../widgets/new_session_flow.dart';
+import '../widgets/first_work_composer.dart';
 import '../widgets/local_bridge_setup_card.dart';
-import '../widgets/session_cache_scope.dart';
+import '../widgets/session_status_bar.dart';
+import '../widgets/project_runtime_status_strip.dart';
 import '../widgets/workspace_agent_panel.dart';
+import '../widgets/workspace_agent_composer.dart';
+import '../workspace_agent_models.dart';
 import 'project_detail_screen.dart';
+import 'project_runtime_screen.dart';
 import 'settings_screen.dart';
 import 'bridge_setup_agent_screen.dart';
 
@@ -41,7 +54,9 @@ const _bridgeRepositoryUrl =
 enum _HomeSurfaceState { connect, waitingApproval, dashboard }
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key, this.client, this.now, this.localBridgeSetup});
+  const HomeScreen({super.key, this.client, this.now, this.localBridgeSetup, this.history = false, this.filterStore});
+  final bool history;
+  final AppSettingsStore? filterStore;
 
   final BridgeClient? client;
   final DateTime Function()? now;
@@ -56,6 +71,31 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   static const _progressMinHeight = AppSpacing.textStack + AppSpacing.hairline;
   static const _resumeRefreshThrottle = Duration(seconds: 15);
   static const _searchDebounceDuration = Duration(milliseconds: 300);
+
+  WorkspaceAgentComposerController? _assistantDraft;
+  Map<String, WorkspaceTask> _progress = {};
+  bool _openingAssistant = false;
+
+  Future<void> _openAssistant({required bool send}) async {
+    final draft = _assistantDraft;
+    if (draft == null || _openingAssistant || (send && !draft.hasContent)) {
+      return;
+    }
+    setState(() => _openingAssistant = true);
+    try {
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+        settings: const RouteSettings(name: '/workspace-agent'),
+        builder: (_) => WorkspaceAgentChat(
+            client: _client,
+            projects: _projects ?? const [],
+            composerController: draft,
+            autoSend: send,
+            fullPage: true),
+      ));
+    } finally {
+      if (mounted) setState(() => _openingAssistant = false);
+    }
+  }
 
   final _bridgeUrlController = TextEditingController();
   final _searchController = TextEditingController();
@@ -76,8 +116,39 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _isSavingBridgeConfig = false;
   String? _authRequestId;
   String _searchQuery = '';
-  bool _showHistory = false;
-  bool _savingHomeDisplay = false;
+  bool get _showHistory => widget.history;
+  HomeFilter _filter = allHomeSessions;
+  bool _filterEdited = false;
+  static Future<void>? _filterWrite;
+  late final _filterStore = widget.filterStore ?? createAppSettingsStore(name: 'omni-code-home-filters');
+
+  Future<void> _readFilter() async {
+    try {
+      await _filterWrite;
+      final json = await _filterStore.read();
+      if (json == null || !mounted || _filterEdited) return;
+      final saved = jsonDecode(json) as Map<String,dynamic>;
+      setState(() => _filter = (project: saved['project'] as String? ?? '', appOnly: saved['appOnly'] == true));
+    } catch (error) { debugPrint('Could not read home filters: $error'); }
+  }
+
+  void _setFilter(HomeFilter value) {
+    _filterEdited = true;
+    setState(() { _filter = value; _visibleRecentCount = _recentPageSize; });
+    final store = _filterStore;
+    final write = (_filterWrite ?? Future<void>.value()).then((_) => store.write(jsonEncode({'project':value.project,'appOnly':value.appOnly}))).catchError((Object error){
+      if(mounted) ScaffoldMessenger.of(context).showSnackBar(AppSnackBar(isError:true,content:Text(agentText(context,'未能保存筛选偏好','Could not save filter preferences'))));
+    });
+    _filterWrite = write;
+    unawaited(write.whenComplete(() { if (identical(_filterWrite, write)) _filterWrite = null; }));
+  }
+
+  Future<void> _openFilter() async {
+    final value = await showModalBottomSheet<HomeFilter>(context: context,isScrollControlled:true,showDragHandle:true,
+      builder: (_) => MobileHomeFilterSheet(projects:_projects ?? const [],value:_filter));
+    if(mounted && value != null) _setFilter(value);
+  }
+
   int _visibleRecentCount = _recentPageSize;
   Timer? _authPollTimer;
   Timer? _searchDebounceTimer;
@@ -101,6 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    if (!_showHistory) unawaited(_readFilter());
     WidgetsBinding.instance.addObserver(this);
     appSettingsController.addListener(_onAppSettingsChanged);
     _bridgeUrlController.text = appSettingsController.settings.bridgeUrl;
@@ -115,6 +187,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     appSettingsController.removeListener(_onAppSettingsChanged);
     _authPollTimer?.cancel();
     _searchDebounceTimer?.cancel();
+    _assistantDraft?.dispose();
     _bridgeUrlController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -129,75 +202,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _bridgeUrlController.text = bridgeUrl;
     }
     setState(() {});
-  }
-
-  Future<void> _configureHomeDisplay() async {
-    if (_savingHomeDisplay) return;
-    final current = appSettingsController.settings;
-    var mainAgent = current.homeShowMainAgent;
-    var recentSessions = current.homeShowRecentSessions;
-    var recentTasks = current.homeShowRecentTasks;
-    final save = await showDialog<bool>(
-        context: context,
-        builder: (context) => StatefulBuilder(
-            builder: (context, update) => AlertDialog(
-                  title: Text(agentText(context, '首页显示设置', 'Home display')),
-                  content: SizedBox(
-                      width: 380,
-                      child: SingleChildScrollView(
-                          child:
-                              Column(mainAxisSize: MainAxisSize.min, children: [
-                        SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            key: const Key('home-show-main-agent'),
-                            title: Text(agentText(
-                                context, '助手对话', 'Assistant conversation')),
-                            value: mainAgent,
-                            onChanged: (value) =>
-                                update(() => mainAgent = value)),
-                        SwitchListTile(
-                            contentPadding: EdgeInsets.zero,
-                            key: const Key('home-show-recent-sessions'),
-                            title: Text(context.l10n.recentSessionsTitle),
-                            value: recentSessions,
-                            onChanged: (value) =>
-                                update(() => recentSessions = value)),
-                        if (current.autoTaskAnalysisEnabled)
-                          SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              key: const Key('home-show-recent-tasks'),
-                              title: Text(agentText(context, '任务', 'Tasks')),
-                              value: recentTasks,
-                              onChanged: (value) =>
-                                  update(() => recentTasks = value)),
-                      ]))),
-                  actions: [
-                    TextButton(
-                        onPressed: () => Navigator.pop(context, false),
-                        child: Text(agentText(context, '取消', 'Cancel'))),
-                    FilledButton(
-                        key: const Key('home-display-save'),
-                        onPressed: () => Navigator.pop(context, true),
-                        child: Text(agentText(context, '保存', 'Save'))),
-                  ],
-                )));
-    if (save != true || !mounted) return;
-    setState(() => _savingHomeDisplay = true);
-    try {
-      await appSettingsController.save(appSettingsController.settings.copyWith(
-          homeShowMainAgent: mainAgent,
-          homeShowRecentSessions: recentSessions,
-          homeShowRecentTasks: recentTasks));
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(AppSnackBar(
-            isError: true,
-            content: Text(agentText(context, '显示设置保存失败，请重试。',
-                'Could not save display settings. Please retry.'))));
-      }
-    } finally {
-      if (mounted) setState(() => _savingHomeDisplay = false);
-    }
   }
 
   void _scheduleSearchQueryUpdate(String value) {
@@ -286,6 +290,33 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       }
     }
 
+    Future<void> readProgress(List<SessionSummary> sessions) async {
+      if (!appSettingsController.settings.autoTaskAnalysisEnabled) return;
+      try {
+        final raw = await client.workspaceAgentRequest();
+        final tasks =
+            WorkspaceAgentSnapshot.fromJson(raw as Map<String, dynamic>).tasks;
+        final progress = <String, WorkspaceTask>{};
+        final byId = {for (final session in sessions) session.id: session};
+        for (final task in tasks) {
+          final session = byId[task.sessionId];
+          if (session == null ||
+              task.projectId != session.projectId ||
+              task.archived ||
+              task.title.trim().isEmpty) {
+            continue;
+          }
+          final previous = progress[task.sessionId];
+          if (previous == null || _compareHomeTasks(task, previous) > 0) {
+            progress[task.sessionId] = task;
+          }
+        }
+        if (current()) setState(() => _progress = progress);
+      } catch (_) {
+        if (current()) setState(() => _progress = {});
+      }
+    }
+
     Future<void> loadSessions() async {
       try {
         final sessions = await client.listDomainSessions(
@@ -296,6 +327,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           _visibleRecentCount = _resolvedVisibleRecentCount(sessions.length);
           connected();
         });
+        if (sessions.isNotEmpty) unawaited(readProgress(sessions));
       } on ClientUnauthorizedException {
         if (current()) await unauthorized();
       } catch (error) {
@@ -429,6 +461,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Future<void> _registerClientAuthRequest() async {
     try {
+      final origin = _client.baseUrl;
+      if (!appSettingsController.settings.relay.enabled && isLocalDesktopOrigin(origin)) {
+        await _client.verifyLocalDesktopAccess(origin);
+        if (!mounted || origin != _client.baseUrl || appSettingsController.settings.relay.enabled) return;
+        await _applyLocalBridgeConnection(LocalBridgeSetupResult(url: origin, token: localDesktopMarker));
+        return;
+      }
       final authRequest = await _client.registerClient();
       if (!mounted) {
         return;
@@ -568,6 +607,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       await appSettingsController.save(
         appSettingsController.settings.copyWith(
           bridgeUrl: nextBridgeUrl,
+          bridgeToken: '',
+          pendingClientAuthRequestId: '',
         ),
       );
       if (!mounted) {
@@ -621,6 +662,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _reloadAfterAccountConnectionChanged() async {
+    _authPollTimer?.cancel();
+    _authPollTimer = null;
+    setState(() {
+      _projects = null;
+      _recentSessions = null;
+      _progress = {};
+      _needsAuthorization = false;
+      _isWaitingAuth = false;
+      _authRequestId = null;
+    });
+    await _loadHomeData(forceRefresh: true);
+  }
+
   void _showBridgeConnectionState() {
     if (appSettingsController.settings.relay.enabled) {
       _authPollTimer?.cancel();
@@ -639,18 +694,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     _authPollTimer?.cancel();
     _authPollTimer = null;
+    final pending = appSettingsController.settings.pendingClientAuthRequestId;
     setState(() {
       _bridgeUrlController.text =
           appSettingsController.settings.bridgeUrl.trim();
       _projectsError = null;
       _recentSessionsError = null;
       _authError = null;
-      _needsAuthorization = true;
-      _isWaitingAuth = false;
-      _authRequestId = null;
+      _needsAuthorization = pending.isEmpty;
+      _isWaitingAuth = pending.isNotEmpty;
+      _authRequestId = pending.isEmpty ? null : pending;
       _isLoading = false;
       _isRefreshing = false;
     });
+    if (pending.isNotEmpty) _startAuthPolling();
   }
 
   void _syncBridgeUrlController() {
@@ -763,46 +820,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     unawaited(_loadHomeData(forceRefresh: true));
   }
 
-  Future<void> _newSession() async {
+  Future<void> _searchWorkspace() async {
+    final result = await showDialog<Object>(
+      context: context,
+      builder: (_) => DesktopSearchDialog(client: _client, compact: true),
+    );
+    if (!mounted) return;
+    if (result is ProjectSummary) {
+      _openProjectFromHome(context, result);
+    } else if (result is SessionSummary) {
+      await _openSession(result);
+    } else if (result is WorkspaceTask) {
+      await openTaskSearchResult(context, _client, result);
+    }
+  }
+
+  Future<void> _newSession([String? projectId]) async {
     await startNewSessionFlow(
       context,
       client: _client,
+      projectId: projectId ?? (_projects?.length == 1 ? _projects!.single.id : null),
       initialProjects: _projects,
       onSessionClosed: () => _loadHomeData(forceRefresh: true),
     );
   }
 
-  Future<void> _newSessionForProject(ProjectSummary project) async {
-    await startNewSessionFlow(
-      context,
-      client: _client,
-      initialProject: project,
-      onSessionClosed: () => _loadHomeData(forceRefresh: true),
-    );
-  }
+  Widget _firstWork(ValueChanged<SessionSummary> accepted) =>
+      FirstWorkComposer(
+          client: _client,
+          projects: _projects ?? const [],
+          onAccepted: accepted,
+          onProjectAdded: (project) =>
+              setState(() => _projects = [...?_projects, project]));
 
-  Future<void> _newSessionForSession(SessionSummary session) async {
-    await startNewSessionFlow(
-      context,
-      client: _client,
-      initialProjects: _projects,
-      initialProject: _projectForSession(session),
-      onSessionClosed: () => _loadHomeData(forceRefresh: true),
-    );
-  }
+  Future<void> _newSessionForProject(ProjectSummary project) =>
+      _newSession(project.id);
 
-  ProjectSummary? _projectForSession(SessionSummary session) {
-    final cached = _client.peekProject(session.projectId);
-    if (cached != null) {
-      return cached;
-    }
-    for (final project in _projects ?? const <ProjectSummary>[]) {
-      if (project.id == session.projectId) {
-        return project;
-      }
-    }
-    return null;
-  }
+  Future<void> _newSessionForSession(SessionSummary session) =>
+      _newSession(session.projectId);
 
   Future<void> _toggleDesktopSidebarCollapsed() async {
     await toggleDesktopNavigationCollapsed();
@@ -824,16 +879,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    SessionCacheScope.watch(context);
     final brightness = Theme.of(context).brightness;
     final desktopSidebarCollapsed =
         appSettingsController.settings.desktopNavigationCollapsed;
     return AppNavigationScaffold(
+      client: _client,
       activeRoute: AppRouteKind.home,
       backgroundColor: _HomeStyle.canvas(brightness),
-      recentProjects: _client.peekProjects() ?? const <ProjectSummary>[],
-      recentSessions: _client.peekRecentSessions() ?? const <SessionSummary>[],
-      onNavigateHome: () {},
+      onNavigateHome: () { if (_showHistory) Navigator.of(context).maybePop(); },
       onNavigateProjects: _openProjects,
       onNavigateSettings: _openSettings,
       onNewSession: _newSession,
@@ -842,29 +895,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       agentLabelFor: _client.agentLabelFor,
       desktopBreakpoint: AppResponsiveLayout.desktopBreakpoint,
       desktopSidebarWidth: AppResponsiveLayout.desktopSidebarWidth,
-      desktopSidebarCollapsedWidth:
-          AppResponsiveLayout.desktopSidebarCollapsedWidth,
+      desktopSidebarCollapsedWidth: AppResponsiveLayout.desktopSidebarCollapsedWidth,
       desktopSidebarCollapsed: desktopSidebarCollapsed,
       onToggleDesktopSidebar: _toggleDesktopSidebarCollapsed,
-      showDesktopSidebar: _surfaceState == _HomeSurfaceState.dashboard,
-      bodyBuilder: (context, useDesktopSidebar, constraints) => DecoratedBox(
-        decoration: BoxDecoration(
-          color: _HomeStyle.canvas(brightness),
-        ),
-        child: switch (_surfaceState) {
-          _HomeSurfaceState.connect => _buildConnectState(),
-          _HomeSurfaceState.waitingApproval => _buildWaitingApprovalState(),
-          _HomeSurfaceState.dashboard => Theme(
-              data: Theme.of(context).copyWith(
-                  iconButtonTheme: IconButtonThemeData(
-                      style: IconButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          side: BorderSide.none,
-                          minimumSize: const Size(44, 44)))),
-              child: _buildDashboardState(useDesktopSidebar: useDesktopSidebar),
+      onAccountConnectionChanged: _reloadAfterAccountConnectionChanged,
+      bodyBuilder: (context, useDesktopSidebar, constraints) {
+        final content = switch (_surfaceState) {
+          _HomeSurfaceState.connect => _buildConnectState(useDesktopSidebar),
+          _HomeSurfaceState.waitingApproval =>
+            _buildWaitingApprovalState(useDesktopSidebar),
+          _HomeSurfaceState.dashboard => ListenableBuilder(
+              listenable: _client.sessionCacheRevision,
+              builder: (context, _) => Theme(
+                data: Theme.of(context).copyWith(
+                    iconButtonTheme: IconButtonThemeData(
+                        style: IconButton.styleFrom(
+                            backgroundColor: Colors.transparent,
+                            side: BorderSide.none,
+                            minimumSize: const Size(44, 44)))),
+                child: DesktopRouteShortcuts(
+                    actions: {DesktopShortcutAction.newSession: _newSession},
+                    child: _buildDashboardState(
+                        useDesktopSidebar: useDesktopSidebar)),
+              ),
             ),
-        },
-      ),
+        };
+        if (AppResponsiveLayout.isDesktopWidth(constraints.maxWidth)) {
+          return content;
+        }
+        return Material(
+          color: brightness == Brightness.light &&
+                  _surfaceState == _HomeSurfaceState.dashboard
+              ? Colors.white
+              : _HomeStyle.canvas(brightness),
+          child: content,
+        );
+      },
     );
   }
 
@@ -960,11 +1026,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ...visibleSessions.map(
           (session) {
             final forkSource = _forkSourceLabel(session, sessions);
+            final preview = session.lastMessagePreview;
             return Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.compact),
               child: _RecentSessionCard(
                 title: session.title,
-                preview: session.lastMessagePreview,
+                preview: preview == null
+                    ? null
+                    : CodexFileCitationSyntax.plainText(preview),
                 metadata: _sessionMetadataLabel(session),
                 forkSource: forkSource == null
                     ? null
@@ -1003,22 +1072,49 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildConnectState() {
+  Widget _connectionHeader(String title, String subtitle, bool desktop) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(child: _ShellHeader(title: title, subtitle: subtitle)),
+        if (!desktop) _mobileNavigationButton(),
+      ],
+    );
+  }
+
+  Widget _mobileNavigationButton() => Builder(
+        builder: (context) => IconButton(
+          key: const Key('home-navigation-button'),
+          tooltip: agentText(context, '导航', 'Navigation'),
+          onPressed: Scaffold.of(context).openEndDrawer,
+          icon: const Icon(Icons.menu_rounded, size: 21),
+        ),
+      );
+
+  Widget _buildConnectState(bool desktop) {
     final l10n = context.l10n;
+    final local = !appSettingsController.settings.relay.enabled &&
+        isLocalDesktopOrigin(_bridgeUrlController.text.trim());
     final brightness = Theme.of(context).brightness;
 
     return _ShellScrollView(
       children: [
-        _ShellHeader(
-          title: l10n.connectHeader.toUpperCase(),
-          subtitle: l10n.connectPrompt,
+        _connectionHeader(
+          l10n.connectHeader.toUpperCase(),
+          l10n.connectPrompt,
+          desktop,
         ),
         Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: _localBridgeProgress == null ? _openSettings : null,
-            icon: const Icon(Icons.settings_outlined),
-            label: Text(l10n.changeBridge),
+          alignment: AlignmentDirectional.centerStart,
+          child: Wrap(
+            spacing: AppSpacing.compact,
+            children: [
+              TextButton.icon(
+                onPressed: _localBridgeProgress == null ? _openSettings : null,
+                icon: const Icon(Icons.settings_outlined),
+                label: Text(l10n.changeBridge),
+              ),
+            ],
           ),
         ),
         _HeroInfoCard(
@@ -1047,7 +1143,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           Text(l10n.connectExistingBridgeTitle,
               style: Theme.of(context).textTheme.titleMedium),
-          Text(l10n.connectExistingBridgeBody),
+          Text(local ? l10n.deviceAccessOsUser : l10n.connectExistingBridgeBody),
         ],
         IgnorePointer(
           ignoring: _localBridgeProgress != null,
@@ -1100,10 +1196,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                           color: AppColors.onPrimaryFor(brightness),
                         ),
                       )
-                    : Text(l10n.authorizeThisDevice),
+                    : Text(local ? l10n.relayConnect : l10n.authorizeThisDevice),
               ),
               Text(
-                l10n.connectNextStep,
+                local ? l10n.deviceAccessLocalSection : l10n.connectNextStep,
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                       color: AppColors.mutedFor(brightness),
@@ -1116,7 +1212,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     );
   }
 
-  Widget _buildWaitingApprovalState() {
+  Widget _buildWaitingApprovalState(bool desktop) {
     final l10n = context.l10n;
     final brightness = Theme.of(context).brightness;
     final approvalCommand =
@@ -1137,9 +1233,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
         ),
         const SizedBox(height: AppSpacing.card),
-        _ShellHeader(
-          title: l10n.waitingApprovalHeader.toUpperCase(),
-          subtitle: l10n.waitingApprovalHeaderSubtitle,
+        _connectionHeader(
+          l10n.waitingApprovalHeader.toUpperCase(),
+          l10n.waitingApprovalHeaderSubtitle,
+          desktop,
         ),
         _HeroInfoCard(
           accentColor: AppColors.accentBlueFor(brightness),
@@ -1228,38 +1325,48 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildDashboardState({required bool useDesktopSidebar}) {
     final l10n = context.l10n;
-    final display = appSettingsController.settings;
     final brightness = Theme.of(context).brightness;
     final projects =
         (_projects ?? const <ProjectSummary>[]).where(_matchesProject).toList();
+    final cachedSessions = {
+      for (final session in _client.peekSessions() ?? const <SessionSummary>[])
+        (session.projectId, session.id): session,
+    };
     final sessions = (_recentSessions ?? const <SessionSummary>[])
-        .map((session) => session.copyWith(
-            title: _client.peekSessionById(session.id)?.title ?? session.title))
-        .where(_matchesSession)
+        .map((session) {
+          final cached = cachedSessions[(session.projectId, session.id)];
+          if (cached == null ||
+              cached.profileId != session.profileId ||
+              cached.updatedAt.isBefore(session.updatedAt)) {
+            return session;
+          }
+          return cached.copyWith(appCreated: session.appCreated);
+        })
+        .where((session) => !_showHistory || _matchesSession(session))
         .toList()
-      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+      ..sort((first, second) {
+        if (!_showHistory && _pending(first) != _pending(second)) {
+          return _pending(first) ? -1 : 1;
+        }
+        return second.updatedAt.compareTo(first.updatedAt);
+      });
+    if (!_showHistory) return _workHome(useDesktopSidebar, sessions);
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
     return Stack(children: [
       _ShellScrollView(
-          maxWidth: !_showHistory &&
-                  display.homeShowMainAgent &&
-                  display.homeShowRecentSessions &&
-                  display.autoTaskAnalysisEnabled &&
-                  display.homeShowRecentTasks
-              ? 1440
-              : 960,
+          key: const PageStorageKey('home-history-scroll'),
+          maxWidth: 960,
           onRefresh: _reloadHomeData,
           children: [
-            Padding(
+            if (!zenMode) Padding(
               padding: const EdgeInsets.only(bottom: 28),
               child: Row(children: [
                 if (!useDesktopSidebar)
                   Expanded(
                     child: Row(children: [
-                      SvgPicture.asset(
-                        'assets/app-icon-small.svg',
-                        key: const Key('home-app-logo'),
-                        width: 34,
-                        height: 34,
+                      const AppLogo(
+                        key: Key('home-app-logo'),
+                        size: 34,
                         excludeFromSemantics: true,
                       ),
                       const SizedBox(width: 8),
@@ -1280,33 +1387,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 else
                   const Spacer(),
                 IconButton(
-                    key: const Key('home-display-settings'),
-                    tooltip: agentText(context, '首页显示设置', 'Home display'),
-                    onPressed:
-                        _savingHomeDisplay ? null : _configureHomeDisplay,
-                    icon: const Icon(Icons.dashboard_customize_outlined,
-                        size: 21)),
-                IconButton(
                     key: const Key('home-history-button'),
-                    tooltip: agentText(context, '历史会话', 'History'),
-                    onPressed: () =>
-                        setState(() => _showHistory = !_showHistory),
-                    icon: Icon(
-                        _showHistory
-                            ? Icons.close_rounded
-                            : Icons.history_rounded,
-                        size: 21)),
+                    tooltip:
+                        MaterialLocalizations.of(context).backButtonTooltip,
+                    onPressed: () => Navigator.of(context).maybePop(),
+                    icon: const BackButtonIcon()),
                 if (!useDesktopSidebar) ...[
                   IconButton(
                       tooltip: l10n.newSession,
                       onPressed: _newSession,
                       icon: const Icon(Icons.add_rounded, size: 23)),
-                  Builder(
-                      builder: (context) => IconButton(
-                          key: const Key('home-navigation-button'),
-                          tooltip: agentText(context, '导航', 'Navigation'),
-                          onPressed: () => Scaffold.of(context).openDrawer(),
-                          icon: const Icon(Icons.menu_rounded, size: 21))),
+                  _mobileNavigationButton(),
                 ],
               ]),
             ),
@@ -1315,55 +1406,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   message: l10n.loadProjectsFailed('$_projectsError'),
                   onRetry: _reloadHomeData,
                   onOpenSettings: _openSettings),
-            Visibility(
-              visible: !_showHistory,
-              maintainState: true,
-              child: WorkspaceAgentPanel(
-                  client: _client,
-                  homeSurface: true,
-                  projects: _projects ?? const [],
-                  homeDashboard: true,
-                  showMainAgent: display.homeShowMainAgent,
-                  showRecentTracking: display.autoTaskAnalysisEnabled &&
-                      display.homeShowRecentTasks,
-                  recentSessions: display.homeShowRecentSessions
-                      ? Column(
-                          key: const Key('home-recent-sessions'),
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                              _buildRecentSessionsHeader(),
-                              _buildRecentSessionsContent(
-                                  context,
-                                  sessions,
-                                  sessions.take(_visibleRecentCount).toList(),
-                                  brightness),
-                            ])
-                      : null,
-                  emptyHome: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 64),
-                      child: Column(children: [
-                        Text(
-                            agentText(context, '首页区域已全部隐藏',
-                                'All home sections are hidden'),
-                            style: Theme.of(context).textTheme.titleMedium),
-                        const SizedBox(height: 12),
-                        TextButton.icon(
-                            key: const Key('home-restore-sections'),
-                            onPressed: _configureHomeDisplay,
-                            icon:
-                                const Icon(Icons.dashboard_customize_outlined),
-                            label: Text(agentText(context, '选择要展示的区域',
-                                'Choose sections to show'))),
-                      ])),
-                  revision: _lastHomeDataLoadAt),
-            ),
             if (_showHistory) ...[
-              Text(agentText(context, '历史会话', 'History'),
-                  style: Theme.of(context).textTheme.headlineMedium),
-              const SizedBox(height: 20),
+              if (!zenMode) ...[
+                Text(agentText(context, '历史会话', 'History'),
+                    style: Theme.of(context).textTheme.headlineMedium),
+                const SizedBox(height: 20),
+              ],
               _buildDashboardSearchBar(),
               const SizedBox(height: 24),
-              if (_hasSearchQuery && projects.isEmpty && sessions.isEmpty)
+              if (_hasSearchQuery &&
+                  !_loadingSessions &&
+                  _recentSessionsError == null &&
+                  _projects != null &&
+                  _projectsError == null &&
+                  projects.isEmpty &&
+                  sessions.isEmpty)
                 _buildHomeSearchEmptyState()
               else ...[
                 _buildRecentSessionsHeader(),
@@ -1392,6 +1449,294 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             right: 0,
             child: IgnorePointer(
                 child: LinearProgressIndicator(minHeight: _progressMinHeight))),
+    ]);
+  }
+
+  bool _pending(SessionSummary session) =>
+      session.status == SessionStatus.awaitingApproval ||
+      session.pendingApproval != null;
+
+  Widget _workHome(bool desktop, List<SessionSummary> sessions) {
+    const contentMaxWidth = 960.0;
+    final theme = Theme.of(context);
+    final zenMode = DesktopShortcutScope.zenModeOf(context);
+    final empty = !_loadingSessions &&
+        _recentSessionsError == null &&
+        _projectsError == null &&
+        _projects != null &&
+        sessions.isEmpty;
+    final heading = Text(
+        empty
+            ? agentText(context, '工作区', 'Workspace')
+            : agentText(context, '最近工作', 'Recent work'),
+        style: theme.textTheme.headlineSmall
+            ?.copyWith(fontWeight: FontWeight.w700));
+    final mobileOverview = !desktop && sessions.isNotEmpty;
+    final visible = sessions.where((session) => (_filter.project.isEmpty || _filter.project == session.projectId) && (!_filter.appOnly || session.appCreated == true)).toList();
+    final approvals = mobileOverview ? sessions.where(_pending).length : 0;
+    final newSession = FilledButton.icon(
+        onPressed: _newSession,
+        style: theme.brightness == Brightness.light
+            ? FilledButton.styleFrom(
+                backgroundColor: const Color(0xff17655f),
+                foregroundColor: Colors.white)
+            : null,
+        icon: const Icon(Icons.add, size: 17),
+        label: Text(context.l10n.newSession));
+    return Column(children: [
+      if (!zenMode && !desktop)
+        Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(children: [
+              const AppLogo(key: Key('home-app-logo'), size: 26),
+              const SizedBox(width: 8),
+              Expanded(
+                  child: Text(context.l10n.appTitle,
+                      style: theme.textTheme.titleMedium)),
+              IconButton(
+                  tooltip: context.l10n.shortcutSearch,
+                  onPressed: _searchWorkspace,
+                  icon: const Icon(Icons.search)),
+              _mobileNavigationButton(),
+            ])),
+      Expanded(
+          child: _ShellScrollView(
+              key: const PageStorageKey('home-recent-scroll'),
+              maxWidth: contentMaxWidth,
+              onRefresh: _reloadHomeData,
+              children: [
+            if (desktop) const SizedBox(height: 24),
+            if (!zenMode) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: SessionStatusBar(
+                      client: _client,
+                      desktop: desktop,
+                      projects: _projects ?? const [],
+                      refreshRevision: _homeLoadGeneration,
+                    ),
+                  ),
+                ],
+              ),
+              ProjectRuntimeStatusStrip(
+                key: const Key('home-project-runtime-status'),
+                client: _client,
+                padding: const EdgeInsets.only(top: AppSpacing.compact),
+                openProject: (id) =>
+                    ProjectRuntimeScreen.open(context, _client, id),
+              ),
+              SizedBox(height: desktop ? 24 : 16),
+            ],
+            if (!zenMode && mobileOverview) ...[
+              Text(agentText(context, '工作区', 'Workspace'),
+                  style: theme.textTheme.headlineSmall
+                      ?.copyWith(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                  agentText(
+                      context,
+                      '$approvals 项待审批 · ${sessions.length} 条最近会话',
+                      '$approvals awaiting approval · ${sessions.length} recent ${sessions.length == 1 ? 'session' : 'sessions'}'),
+                  style: theme.textTheme.bodySmall),
+              const SizedBox(height: 24),
+            ],
+            Row(children: [
+              Expanded(
+                child: zenMode
+                    ? const SizedBox.shrink()
+                    : mobileOverview
+                        ? Text(agentText(context, '最近工作', 'Recent work'),
+                            style: theme.textTheme.titleMedium
+                                ?.copyWith(fontWeight: FontWeight.w700))
+                        : heading,
+              ),
+              if (mobileOverview)
+                TextButton.icon(key:const Key('home-filter-button'), onPressed:_openFilter,
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.brightness == Brightness.light ? const Color(0xff17655f) : theme.colorScheme.primary,
+                    padding: const EdgeInsetsDirectional.only(start:8),
+                    textStyle: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w400)),
+                  icon:const Icon(Icons.tune_rounded,size:16), label:Text(agentText(context,'筛选','Filter'))),
+              if (desktop ? !empty : mobileOverview)
+                if (mobileOverview)
+                  IconButton(
+                      tooltip: context.l10n.newSession,
+                      color: theme.brightness == Brightness.light ? const Color(0xff17655f) : theme.colorScheme.primary,
+                      onPressed: _newSession,
+                      icon: const Icon(Icons.add))
+                else
+                  newSession
+            ]),
+            if (desktop && sessions.isNotEmpty) ...[
+              const SizedBox(height: 12), DesktopHomeFilters(projects:_projects ?? const [],value:_filter,onChanged:_setFilter),
+            ],
+            if (mobileOverview && _filter != allHomeSessions) Wrap(spacing:8,children:[
+              if(_filter.project.isNotEmpty) InputChip(label:Text(homeProjectLabel(context,_projects ?? const [],_filter.project)),onDeleted:()=>_setFilter((project:'',appOnly:_filter.appOnly))),
+              if(_filter.appOnly) InputChip(label:const Text('Omni Code'),onDeleted:()=>_setFilter((project:_filter.project,appOnly:false))),
+            ]),
+            const SizedBox(height: 24),
+            if (_projectsError != null)
+              _ErrorPanel(
+                  message: context.l10n.loadProjectsFailed('$_projectsError'),
+                  onRetry: _reloadHomeData),
+            if (empty)
+              _firstWork(_openSession)
+            else if (sessions.isEmpty)
+              _buildRecentSessionsContent(
+                  context, sessions, sessions, theme.brightness)
+            else if (visible.isEmpty)
+              Text(agentText(context,'没有符合条件的会话','No matching sessions'))
+            else
+              for (final session in visible.take(_visibleRecentCount))
+                _workRow(session),
+            if (visible.length > _visibleRecentCount)
+              Center(child: TextButton(
+                  key:const Key('home-view-more'),
+                  style: TextButton.styleFrom(foregroundColor: theme.brightness == Brightness.light ? const Color(0xff104e47) : theme.colorScheme.primary),
+                  onPressed: () =>
+                      setState(() => _visibleRecentCount += _recentPageSize),
+                  child: Text(agentText(context,'查看更多','View more')))),
+          ])),
+      if (desktop || mobileOverview)
+        Padding(
+            padding: EdgeInsets.fromLTRB(desktop ? AppSpacing.screenX : 16, 8,
+                desktop ? AppSpacing.screenX : 16, 16),
+            child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: contentMaxWidth),
+                child: WorkspaceAgentComposer(
+                        controller: _assistantDraft ??=
+                            WorkspaceAgentComposerController(_client),
+                        projects: _projects ?? const [],
+                        enabled: !_openingAssistant,
+                        home: true,
+                        prominent: desktop,
+                        mobileHome: !desktop,
+                        onConversationOpened: () => _openAssistant(send: false),
+                        onSend: () => _openAssistant(send: true)))),
+    ]);
+  }
+
+  int _compareHomeTasks(WorkspaceTask first, WorkspaceTask second) {
+    final snapshotOrder = (first.updatedAt?.microsecondsSinceEpoch ?? 0)
+        .compareTo(second.updatedAt?.microsecondsSinceEpoch ?? 0);
+    if (snapshotOrder != 0) return snapshotOrder;
+    bool current(WorkspaceTask task) =>
+        task.status == 'in_progress' || task.status == 'active';
+    if (current(first) != current(second)) return current(first) ? 1 : -1;
+    int activity(WorkspaceTask task) => max(
+        task.completedAt?.microsecondsSinceEpoch ?? 0,
+        (task.taskUpdatedAt ?? task.createdAt)?.microsecondsSinceEpoch ?? 0);
+    final order = activity(first).compareTo(activity(second));
+    return order == 0 ? first.id.compareTo(second.id) : order;
+  }
+
+  Widget _workRow(SessionSummary session) {
+    final project =
+        _projects?.where((item) => item.id == session.projectId).firstOrNull;
+    final pending = _pending(session);
+    final task = _progress[session.id];
+    final displayedTask = appSettingsController.settings.autoTaskAnalysisEnabled &&
+            task?.projectId == session.projectId
+        ? task
+        : null;
+    final reason = session.pendingApproval?.reason?.trim();
+    final wide = MediaQuery.sizeOf(context).width >=
+        AppResponsiveLayout.desktopBreakpoint;
+    final detail = pending
+        ? (reason?.isNotEmpty == true
+            ? reason
+            : agentText(context, '等待你批准此请求。',
+                'Waiting for you to review this request.'))
+        : displayedTask != null && !displayedTask.stale &&
+                displayedTask.updatedAt?.isAtSameMomentAs(session.updatedAt) == true
+            ? displayedTask.summary.trim()
+            : null;
+    final subtitle = [
+      if (project != null) project.name,
+      if (detail != null && detail.isNotEmpty) detail
+    ].join(' · ');
+    final theme = Theme.of(context);
+    final elapsed = _now().difference(session.updatedAt);
+    final statusColor = switch (session.status) {
+      SessionStatus.running => theme.brightness == Brightness.light
+          ? const Color(0xff416987) : const Color(0xff99bad1),
+      SessionStatus.idle || SessionStatus.waiting => theme.colorScheme.onSurfaceVariant,
+      _ => _statusColor(session.status, theme.brightness),
+    };
+    final time = elapsed.inMinutes < 1
+        ? agentText(context, '刚刚', 'Just now')
+        : elapsed.inHours < 1
+            ? agentText(context, '${elapsed.inMinutes} 分钟前',
+                '${elapsed.inMinutes}m ago')
+            : elapsed.inDays < 1
+                ? agentText(context, '${elapsed.inHours} 小时前',
+                    '${elapsed.inHours}h ago')
+                : MaterialLocalizations.of(context)
+                    .formatShortDate(session.updatedAt.toLocal());
+    return Column(children: [
+      ListTile(
+          key: ValueKey('home-work-${session.id}'),
+          hoverColor: theme.colorScheme.onSurface.withValues(alpha: .05),
+          focusColor: theme.colorScheme.onSurface.withValues(alpha: .12),
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+          leading: Row(mainAxisSize: MainAxisSize.min, children: [
+            SizedBox(
+                width: 3,
+                height: 36,
+                child: pending
+                    ? const ColoredBox(color: Color(0xffbc883c))
+                    : null),
+            const SizedBox(width: 10),
+            ProjectAvatar(
+                name: project?.name ?? session.projectId,
+                iconDataUri: project?.iconDataUri,
+                size: 30)
+          ]),
+          title: Row(children: [
+            if (session.unreadCount > 0) ...[
+              Semantics(
+                label: agentText(context, '未读', 'Unread'),
+                child: const _SessionAttentionIndicator(awaitingApproval: false),
+              ),
+              const SizedBox(width: 6),
+            ],
+            Flexible(child: Text(session.title,
+              maxLines: wide ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.titleMedium
+                  ?.copyWith(fontWeight: FontWeight.w600))),
+          ]),
+          subtitle: Text([if (subtitle.isNotEmpty) subtitle, time].join(' · '),
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+              maxLines: wide ? 1 : 3, overflow: TextOverflow.ellipsis),
+          trailing: pending
+              ? Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(agentText(context, '查看请求', 'View request'),
+                      style: theme.textTheme.labelMedium?.copyWith(
+                          color: AppColors.warningTextFor(theme.brightness))),
+                  const SizedBox(width: 4),
+                  Icon(Icons.arrow_forward_rounded,
+                      size: 14,
+                      color: AppColors.warningTextFor(theme.brightness)),
+                ])
+              : Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (wide) ...[
+                          Icon(Icons.circle,
+                              size: 6,
+                              color: statusColor),
+                          const SizedBox(width: 6)
+                        ],
+                        Text(_statusLabel(session.status),
+                            style: theme.textTheme.labelMedium?.copyWith(
+                                color: statusColor)),
+                      ]),
+          onTap: () => _openSession(session)),
+      Divider(
+          height: 1,
+          indent: 65,
+          color: theme.dividerColor.withValues(alpha: 0.4))
     ]);
   }
 
@@ -1446,6 +1791,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final l10n = context.l10n;
     return _SearchBar(
       key: const Key('home-dashboard-search-field'),
+      persistLabel: true,
       showShortcutHint: true,
       controller: _searchController,
       hintText: '${l10n.searchProjects} · ${l10n.searchSessions}',
@@ -1511,13 +1857,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       case SessionStatus.idle:
         return AppColors.idleFor(brightness);
       case SessionStatus.running:
-        return AppColors.signalFor(brightness);
+        return AppColors.linkFor(brightness);
       case SessionStatus.awaitingApproval:
         return AppColors.warningFor(brightness);
       case SessionStatus.interrupted:
-        return AppColors.outlineStrongFor(brightness);
       case SessionStatus.waiting:
-        return AppColors.outlineStrongFor(brightness);
+        return AppColors.mutedSoftFor(brightness);
       case SessionStatus.failed:
         return AppColors.errorFor(brightness);
     }
@@ -1667,7 +2012,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProject: project,
+      projectId: project.id,
       onSessionClosed: () => _loadProjects(forceRefresh: true),
     );
   }
@@ -1676,23 +2021,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     await startNewSessionFlow(
       context,
       client: _client,
-      initialProjects: _projects,
-      initialProject: _projectForSession(session),
+      projectId: session.projectId,
       onSessionClosed: () => _loadProjects(forceRefresh: true),
     );
-  }
-
-  ProjectSummary? _projectForSession(SessionSummary session) {
-    final cached = _client.peekProject(session.projectId);
-    if (cached != null) {
-      return cached;
-    }
-    for (final project in _projects ?? const <ProjectSummary>[]) {
-      if (project.id == session.projectId) {
-        return project;
-      }
-    }
-    return null;
   }
 
   Future<void> _createProject() async {
@@ -1768,7 +2099,6 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    SessionCacheScope.watch(context);
     final brightness = Theme.of(context).brightness;
     final allProjects = _projects ?? const <ProjectSummary>[];
     final projects = allProjects.where((project) {
@@ -1784,10 +2114,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
         appSettingsController.settings.desktopNavigationCollapsed;
 
     return AppNavigationScaffold(
+      client: _client,
       activeRoute: AppRouteKind.projects,
       backgroundColor: AppColors.boardFor(brightness),
-      recentProjects: _client.peekProjects() ?? const <ProjectSummary>[],
-      recentSessions: _client.peekRecentSessions() ?? const <SessionSummary>[],
       desktopBreakpoint: AppResponsiveLayout.desktopBreakpoint,
       desktopSidebarWidth: AppResponsiveLayout.desktopSidebarWidth,
       desktopSidebarCollapsedWidth:
@@ -1813,7 +2142,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
       agentLabelFor: _client.agentLabelFor,
       bodyBuilder: (context, useDesktop, constraints) => DecoratedBox(
         decoration: BoxDecoration(
-          gradient: AppColors.boardGradientFor(brightness),
+          gradient: useDesktop ? null : AppColors.boardGradientFor(brightness),
         ),
         child: Stack(
           children: [
@@ -1856,41 +2185,43 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
     required Brightness brightness,
     required bool useDesktop,
   }) {
-    return _ShellScrollView(
-      maxWidth: useDesktop ? 1120 : AppSpacing.contentMaxWidth,
+    final l10n = context.l10n;
+    final header = appPageHeader(
+      context,
+      title: Text(l10n.projectsTitle),
+      primary: false,
+      actions: [
+        IconButton(
+          tooltip: l10n.createProject,
+          icon: const Icon(Icons.add_rounded),
+          onPressed: _createProject,
+        ),
+        OpenNavigationButton(onPressed: Scaffold.of(context).openDrawer),
+      ],
+    );
+    final content = _ShellScrollView(
+      maxWidth: AppSpacing.workspaceContentMaxWidth,
       onRefresh: _reloadProjects,
       children: [
-        Row(
-          children: [
-            if (!useDesktop) ...[
-              Builder(
-                builder: (context) => _CircleActionButton(
-                  icon: Icons.menu_rounded,
-                  onPressed: () => Scaffold.of(context).openDrawer(),
-                ),
+        if (useDesktop)
+          Row(
+            children: [
+              Expanded(
+                child: DesktopShortcutScope.zenModeOf(context)
+                    ? const SizedBox.shrink()
+                    : Text(
+                        l10n.projectsTitle,
+                        style: Theme.of(context).textTheme.headlineMedium,
+                      ),
               ),
               const SizedBox(width: AppSpacing.tileY),
-            ],
-            Expanded(
-              child: AppBackHeader(
-                title: context.l10n.projectsTitle.toUpperCase(),
-                titleStyle:
-                    Theme.of(context).textTheme.headlineMedium?.copyWith(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w800,
-                          height: 1.1,
-                          letterSpacing: 0.6,
-                        ),
+              FilledButton.icon(
+                icon: const Icon(Icons.add_rounded),
+                label: Text(l10n.createProject),
+                onPressed: _createProject,
               ),
-            ),
-            const SizedBox(width: AppSpacing.tileY),
-            _CircleActionButton(
-              icon: Icons.add_rounded,
-              filled: true,
-              onPressed: _createProject,
-            ),
-          ],
-        ),
+            ],
+          ),
         const SizedBox(height: AppSpacing.card),
         if (_isLoading)
           const _SearchBarSkeleton()
@@ -1940,9 +2271,9 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
             (project) => Padding(
               padding: const EdgeInsets.only(bottom: AppSpacing.stackTight),
               child: AppCard(
+                flat: true,
                 onTap: () => _openProject(project),
                 padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.tileX,
                   vertical: AppSpacing.tileY,
                 ),
                 borderRadius: BorderRadius.circular(AppSpacing.radiusTile),
@@ -1959,10 +2290,7 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                             project.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context)
-                                .textTheme
-                                .titleMedium
-                                ?.copyWith(fontSize: 12),
+                            style: Theme.of(context).textTheme.bodyLarge,
                           ),
                           const SizedBox(height: AppSpacing.textStack),
                           Text(
@@ -1986,6 +2314,11 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
                         ],
                       ),
                     ),
+                    IconButton(
+                      tooltip: context.l10n.newSession,
+                      icon: const Icon(Icons.add_comment_outlined, size: 18),
+                      onPressed: () => _newSessionForProject(project),
+                    ),
                     const SizedBox(width: AppSpacing.tileY),
                     Text(
                       _formatTimestamp(project.updatedAt),
@@ -2000,11 +2333,19 @@ class _ProjectsScreenState extends State<ProjectsScreen> {
           ),
       ],
     );
+    return Column(
+      children: [
+        if (!useDesktop)
+          SizedBox(height: header.preferredSize.height, child: header),
+        Expanded(child: content),
+      ],
+    );
   }
 }
 
 class _ShellScrollView extends StatelessWidget {
   const _ShellScrollView({
+    super.key,
     required this.children,
     this.onRefresh,
     this.maxWidth = AppSpacing.contentMaxWidth,
@@ -2027,7 +2368,12 @@ class _ShellScrollView extends StatelessWidget {
             AppSpacing.screenBottom,
           ),
           child: ConstrainedBox(
-            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            constraints: BoxConstraints(
+                minHeight: max(
+                    0,
+                    constraints.maxHeight -
+                        AppSpacing.screenTop -
+                        AppSpacing.screenBottom)),
             child: Align(
               alignment: Alignment.topCenter,
               child: ConstrainedBox(
@@ -2103,33 +2449,25 @@ class _CircleActionButton extends StatelessWidget {
   const _CircleActionButton({
     required this.icon,
     required this.onPressed,
-    this.filled = false,
   });
 
   final IconData icon;
   final VoidCallback onPressed;
-  final bool filled;
 
   @override
   Widget build(BuildContext context) {
     final brightness = Theme.of(context).brightness;
-    final background = filled
-        ? AppColors.primaryFor(brightness)
-        : AppColors.panelDeepFor(brightness);
-    final iconColor = filled
-        ? AppColors.onPrimaryFor(brightness)
-        : AppColors.mutedSoftFor(brightness);
     return SizedBox(
       width: 34,
       height: 34,
       child: IconButton(
         style: IconButton.styleFrom(
-          backgroundColor: background,
+          backgroundColor: AppColors.panelDeepFor(brightness),
           shape: const CircleBorder(),
           padding: EdgeInsets.zero,
         ),
         onPressed: onPressed,
-        icon: Icon(icon, size: 18, color: iconColor),
+        icon: Icon(icon, size: 18, color: AppColors.mutedSoftFor(brightness)),
       ),
     );
   }
@@ -2442,7 +2780,7 @@ void _openProjectFromHome(BuildContext context, ProjectSummary project) {
 // Dashboard surfaces stay local to this screen.
 abstract final class _HomeStyle {
   static Color canvas(Brightness brightness) => brightness == Brightness.dark
-      ? const Color(0xFF111418)
+      ? AppColors.desktopContentFor(brightness)
       : const Color(0xFFFAFAF8);
   static Color surface(Brightness brightness) =>
       brightness == Brightness.dark ? const Color(0xFF1A212B) : Colors.white;
@@ -2952,6 +3290,7 @@ class _SearchBar extends StatelessWidget {
     required this.onChanged,
     required this.onClear,
     this.showShortcutHint = false,
+    this.persistLabel = false,
   });
 
   final TextEditingController controller;
@@ -2959,6 +3298,7 @@ class _SearchBar extends StatelessWidget {
   final ValueChanged<String> onChanged;
   final VoidCallback onClear;
   final bool showShortcutHint;
+  final bool persistLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -2978,7 +3318,8 @@ class _SearchBar extends StatelessWidget {
             controller: controller,
             onChanged: onChanged,
             decoration: InputDecoration(
-              hintText: hintText,
+              labelText: persistLabel ? hintText : null,
+              hintText: persistLabel ? null : hintText,
               prefixIcon: const Icon(Icons.search_rounded, size: 18),
               suffixIcon: controller.text.isEmpty && !showHint
                   ? null
