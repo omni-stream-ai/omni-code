@@ -23,6 +23,7 @@
 
 - [Agent、模型与审批](03-agent-approval.md)：选择工具和模型、管理扩展、处理审批。
 - [插件中心（PL-01）](07-plugins.md)：浏览、搜索和管理语音插件、Agent 运行时、Pi 插件、Codex／Claude Code 扩展及 Omni Code 内置插件。
+- [插件设计与支持（PL-04／PL-05）](plugin-system.md)：插件的共同设计契约、类型差异、生命周期、诊断，以及用户级／项目级配置分层和插件代写的目标设计。
 - [Agent 运行时插件（AG-07）](agent-runtime-plugins.md)：在当前 Bridge 安装和配置 Agent，在会话中选择并恢复原运行时。
 - [语音与应用设置](04-speech-settings.md)：使用语音，调整连接、通知与偏好，检查更新或诊断问题。
 
