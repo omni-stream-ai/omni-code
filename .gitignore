@@ -44,3 +44,4 @@ ios/Runner/GoogleService-Info.plist
 .sentry-native/
 
 .handoff-*.md
+/.local/

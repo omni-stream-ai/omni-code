@@ -74,4 +74,4 @@ SS-01 [首条需求](02-project.md#ss-01-首条需求)与[创建结果](02-sessi
 
 ## 5 风险与路线图
 
-分期及未决事项见[交付资料](../delivery/delivery-status.md)。
+分期及未决事项见[交付资料](../../.local/delivery/delivery-status.md)。

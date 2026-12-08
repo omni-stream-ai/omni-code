@@ -1,9 +1,0 @@
-{
-  "passed": true,
-  "captured_at": "2026-12-01T04:49:47.314993Z",
-  "related_sessions": 2,
-  "no_implicit_session": true,
-  "cancel_preserved_value": true,
-  "confirmed_device_setting_persisted": true,
-  "real_model": "gpt-6-astra"
-}
