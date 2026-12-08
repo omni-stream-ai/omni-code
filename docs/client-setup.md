@@ -1,4 +1,4 @@
-# Omni Code Client
+# Client setup
 
 ## Push And Desktop Notifications
 

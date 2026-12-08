@@ -53,6 +53,7 @@ available model configuration, it prompts for one first and continues after save
 
 See [Desktop Bridge setup](docs/desktop-bridge-setup.md) for service locations,
 logs, and how to disable auto-start.
+See [Client setup](docs/client-setup.md) for push notifications and app update endpoints.
 
 | Platform | Download |
 | --- | --- |
