@@ -67,12 +67,33 @@ class _BridgeSetupAgentScreenState extends State<BridgeSetupAgentScreen> {
           .catchError((_) => <ModelProviderConfig>[]),
     ]);
     if (!mounted) return;
-    final providers = <String, ModelProviderConfig>{
-      for (final provider in appSettingsController.settings.localModelProviders)
-        provider.id: provider,
-      for (final source in sources)
-        for (final provider in source) provider.id: provider,
-    }.values.toList()
+    final providersById = <String, ModelProviderConfig>{};
+    void remember(ModelProviderConfig provider) {
+      if (provider.apiKey.startsWith('enc:v1:')) {
+        provider = provider.copyWith(apiKey: '');
+      }
+      final existing = providersById[provider.id];
+      final existingKey =
+          existing != null && !existing.apiKey.startsWith('enc:v1:')
+              ? existing.apiKey
+              : '';
+      providersById[provider.id] = existing != null &&
+              provider.apiKey.trim().isEmpty &&
+              existingKey.trim().isNotEmpty &&
+              provider.baseUrl.trim() == existing.baseUrl.trim()
+          ? provider.copyWith(apiKey: existingKey)
+          : provider;
+    }
+
+    for (final provider in appSettingsController.settings.localModelProviders) {
+      remember(provider);
+    }
+    for (final source in sources) {
+      for (final provider in source) {
+        remember(provider);
+      }
+    }
+    final providers = providersById.values.toList()
       ..sort((a, b) => a.priority.compareTo(b.priority));
     final usable = providers.where(isUsableBridgeSetupModel).firstOrNull;
     setState(() {

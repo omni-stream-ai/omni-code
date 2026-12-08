@@ -18,11 +18,13 @@ class FakeBridgeSetupModel implements BridgeSetupAgentModel {
   final Future<BridgeAgentMessage> Function(List<BridgeAgentMessage>, int)?
       handler;
   final requests = <List<BridgeAgentMessage>>[];
+  final providers = <ModelProviderConfig>[];
   bool closed = false;
   @override
   Future<BridgeAgentMessage> next(
       ModelProviderConfig provider, List<BridgeAgentMessage> messages) {
     requests.add(List.of(messages));
+    providers.add(provider);
     return handler?.call(messages, requests.length) ??
         Future.value(
             const BridgeAgentMessage('assistant', 'Agent diagnosis ready'));

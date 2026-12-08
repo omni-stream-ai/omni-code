@@ -77,10 +77,10 @@ packages:
     dependency: transitive
     description:
       name: clock
-      sha256: fddb70d9b5277016c77a80201021d40a2247104d9f4aa7bab7157b7e3f05b84b
+      sha256: e51d50bca3217c9a9fa2b41a30e4a38971133f5f9ec7a3d57bae095007f1d28e
       url: "https://pub.dev"
     source: hosted
-    version: "1.1.2"
+    version: "1.1.3"
   code_assets:
     dependency: transitive
     description:
@@ -1013,10 +1013,10 @@ packages:
     dependency: transitive
     description:
       name: stack_trace
-      sha256: "8b27215b45d22309b5cddda1aa2b19bdfec9df0e765f2de506401c071d38d1b1"
+      sha256: "277654b3034d17ac6f9f1cb5595db011b1d5d41e8806866db28e0abaa101c490"
       url: "https://pub.dev"
     source: hosted
-    version: "1.12.1"
+    version: "1.12.2"
   state_notifier:
     dependency: transitive
     description:
@@ -1077,26 +1077,26 @@ packages:
     dependency: transitive
     description:
       name: test
-      sha256: ca578dc12bb8b2f40b67b7d3bd2fac4f31c01a6ff7130a14e2597b919934507f
+      sha256: de5d145b0afff7921e5e788a880f52d7e5f3ae24068a202f6fd3b58e4ba26323
       url: "https://pub.dev"
     source: hosted
-    version: "1.31.1"
+    version: "1.32.0"
   test_api:
     dependency: transitive
     description:
       name: test_api
-      sha256: "2a122cbe059f8b610d3a5415f42e255b6c17b1f21eee1d960f31080237fb4f11"
+      sha256: "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.12"
+    version: "0.7.14"
   test_core:
     dependency: transitive
     description:
       name: test_core
-      sha256: d2e98ec12998368dc59ddd47ab709f2cd55acd6b66dc7db764455a44082f4bc5
+      sha256: "80f3fb49087454e07e7e07c67578cfdd156c8c3a5227d8b3f47c7b2d019c2e93"
       url: "https://pub.dev"
     source: hosted
-    version: "0.6.18"
+    version: "0.6.20"
   timezone:
     dependency: transitive
     description:
@@ -1213,10 +1213,10 @@ packages:
     dependency: transitive
     description:
       name: vector_math
-      sha256: f36f9f3be64c6198714492bb455c11056e33e2f85d9a0b676a48301e44fdcf47
+      sha256: fa49e1674cb84acb900141714e6c6e1f9ae099827c24d141430ff6819db4e1bc
       url: "https://pub.dev"
     source: hosted
-    version: "2.4.2"
+    version: "2.4.4"
   video_player:
     dependency: "direct main"
     description:
@@ -1313,46 +1313,70 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.2.1"
-  webview_all_linux:
+  webview_all:
     dependency: "direct main"
+    description:
+      name: webview_all
+      sha256: dba40a865505fdb628ba6355f4262538554b8135a56ccee4d7dcfaf5676d46b8
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.5.5"
+  webview_all_android:
+    dependency: transitive
+    description:
+      name: webview_all_android
+      sha256: cd27c4aecd08d1d7e1ed30ccd20b0b65ca251b8cb7066df9677d0d79d99c782c
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.5.5"
+  webview_all_linux:
+    dependency: transitive
     description:
       name: webview_all_linux
-      sha256: "8ad14c6d930c03c51fb02a8362fec4672fe8e852e9de6c1e6f9f162399083064"
+      sha256: "7f607afd937c5d1e2797f15ef9ac310c75332da7298e3e0ca2b9b3e82414ae81"
       url: "https://pub.dev"
     source: hosted
-    version: "0.5.3"
-  webview_flutter:
-    dependency: "direct main"
-    description:
-      name: webview_flutter
-      sha256: d53e1ccf5516f25017e3c9d44c39034db352d20fa34fe200674270242c2c5111
-      url: "https://pub.dev"
-    source: hosted
-    version: "4.14.1"
-  webview_flutter_android:
+    version: "1.5.5"
+  webview_all_ohos:
     dependency: transitive
     description:
-      name: webview_flutter_android
-      sha256: "4de8b3d1ff4ebe1bdb42e68a5e4f809194a3cb0117a8f495f590004f00da3964"
+      name: webview_all_ohos
+      sha256: "6c81de331ad7c70c2159f47679a40305d4243f13212a2dffdb8c17c762664161"
       url: "https://pub.dev"
     source: hosted
-    version: "4.14.1"
-  webview_flutter_platform_interface:
+    version: "1.5.5"
+  webview_all_web:
+    dependency: transitive
+    description:
+      name: webview_all_web
+      sha256: "90ab979583cdd58a60fe7fdcf65c6095f7bcd3dc0c89221f8f6f10e81cdbbc00"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.5.5"
+  webview_all_windows:
+    dependency: transitive
+    description:
+      name: webview_all_windows
+      sha256: "5444377ce150e1c22a78e6ce18f62a12692923ac9b90fd03f83c2dcdcd3ce8f1"
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.5.5"
+  webview_all_wkwebview:
+    dependency: transitive
+    description:
+      name: webview_all_wkwebview
+      sha256: f3343679a57f2a23f2dc91092d43374c0c36d8b860d92fe42089ab1508faa102
+      url: "https://pub.dev"
+    source: hosted
+    version: "1.5.5"
+  webview_platform_interface:
     dependency: "direct dev"
     description:
-      name: webview_flutter_platform_interface
-      sha256: "1221c1b12f5278791042f2ec2841743784cf25c5a644e23d6680e5d718824f04"
+      name: webview_platform_interface
+      sha256: "69329b5d584215acf49d263efefbc02b6afcaccd2e50da8df930ae6ee21b256b"
       url: "https://pub.dev"
     source: hosted
-    version: "2.15.1"
-  webview_flutter_wkwebview:
-    dependency: transitive
-    description:
-      name: webview_flutter_wkwebview
-      sha256: a9cc3f507ee40127ed0812ca54d00701a27833f51ea0b5820f4b3e7f42518bf3
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.27.0"
+    version: "1.5.5"
   webview_windows:
     dependency: "direct main"
     description:
@@ -1402,5 +1426,5 @@ packages:
     source: hosted
     version: "3.1.3"
 sdks:
-  dart: ">=3.13.0 <4.0.0"
-  flutter: ">=3.47.0"
+  dart: ">=3.13.0-0 <4.0.0"
+  flutter: ">=3.44.0"

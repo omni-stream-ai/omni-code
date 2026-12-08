@@ -4829,10 +4829,10 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
               _ComposerSettingsPanelSection.agent,
               agentText(context, 'Agent', 'Agent'),
               'session-agent-settings-button'),
-          if (_session.agentId == 'codex')
+          if (_session.agentId == 'codex' && _unmergedProfiles.isNotEmpty)
             section(_ComposerSettingsPanelSection.profile, 'Profile',
                 'session-profile-settings-button'),
-          if (_providers.isNotEmpty || isAutoProviderId(_overrideProviderId))
+          if (_providers.isNotEmpty)
             section(
                 _ComposerSettingsPanelSection.provider,
                 context.l10n.providerSessionLabel,
@@ -4859,34 +4859,24 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
           ),
         ],
       _ComposerSettingsPanelSection.profile => <Widget>[
-          ..._profiles.map((profile) => _buildComposerOptionTile(
-                key: Key('session-profile-option-${profile.id}'),
-                label: profile.name,
-                selected: (_session.profileId ?? 'default') == profile.id,
-                onTap: () => _applyProfile(profile),
-              )),
+          ..._unmergedProfiles.map(
+            (profile) => _buildComposerOptionTile(
+              key: Key('session-profile-option-${profile.id}'),
+              label: profile.name,
+              selected: _session.profileId == profile.id ||
+                  (_session.profileId == null && profile.id == 'default'),
+              onTap: () => _applyProfile(profile),
+            ),
+          ),
         ],
       _ComposerSettingsPanelSection.provider => <Widget>[
-          if (_providers.isNotEmpty)
-            _buildComposerOptionTile(
-              key: const Key('session-provider-option-auto'),
-              label: l10n.providerAuto,
-              selected: isAutoProviderId(_overrideProviderId),
-              onTap: () => _applyProviderOverride(autoProviderId),
-            ),
           ..._providers.map(
             (provider) => _buildComposerOptionTile(
               key: Key('session-provider-option-${provider.id}'),
               label: provider.name,
-              selected: _overrideProviderId == provider.id,
+              selected: _effectiveProvider?.id == provider.id,
               onTap: () => _applyProviderOverride(provider.id),
             ),
-          ),
-          _buildComposerOptionTile(
-            key: const Key('session-provider-option-default'),
-            label: l10n.providerDefault,
-            selected: _overrideProviderId == null,
-            onTap: () => _applyProviderOverride(_defaultProviderMenuValue),
           ),
         ],
       _ComposerSettingsPanelSection.reasoning => <Widget>[
@@ -4911,11 +4901,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     return section == _ComposerSettingsPanelSection.model
         ? ModelSelectionPanel(
             client: _client,
-            provider: _providers
-                .where((p) => p.id == _overrideProviderId)
-                .firstOrNull,
+            provider: _effectiveProvider,
             models: _modelOptionsForCurrentProvider,
-            selectedModel: _overrideModel,
+            selectedModel: _effectiveModel,
             customController: _modelCustomController,
             customHint: l10n.customModel,
             defaultLabel: l10n.modelDefault,
@@ -5445,10 +5433,9 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
 
   List<String> get _modelOptionsForCurrentProvider {
     final models = <String>{};
-    if (_overrideProviderId != null && !isAutoProviderId(_overrideProviderId)) {
-      final provider =
-          _providers.where((p) => p.id == _overrideProviderId).firstOrNull;
-      if (provider?.model != null && provider!.model!.isNotEmpty) {
+    final provider = _effectiveProvider;
+    if (provider != null) {
+      if (provider.model != null && provider.model!.isNotEmpty) {
         models.add(provider.model!);
       }
     } else {
@@ -5458,26 +5445,92 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
         }
       }
     }
+    final model = _effectiveModel;
+    if (model != null && model.isNotEmpty) models.add(model);
     return models.toList()..sort();
   }
 
-  String _composerSettingsSummaryLabel() {
-    final labels = <String>[
-      _client.agentLabelFor(_session.agentId),
-      if (_session.agentId == 'codex')
-        _session.profileName ?? _session.profileId ?? 'default',
-    ];
-    if (_overrideProviderId != null && !isAutoProviderId(_overrideProviderId)) {
-      final providerName = _providers
-          .where((p) => p.id == _overrideProviderId)
-          .firstOrNull
-          ?.name;
-      if (providerName != null && providerName.isNotEmpty) {
-        labels.add(providerName);
-      }
+  CodexProfileSummary? _profileById(String? id) =>
+      _profiles.where((profile) => profile.id == id).firstOrNull;
+
+  CodexProfileSummary? get _activeProfile =>
+      _profileById(_session.profileId) ?? _profileById('default');
+
+  static String _normalizeBaseUrl(String value) {
+    var normalized = value.trim().toLowerCase();
+    while (normalized.endsWith('/')) {
+      normalized = normalized.substring(0, normalized.length - 1);
     }
-    if (_overrideModel != null) {
-      labels.add(_overrideModel!);
+    if (normalized.endsWith('/v1')) {
+      normalized = normalized.substring(0, normalized.length - 3);
+    }
+    return normalized;
+  }
+
+  ModelProviderConfig? _providerForBaseUrl(String? baseUrl) {
+    if (baseUrl == null || baseUrl.trim().isEmpty) return null;
+    final normalized = _normalizeBaseUrl(baseUrl);
+    return _providers
+        .where((provider) =>
+            _normalizeBaseUrl(provider.baseUrl) == normalized)
+        .firstOrNull;
+  }
+
+  bool _profileMergesIntoProvider(CodexProfileSummary profile) =>
+      _providerForBaseUrl(profile.baseUrl) != null;
+
+  List<CodexProfileSummary> get _unmergedProfiles => _profiles
+      .where((profile) => !_profileMergesIntoProvider(profile))
+      .toList(growable: false);
+
+  ModelProviderConfig? get _effectiveProvider {
+    final override = _overrideProviderId;
+    if (override != null && !isAutoProviderId(override)) {
+      final provider = _providers.where((p) => p.id == override).firstOrNull;
+      if (provider != null) return provider;
+    }
+    final sessionProvider = _session.providerId;
+    if (sessionProvider != null && !isAutoProviderId(sessionProvider)) {
+      final provider =
+          _providers.where((p) => p.id == sessionProvider).firstOrNull;
+      if (provider != null) return provider;
+    }
+    return _providerForBaseUrl(_activeProfile?.baseUrl);
+  }
+
+  String? get _effectiveModel {
+    final override = _overrideModel;
+    if (override != null && override.trim().isNotEmpty) return override;
+    final sessionModel = _session.model;
+    if (sessionModel != null && sessionModel.trim().isNotEmpty) {
+      return sessionModel;
+    }
+    final hasProviderOverride =
+        _overrideProviderId != null && !isAutoProviderId(_overrideProviderId);
+    if (hasProviderOverride) return _effectiveProvider?.model;
+    return _activeProfile?.model;
+  }
+
+  String _composerSettingsSummaryLabel() {
+    final labels = <String>[_client.agentLabelFor(_session.agentId)];
+    final profile = _activeProfile;
+    final explicitProfile = _session.profileId != null ? profile : null;
+    if (_session.agentId == 'codex' &&
+        explicitProfile != null &&
+        !_profileMergesIntoProvider(explicitProfile)) {
+      labels.add(explicitProfile.name);
+    }
+    final provider = _effectiveProvider;
+    if (provider != null) {
+      labels.add(provider.name);
+    } else if (profile != null &&
+        profile.baseUrl == null &&
+        profile.id != 'default') {
+      labels.add(profile.name);
+    }
+    final model = _effectiveModel;
+    if (model != null && model.trim().isNotEmpty) {
+      labels.add(model);
     }
     if (_overrideReasoningEffort != null) {
       labels.add(_reasoningEffortLabel(_overrideReasoningEffort!));
@@ -5543,6 +5596,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
   void _applyProviderOverride(String value) {
     final previous = _overrideProviderId;
     final nextValue = value == _defaultProviderMenuValue ? null : value;
+    final projectId = _session.projectId;
     setState(() {
       _overrideProviderId = nextValue;
       _session = _session.copyWith(
@@ -5554,7 +5608,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     });
     _syncSessionSummaryCache();
     unawaited(
-      _client.updateSessionProvider(_session.id, nextValue).catchError((e) {
+      _client.updateSessionProvider(_session.id, nextValue).then((_) {
+        unawaited(appSettingsController
+            .rememberSessionSelection(
+              projectId,
+              providerId: nextValue,
+              model: _effectiveModel,
+            )
+            .catchError((Object _) {}));
+      }).catchError((e) {
         debugPrint('[provider] updateSessionProvider failed: $e');
         if (!mounted) return;
         setState(() {
@@ -5624,6 +5686,7 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
     final previous = _overrideModel;
     final nextValue = value == _defaultModelMenuValue ? null : value as String?;
     final generation = ++_modelUpdateGeneration;
+    final projectId = _session.projectId;
     setState(() {
       _overrideModel = nextValue;
       _session = _session.copyWith(
@@ -5640,6 +5703,15 @@ class _SessionDetailScreenState extends State<SessionDetailScreen>
       model: nextValue,
       clearModel: nextValue == null,
     )
+        .then((_) {
+      unawaited(appSettingsController
+          .rememberSessionSelection(
+            projectId,
+            providerId: _effectiveProvider?.id,
+            model: nextValue,
+          )
+          .catchError((Object _) {}));
+    })
         .catchError((e) {
       debugPrint('[session] updateSessionDefaults failed: $e');
       if (!mounted || generation != _modelUpdateGeneration) return;

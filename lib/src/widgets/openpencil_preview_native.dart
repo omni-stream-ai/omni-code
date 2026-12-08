@@ -4,8 +4,7 @@ import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:webview_all_linux/webview_all_linux.dart';
-import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_all/webview_all.dart';
 import 'package:webview_windows/webview_windows.dart' as windows;
 
 import '../l10n/app_locale.dart';
@@ -306,11 +305,6 @@ class _NativeOpenPencilViewState extends State<_NativeOpenPencilView> {
     unawaited(_windowsNavigation?.cancel());
     unawaited(_windowsErrors?.cancel());
     unawaited(_windows?.dispose());
-    if (_native?.platform case final LinuxWebViewController platform) {
-      unawaited(
-        WidgetsBinding.instance.endOfFrame.then((_) => platform.dispose()),
-      );
-    }
     _server = null;
     _page = null;
     _native = null;

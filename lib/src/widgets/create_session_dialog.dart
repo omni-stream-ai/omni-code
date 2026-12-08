@@ -17,9 +17,6 @@ typedef CreateSessionDialogResult = (
   ReasoningEffort?
 );
 
-const _defaultProviderValue = '__default_provider__';
-const _autoProviderValue = '__auto_provider__';
-
 class CreateSessionDialog extends StatefulWidget {
   const CreateSessionDialog({
     super.key,
@@ -100,14 +97,10 @@ class _CreateSessionDialogState extends State<CreateSessionDialog> {
     ];
   }
 
-  String get _selectedProviderValue {
-    if (isAutoProviderId(_providerId)) {
-      return _autoProviderValue;
-    }
-    if (_providerId == null || _providerId!.isEmpty) {
-      return _defaultProviderValue;
-    }
-    return _providerId!;
+  String? get _selectedProviderValue {
+    final id = _providerId;
+    if (id == null || id.isEmpty || isAutoProviderId(id)) return null;
+    return _providers.any((provider) => provider.id == id) ? id : null;
   }
 
   void _normalizeProviderSelection() {
@@ -126,6 +119,19 @@ class _CreateSessionDialogState extends State<CreateSessionDialog> {
       return;
     }
     if (_providerId == null || _providerId!.isEmpty) {
+      // No "automatic" selection: show the provider that will actually be
+      // used, so a new session never silently falls back to the agent's own
+      // default configuration.
+      final provider = _providers.firstOrNull;
+      if (provider != null) {
+        _providerId = provider.id;
+        final model = provider.model;
+        if ((_model == null || _model!.isEmpty) &&
+            model != null &&
+            model.isNotEmpty) {
+          _model = model;
+        }
+      }
       return;
     }
     final stillValid = _providers.any((p) => p.id == _providerId);
@@ -574,29 +580,16 @@ class _CreateSessionDialogState extends State<CreateSessionDialog> {
                       key: const Key('new-session-provider-selector'),
                       initialValue: _selectedProviderValue,
                       items: [
-                        if (_providers.isNotEmpty)
-                          DropdownMenuItem(
-                            value: _autoProviderValue,
-                            child: Text(context.l10n.providerAuto),
-                          ),
                         ..._providers.map(
                           (p) => DropdownMenuItem(
                             value: p.id,
                             child: Text(p.name),
                           ),
                         ),
-                        DropdownMenuItem(
-                          value: _defaultProviderValue,
-                          child: Text(context.l10n.providerDefault),
-                        ),
                       ],
                       onChanged: (value) {
                         setState(() {
-                          _providerId = switch (value) {
-                            _autoProviderValue => autoProviderId,
-                            _defaultProviderValue || null => null,
-                            _ => value,
-                          };
+                          _providerId = value;
                           _model = null;
                         });
                         unawaited(_loadModelsForSelectedProvider());

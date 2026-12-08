@@ -5,8 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 import 'package:url_launcher/url_launcher.dart';
-import 'package:webview_flutter/webview_flutter.dart';
-import 'package:webview_all_linux/webview_all_linux.dart';
+import 'package:webview_all/webview_all.dart';
 import 'package:webview_windows/webview_windows.dart' as windows;
 import 'app_snack_bar.dart';
 import '../services/agent_file_updates.dart';
@@ -1215,13 +1214,6 @@ class _SessionHtmlPreviewState extends State<SessionHtmlPreview> {
   void dispose() {
     unawaited(_windowsMessages?.cancel());
     unawaited(_windows?.dispose());
-    final platform = _controller?.platform;
-    if (platform is LinuxWebViewController) {
-      // The plugin widget and render object hide their native frame during
-      // teardown. Keep the controller alive until those calls have completed.
-      unawaited(
-          WidgetsBinding.instance.endOfFrame.then((_) => platform.dispose()));
-    }
     super.dispose();
   }
 

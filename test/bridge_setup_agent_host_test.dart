@@ -38,6 +38,22 @@ void main() {
     host.close();
   });
 
+  test('encrypted settings never surface ciphertext as an API key', () async {
+    final settings = File('${root.path}/.omni-code/settings.json');
+    await settings.parent.create();
+    await settings.writeAsString(jsonEncode({
+      'model_providers': [
+        {...setupAgentProvider.toJson(), 'api_key': 'enc:v1:abcdef:ghijkl'}
+      ]
+    }));
+    final host = NativeBridgeSetupAgentHost(
+        environment: {'HOME': root.path, 'USERPROFILE': root.path});
+    final providers = await host.discoverProviders();
+    expect(providers.single.id, setupAgentProvider.id);
+    expect(providers.single.apiKey, isEmpty);
+    host.close();
+  });
+
   test('captures output and exit status from a real local command', () async {
     final host = NativeBridgeSetupAgentHost(environment: {
       'HOME': root.path,

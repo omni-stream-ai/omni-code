@@ -148,6 +148,15 @@ void main() {
     expect(model.requests, hasLength(1));
   });
 
+  testWidgets('keeps a locally cached key when Bridge redacts it',
+      (tester) async {
+    appSettingsController.debugReplaceSettings(AppSettings.defaults().copyWith(
+        localModelProviders: [setupAgentProvider]));
+    await pump(tester, remote: [setupAgentProvider.copyWith(apiKey: '')]);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(model.providers.single.apiKey, 'private-model-credential');
+  });
+
   testWidgets('a failed settings save does not call the model', (tester) async {
     store.fail = true;
     await pump(tester);

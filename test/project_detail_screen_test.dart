@@ -573,8 +573,8 @@ void main() {
 
     await tester.tap(find.byKey(const Key('new-session-provider-selector')));
     await tester.pumpAndSettle();
-    expect(find.text(l10n.providerAuto).last, findsOneWidget);
-    expect(find.text(l10n.providerDefault).last, findsOneWidget);
+    expect(find.text(l10n.providerAuto), findsNothing);
+    expect(find.text(l10n.providerDefault), findsNothing);
     await tester.tap(find.text('Codex Provider').last);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('new-session-model-selector')));
@@ -936,7 +936,7 @@ void main() {
   });
 
   testWidgets(
-      'create session dialog defaults to default when project has no saved provider',
+      'create session dialog preselects the first provider when project has no saved provider',
       (tester) async {
     final client = BridgeClient(
       httpClient: _FakeHttpClient((request) async {
@@ -1038,8 +1038,7 @@ void main() {
     final providerField = tester.widget<DropdownButtonFormField<String>>(
       find.byType(DropdownButtonFormField<String>).at(1),
     );
-    expect(providerField.initialValue, '__default_provider__');
-    expect(find.text(l10n.providerDefault), findsWidgets);
+    expect(providerField.initialValue, 'provider-1');
   });
 
   testWidgets('create session dialog uses selectable agents and server default',

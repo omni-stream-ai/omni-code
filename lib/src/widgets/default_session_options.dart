@@ -82,32 +82,76 @@ Future<DefaultSessionOptions?> resolveNewSessionOptions(
     preferred = saved;
   }
 
-  if (preferred != null && await _isAvailable(client, agents, preferred)) {
+  // A selection the user made for this project (or passed explicitly) is
+  // trusted as-is; only the shared default has to pass model discovery again.
+  final trusted = explicitOptions != null ||
+      projectProvider != null ||
+      projectModel != null;
+  if (preferred != null && (trusted || await _isAvailable(client, agents, preferred))) {
     if (!context.mounted || client.connectionRevision != revision) return null;
+    unawaited(appSettingsController
+        .rememberSessionSelection(
+          projectId,
+          providerId: preferred.provider,
+          model: preferred.model,
+        )
+        .catchError((Object _) {}));
     return preferred;
   }
   if (!context.mounted || client.connectionRevision != revision) return null;
-  if (useSuggestedAgent && preferred == null && suggestedAgent != null) {
-    return (agent: suggestedAgent.id, provider: null, model: null);
-  }
 
-  final l10n = context.l10n;
-  final selection = await pickDefaultSessionOptions(
-    context,
-    client: client,
-    saveDefault: false,
-    initial: preferred ??
-        (suggestedAgent == null
-            ? null
-            : (agent: suggestedAgent.id, provider: null, model: null)),
-    hint: agents.isEmpty
-        ? l10n.settingsNoAvailableAgent
-        : preferred == null
-            ? l10n.settingsConfirmSessionOptions
-            : l10n.settingsSessionOptionsUnavailable,
-  );
+  // Never block a new session on a picker. Fall back to the first compatible
+  // provider for the chosen agent (already sorted by priority by the bridge)
+  // and let the user adjust it from the session composer.
+  final fallbackAgent =
+      projectAgent.isNotEmpty ? projectAgent : suggestedAgent?.id ?? '';
+  if (fallbackAgent.isEmpty) {
+    return null;
+  }
+  final fallback = await _fallbackSessionChoice(
+        client,
+        agents: agents,
+        agentId: fallbackAgent,
+      ) ??
+      (agent: fallbackAgent, provider: null, model: null);
   if (client.connectionRevision != revision) return null;
-  return selection;
+  unawaited(appSettingsController
+      .rememberSessionSelection(
+        projectId,
+        providerId: fallback.provider,
+        model: fallback.model,
+      )
+      .catchError((Object _) {}));
+  return fallback;
+}
+
+Future<DefaultSessionOptions?> _fallbackSessionChoice(
+  BridgeClient client, {
+  required List<AgentSummary> agents,
+  required String agentId,
+}) async {
+  final agent = agents.where((candidate) => candidate.id == agentId).firstOrNull;
+  if (agent == null) return null;
+  if (agent.descriptor.engineId == 'acp') {
+    return (agent: agentId, provider: null, model: null);
+  }
+  List<ModelProviderConfig> providers;
+  try {
+    providers = (await client.getModelProviders())
+        .where((provider) =>
+            provider.enabled &&
+            (agent.compatibleFormats.isEmpty ||
+                agent.compatibleFormats.contains(provider.format)))
+        .toList()
+      ..sort((left, right) => left.priority.compareTo(right.priority));
+  } catch (_) {
+    providers = const [];
+  }
+  final provider = providers.firstOrNull;
+  if (provider == null) {
+    return (agent: agentId, provider: null, model: null);
+  }
+  return (agent: agentId, provider: provider.id, model: provider.model);
 }
 
 Future<bool> _isAvailable(

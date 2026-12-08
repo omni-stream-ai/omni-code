@@ -51,7 +51,7 @@ import 'package:omni_code/src/widgets/desktop_navigation_sidebar.dart';
 import 'package:omni_code/src/widgets/session_call_mode_view.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:speech_to_text/speech_to_text.dart';
-import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+import 'package:webview_platform_interface/webview_platform_interface.dart';
 
 part 'app_preview_scenes.dart';
 

@@ -161,6 +161,36 @@ void main() {
       expect(models, ['claude-test']);
     });
 
+    test('loads redacted provider models through the bridge', () async {
+      final client = BridgeClient(
+        httpClient: _FakeHttpClient((request) async {
+          expect(request.url.path, '/settings/provider-models');
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          expect(body['id'], 'primary');
+          expect(body['base_url'], 'https://example.test/v1');
+          expect(body.containsKey('api_key'), isFalse);
+          return http.Response(
+            jsonEncode({
+              'data': ['model-b', 'model-a'],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+
+      final models = await client.getProviderModels(
+        const ModelProviderConfig(
+          id: 'primary',
+          name: 'Primary',
+          baseUrl: 'https://example.test/v1',
+        ),
+      );
+
+      expect(models, ['model-a', 'model-b']);
+    });
+
     test('updates the approval prompt through the dedicated endpoint',
         () async {
       late Map<String, dynamic> body;

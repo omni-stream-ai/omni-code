@@ -1371,6 +1371,30 @@ class AppSettingsController extends ChangeNotifier {
 
   Future<void> save(AppSettings next) => _serializeSave(() => _save(next));
 
+  /// Remember the model service and model a project's next session should
+  /// start with, so a new session does not silently fall back to the Codex
+  /// default provider.
+  Future<void> rememberSessionSelection(
+    String projectId, {
+    required String? providerId,
+    required String? model,
+  }) {
+    if (projectId.isEmpty) return Future.value();
+    return updateIf(
+      (_) => true,
+      (settings) => settings.copyWith(
+        lastSelectedProviderByProject: {
+          ...settings.lastSelectedProviderByProject,
+          projectId: providerId,
+        },
+        lastSelectedModelByProject: {
+          ...settings.lastSelectedModelByProject,
+          projectId: model,
+        },
+      ),
+    );
+  }
+
   Future<bool> forgetRelaySession(RelaySettings session) => updateIf(
         (settings) => settings.relay.matchesSession(session),
         (settings) => settings.copyWith(relay: settings.relay.signedOut()),

@@ -2933,6 +2933,55 @@ class BridgeClient {
 
   Future<List<String>> getProviderModels(ModelProviderConfig provider) async {
     final revision = connectionRevision;
+    if (provider.apiKey.trim().isNotEmpty) {
+      return _getProviderModelsDirect(provider, revision);
+    }
+    final response = await _httpClient
+        .post(
+          Uri.parse('$baseUrl/settings/provider-models'),
+          headers: {
+            ..._defaultHeaders,
+            'Content-Type': 'application/json',
+          },
+          body: jsonEncode({
+            'id': provider.id,
+            'base_url': provider.baseUrl.trim(),
+            'format': provider.format.id,
+          }),
+        )
+        .timeout(const Duration(seconds: 12));
+    if (revision != connectionRevision) {
+      throw StateError('Bridge connection changed');
+    }
+    if (response.statusCode == 404 || response.statusCode == 405) {
+      return _getProviderModelsDirect(provider, revision);
+    }
+    if (_isUnauthorized(response)) {
+      throw ClientUnauthorizedException(response.body);
+    }
+    _assertJsonResponse(response);
+    final models = _decodeApiListData(response.body)
+        .whereType<String>()
+        .map((model) => model.trim())
+        .where((model) => model.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort();
+    if (revision == connectionRevision) {
+      _providerModelsCache[(
+        provider.id,
+        provider.baseUrl,
+        provider.format,
+        provider.apiKey
+      )] = _CacheEntry(List.unmodifiable(models));
+    }
+    return models;
+  }
+
+  Future<List<String>> _getProviderModelsDirect(
+    ModelProviderConfig provider,
+    int revision,
+  ) async {
     final anthropic = provider.format == ApiFormat.anthropicMessages;
     final base = Uri.parse(provider.baseUrl.trim());
     final path = base.path.replaceFirst(RegExp(r'/+$'), '');

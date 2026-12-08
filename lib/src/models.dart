@@ -171,7 +171,7 @@ class ModelProviderConfig {
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
       baseUrl: json['base_url'] as String? ?? '',
-      apiKey: json['api_key'] as String? ?? '',
+      apiKey: _visibleSecret(json['api_key'] as String?),
       model: json['model'] as String?,
       format: ApiFormat.parse(json['format'] as String? ?? 'openai-compatible'),
       enabled: json['enabled'] as bool? ?? true,
@@ -179,6 +179,11 @@ class ModelProviderConfig {
     );
   }
 }
+
+/// Bridge settings store secrets encrypted at rest. A raw settings file read
+/// by the desktop app must never forward the ciphertext as an API key.
+String _visibleSecret(String? value) =>
+    value != null && !value.startsWith('enc:v1:') ? value : '';
 
 enum SessionStatus {
   idle,
@@ -1213,15 +1218,20 @@ class ProjectSummary {
 }
 
 class CodexProfileSummary {
-  const CodexProfileSummary({required this.id, required this.name});
+  const CodexProfileSummary(
+      {required this.id, required this.name, this.baseUrl, this.model});
 
   final String id;
   final String name;
+  final String? baseUrl;
+  final String? model;
 
   factory CodexProfileSummary.fromJson(Map<String, dynamic> json) =>
       CodexProfileSummary(
         id: json['id'] as String? ?? '',
         name: json['name'] as String? ?? '',
+        baseUrl: json['base_url'] as String?,
+        model: json['model'] as String?,
       );
 }
 

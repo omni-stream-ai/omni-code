@@ -170,6 +170,13 @@ class _FirstWorkComposerState extends State<FirstWorkComposer> {
     if (mounted &&
         result != null &&
         revision == widget.client.connectionRevision) {
+      unawaited(appSettingsController
+          .rememberSessionSelection(
+            project.id,
+            providerId: result.$3,
+            model: result.$4,
+          )
+          .catchError((Object _) {}));
       setState(() {
         _options = result;
         _optionsConnectionRevision = revision;

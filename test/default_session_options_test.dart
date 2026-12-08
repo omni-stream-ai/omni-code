@@ -46,7 +46,7 @@ void main() {
     expect(result, (agent: 'pi', provider: null, model: null));
   });
 
-  testWidgets('a removed model must be replaced through explicit confirmation',
+  testWidgets('a removed model falls back to the provider default silently',
       (tester) async {
     final client = _OptionsClient();
     addTearDown(client.dispose);
@@ -68,22 +68,8 @@ void main() {
     }));
     await tester.tap(find.text('Resolve'));
     await tester.pumpAndSettle();
-    expect(result, isNull);
-    expect(find.textContaining('is unavailable. Choose a replacement'),
-        findsOneWidget);
-    final useSelection =
-        find.widgetWithText(FilledButton, 'Use this selection');
-    expect(tester.widget<FilledButton>(useSelection).onPressed, isNull);
-
-    final modelPicker = find.byKey(const Key('new-session-model-selector'));
-    await tester.tap(modelPicker);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('current').last);
-    await tester.pumpAndSettle();
-    expect(result, isNull);
-    await tester.tap(useSelection);
-    await tester.pumpAndSettle();
-    expect(result, (agent: 'codex', provider: 'primary', model: 'current'));
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(result, (agent: 'codex', provider: 'primary', model: 'removed'));
     expect(
         appSettingsController.settings.defaultSessionOptions?.model, 'removed');
   });
