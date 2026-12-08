@@ -42,3 +42,5 @@ ios/Runner/GoogleService-Info.plist
 *.orig
 .tmp_flutter_test
 .sentry-native/
+
+.handoff-*.md
